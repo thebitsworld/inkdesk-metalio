@@ -1,4 +1,4 @@
-> **Fork:** this is xteink-pokemon-metalio, a personal fork of
+> **Fork:** this is inkdesk-metalio, a personal fork of
 > [CloudZao/Metalio-E-INK4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)
 > that brings xteink-pokemon-game features (starting with Desk mode) to the
 > Metalio E-INK4 Plus. See [FORK.md](FORK.md) for what changed, how to build

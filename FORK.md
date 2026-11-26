@@ -1,4 +1,4 @@
-# xteink-pokemon-metalio
+# inkdesk-metalio
 
 A personal fork of [CloudZao/Metalio-E-INK4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)
 (MIT) for the **Metalio E-INK4 Plus** (4.7", ESP32-S31, Wi-Fi model). The goal
@@ -70,7 +70,7 @@ ESP-IDF **v6.1** with target `esp32s31` (upstream README, section 13):
 git clone -b v6.1 --recursive https://github.com/espressif/esp-idf.git ~/esp/v6.1
 ~/esp/v6.1/install.sh esp32s31
 . ~/esp/v6.1/export.sh
-cd ~/xteink-pokemon-metalio
+cd ~/inkdesk-metalio
 idf.py build
 ./tools/firmware/merge_firmware.sh   # merged image for flashing from Windows
 ```
