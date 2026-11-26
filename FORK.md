@@ -116,23 +116,14 @@ directories where possible (see below) so merges stay small.
 | --- | --- |
 | `FORK.md` | This file |
 | `README.md` | A short fork notice at the top |
+| `ROADMAP.md` | Development plan and handover notes |
 | `.gitignore` | Ignore the merge script's outputs (`firmware/`, `daily-builds/`, `metalio-e-ink4.bin`) |
 
 ## Roadmap
 
-1. Build upstream unchanged and flash it; confirm the toolchain and the
-   backup/restore path.
-2. **Desk screen** as a new LVGL screen under `main/display/screen/desk_screen/`,
-   registered on the home page: clock and Vietnamese lunar calendar (logic from
-   xteink-pokemon-game), battery and Wi-Fi status, using the vendor's RTC,
-   power policy and standby.
-3. Weather and PC stats for Desk, over the vendor's Wi-Fi/HTTP stack, with
-   their own endpoints (not CloudZao's).
-4. A Desk standby face that refreshes once a minute under the vendor's light
-   sleep, measured on the device.
-5. Later: Lua apps (or the vendor's ELF app ABI), the Pokémon game tied to the
-   vendor reader's reading time, then the Game Boy screen (per-pixel EPDiy
-   waveforms; risk of image retention, research first).
+See [ROADMAP.md](ROADMAP.md): a smart, multi-purpose Vietnamese e-reader
+(reading, Desk/standby, voice assistant, English learning, apps), in phases,
+with open decisions and handover notes.
 
 ## Licences
 
