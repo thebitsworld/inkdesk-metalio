@@ -67,17 +67,36 @@ Restore with `write_flash 0x0 metalio-plus-stock-backup.bin`.
 ESP-IDF **v6.1** with target `esp32s31` (upstream README, section 13):
 
 ```bash
-git clone -b v6.1 --recursive https://github.com/espressif/esp-idf.git ~/esp/v6.1
+sudo apt-get install -y flex bison gperf ninja-build ccache dfu-util
+git clone -b v6.1 --depth 1 --recursive --shallow-submodules https://github.com/espressif/esp-idf.git ~/esp/v6.1
+git -C ~/esp/v6.1 apply ~/inkdesk-metalio/patches/esp-idf/sdmmc-preserve-write-error.patch
 ~/esp/v6.1/install.sh esp32s31
 . ~/esp/v6.1/export.sh
+python -m pip install Pillow numpy qoi-conv packaging   # esp_mmap_assets imports these
 cd ~/inkdesk-metalio
 idf.py build
-./tools/firmware/merge_firmware.sh   # merged image for flashing from Windows
+bash ./tools/firmware/merge_firmware.sh   # not executable in git; run through bash
 ```
 
+Checked on 26 November 2026 (WSL Ubuntu-26.04, Python 3.14, ESP-IDF v6.1 +
+the vendor's SDMMC patch): the unchanged upstream tree builds. Notes:
+
+- Without `qoi-conv` the build stops with `No module named 'qoi-conv'`, even
+  though QOI is not used (the vendor's `build-failures.md` says the same).
+- The app is `0x4f3c40` bytes in a `0x500000` slot: **about 49 KB (1%) free**.
+  New features need room: trim upstream apps (WorkBuddy, Baiwen AI, 4G) or
+  resize the partitions (which then needs a full flash, not an OTA).
+- The merge script writes `firmware/metalio-e-ink4-<version>.bin` (16 MB,
+  flash at `0x0`), `metalio-e-ink4.bin` and `daily-builds/` in the repo root;
+  these are ignored by git. Its log prints them under `tools/firmware/`, which
+  is wrong.
+- Individual parts and offsets are in `build/flash_args` (bootloader at
+  `0x2000` on the S31, flash mode DIO, 80 MHz).
+
 Do not edit `sdkconfig` casually; upstream tunes it for the panel, PSRAM and
-partitions. Flash the merged image from Windows with esptool over the COM
-port.
+partitions. Flash from Windows with esptool over the COM port, after the
+backup above. A full 16 MB image overwrites NVS (settings, Wi-Fi); flashing
+only the app at `0x80000` keeps it.
 
 ## Following upstream
 
@@ -97,6 +116,7 @@ directories where possible (see below) so merges stay small.
 | --- | --- |
 | `FORK.md` | This file |
 | `README.md` | A short fork notice at the top |
+| `.gitignore` | Ignore the merge script's outputs (`firmware/`, `daily-builds/`, `metalio-e-ink4.bin`) |
 
 ## Roadmap
 

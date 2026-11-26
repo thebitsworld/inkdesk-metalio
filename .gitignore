@@ -52,3 +52,8 @@ tools/elf_app/*/assets.bin
 
 # Distributed separately: exceeds the Git hosting file limit.
 /tools/fontpack/fonts/Extended-Fonts/metalio/e-ink/fonts/extended-fonts.fontpack
+
+# inkdesk-metalio: merge_firmware.sh outputs
+/firmware/
+/daily-builds/
+/metalio-e-ink4.bin
