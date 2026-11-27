@@ -49,12 +49,16 @@ inkdesk already uses code from the CrossInk family: EpdFont, Utf8, uzlib
 | Frontlight on/off by the hour | dpReader | Settings "Tự bật/tắt đèn lúc" |
 | Word and letter spacing | CrossInk | Settings "Khoảng cách từ/chữ" |
 | Wi-Fi: send books from a phone's browser, network time | dpReader, DuoReader | `main/wifi.cc`, `main/book_server.cc`, `main/wifi_view.cc` |
+| KOReader position sync (KOSync): partial-MD5 document ids, XPointer positions | CrossPoint (`lib/KOReaderSync`), all | `main/kosync.cc`, `main/kosync_map.cc`, reader menu sync button |
+| OPDS catalogues: browse, search, download | CrossPoint, dpReader, DuoReader | `main/opds.cc`, Wi-Fi › "Thư viện mạng" |
+| Install from the browser (Web Serial, esptool-js): back up, install, restore | dpReader, DuoReader | `tools/web-installer/` |
 
 ## Worth taking next (ranked by value for the effort)
 
-Items 1-10 and 14 below were done on 28 November 2026 (see the table above
-and ROADMAP handover item 13). Still open: MOBI/AZW3 (needs sample files),
-KOSync, OPDS, the web installer, per-book overrides, library filters.
+Items 1-12 and 14 below were done on 28 November 2026, except MOBI/AZW3
+and library filters (see the table above and ROADMAP handover items 13-14).
+Still open: MOBI/AZW3 (needs sample files), per-book overrides, library
+filters.
 
 
 1. **Status bar choices** (CrossInk): clock, battery, page within the chapter,

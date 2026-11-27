@@ -541,6 +541,61 @@ and table of contents (touch the middle of a page); USB drive mode
      phone (a book, a .cpfont, a dictionary), delete from the page, "Xong";
      watch the log for heap (internal RAM ~278 KB free before Wi-Fi) and
      that standby still works after Wi-Fi was used.
+14. KOSync, OPDS, web installer (owner asked for these three next, 28
+    November 2026). Built and host-tested; nothing of the network part ran
+    on the device yet.
+   - KOSync (2b04fd8): main/kosync.cc (protocol, NVS "kosync": server,
+     user, MD5 of the password), main/kosync_map.cc (KOReader's partial
+     MD5 document id; position <-> XPointer), main/http.cc
+     (esp_http_client + certificate bundle, redirects by hand so reads can
+     stream). Wi-Fi screen "Đồng bộ KOReader": server/user/password rows,
+     "Đăng nhập", "Tạo tài khoản". Reader menu: a two-arrow button left of
+     the magnifier (EPUB with a spine table and an account only): pulls;
+     if another reader left the book elsewhere, "Đến chỗ đó" / "Gửi chỗ
+     này", else pushes. XPointers: the EPUB index now has "spine <offset>
+     <entry>" lines (no cache version bump: caches made before lack them and
+     the button stays hidden until the book is converted again; the v8
+     conversion on first boot of this build writes them). epub_text.cc
+     EpubParagraphPath/EpubParagraphAt walk the chapter XHTML with the
+     conversion's paragraph rules; `render.sh <book> <out> --kosync`
+     checks every spine document's paragraph count and samples positions
+     (3 books, all pass). Positions are paragraph-level (".0" text offset).
+   - Found while doing it: the EPUB conversion keeps space-only paragraphs
+     (spaces between block tags: thiendao has 105k such lines of 212k). They
+     seem invisible on the page but waste cache space and paging work.
+     Fixing it changes the text: needs a cache version bump and a position
+     mapping for older caches (MapOldPosition). Not done.
+   - OPDS (2b04fd8): main/opds.cc (parser: navigation and acquisition
+     entries, next page, OpenSearch/template search; catalogue list file
+     /sd/opds.txt "Name | URL | user | password", Project Gutenberg when
+     missing). Wi-Fi screen "Thư viện mạng": catalogues, "+ Thêm địa chỉ
+     OPDS…" (keyboard), feeds in TocView, a book page (PanelView) that
+     downloads to /sd/books with progress and opens it. Parser test:
+     tools/host-render/test_opds.sh. Live feeds could not be fetched from
+     the PC: Gutenberg answered "Temporarily Down for Maintenance" to
+     scripted requests and Feedbooks is behind Cloudflare, so the test feeds
+     are hand-made in Gutenberg's and Calibre's shapes.
+   - Web installer: tools/web-installer/index.html (esptool-js 0.7.1 from
+     jsDelivr, which has the ESP32-S31 and its stub): connect (checks the
+     chip), back up 16 MB to a file, install (update = app at 0x20000; full
+     = bootloader, table, blank NVS + otadata, app, as flash.ps1 -Full),
+     restore a 16 MB backup. pack.sh copies the build into firmware/ (not in
+     git); serve with `python3 -m http.server -d tools/web-installer 8000`.
+     Not run yet (no browser here).
+   - Device checks: Wi-Fi › "Đồng bộ KOReader": enter a user and password,
+     "Tạo tài khoản" (or log in with a KOReader account); open an EPUB, read
+     a few pages, menu › sync button: expect "Đã gửi vị trí …". In KOReader
+     (phone) open the same file, sync: it should land on the same paragraph;
+     read on, sync there, then sync on the reader: expect the choice screen
+     and "Đến chỗ đó" to land on KOReader's paragraph. Watch the log for
+     "Http" lines (internal heap before TLS) and "sync: server …".
+     Wi-Fi › "Thư viện mạng" › Project Gutenberg: browse, search, download
+     a book, "Đọc ngay". Add a Calibre server if there is one.
+     Web installer: open it on the PC (pack.sh, http.server), connect, back
+     up (keep the file), "Cập nhật" install; later try "Khôi phục" with the
+     backup only if a way back is wanted.
+   - Left from the list: per-book overrides, library filters, MOBI/AZW3
+     (sample files needed), the space-only paragraphs above.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

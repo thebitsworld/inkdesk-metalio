@@ -13,3 +13,4 @@ sdkconfig.old
 # Flash backups never go into git
 *.backup.bin
 backups/
+tools/web-installer/firmware/

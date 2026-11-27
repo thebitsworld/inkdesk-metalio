@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài inkdesk</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #dedbd2;
+    --accent: #2f5d50; --accent-ink: #ffffff; --warn: #8a4b0f; --warn-bg: #fdf3e6; --bad: #9b2c2c; --ok: #2f6b3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --card: #201f1c; --ink: #ecebe6; --muted: #a5a299; --line: #38362f;
+      --accent: #7fb7a4; --accent-ink: #10201b; --warn: #f0b46a; --warn-bg: #2c2216; --bad: #f08a8a; --ok: #8fd19a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin: 0 0 16px; }
+  h2 { font-size: 18px; margin: 0 0 8px; display: flex; gap: 10px; align-items: baseline; }
+  h2 .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  p { margin: 6px 0; }
+  .muted { color: var(--muted); }
+  button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--accent);
+           background: var(--accent); color: var(--accent-ink); cursor: pointer; margin: 8px 8px 0 0; }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  label.choice { display: block; margin: 8px 0; }
+  .warn { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .status { font-weight: 600; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  progress { width: 100%; height: 14px; margin-top: 10px; accent-color: var(--accent); }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 220px;
+        overflow: auto; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  code { font-size: 14px; }
+  input[type=file] { margin-top: 8px; max-width: 100%; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cài inkdesk</h1>
+  <p class="lead">Cài firmware inkdesk vào máy đọc sách Metalio E-INK4 Plus ngay trên trình duyệt, không cần cài
+    công cụ nào. Cần Chrome hoặc Edge trên máy tính (Web Serial) và cáp USB có truyền dữ liệu.</p>
+
+  <section>
+    <h2><span class="n">1</span> Kết nối máy</h2>
+    <p>Cắm máy vào máy tính, bật máy, rồi bấm nút dưới đây và chọn cổng của máy (thường là
+      “USB JTAG/serial debug unit”).</p>
+    <button id="connect">Kết nối</button>
+    <button id="disconnect" class="secondary" disabled>Ngắt kết nối</button>
+    <p id="chip" class="status"></p>
+    <p id="nosupport" class="warn" hidden>Trình duyệt này không có Web Serial. Hãy mở trang bằng Chrome hoặc Edge
+      trên máy tính.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span> Sao lưu toàn bộ máy</h2>
+    <p>Đọc toàn bộ 16 MB bộ nhớ của máy vào một tệp trên máy tính: firmware đang có (của hãng hoặc bản khác),
+      cài đặt và dữ liệu hiệu chỉnh màn hình. Nên làm trước lần cài đầu tiên và giữ tệp này cẩn thận; mất khoảng
+      3–4 phút.</p>
+    <button id="backup" disabled>Sao lưu 16 MB</button>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span> Cài inkdesk</h2>
+    <p id="fwinfo" class="muted">Đang tìm bản firmware đi kèm trang…</p>
+    <div id="pick" hidden>
+      <p>Chọn các tệp trong thư mục <code>build</code> của inkdesk: <code>inkdesk.bin</code>, và cho cài đầy đủ thêm
+        <code>bootloader.bin</code>, <code>partition-table.bin</code>, <code>ota_data_initial.bin</code>.</p>
+      <input id="files" type="file" accept=".bin" multiple>
+    </div>
+    <label class="choice"><input type="radio" name="kind" value="app" checked> <b>Cập nhật</b>: chỉ thay ứng dụng,
+      giữ cài đặt và vị trí đọc. Dùng khi máy đang chạy inkdesk.</label>
+    <label class="choice"><input type="radio" name="kind" value="full"> <b>Cài đầy đủ</b>: bootloader, bảng phân
+      vùng và ứng dụng; xoá cài đặt cũ. Dùng lần đầu (từ firmware của hãng hoặc firmware khác).</label>
+    <button id="install" disabled>Cài vào máy</button>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span> Khôi phục bản sao lưu</h2>
+    <p>Ghi lại một tệp sao lưu 16 MB (bước 2) vào máy, ví dụ để quay về firmware của hãng.</p>
+    <input id="restorefile" type="file" accept=".bin">
+    <br><button id="restore" disabled>Khôi phục</button>
+  </section>
+
+  <section>
+    <h2>Tiến trình</h2>
+    <p id="state" class="status muted">Chưa kết nối.</p>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <details>
+      <summary class="muted">Nhật ký</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+  <p class="muted">Sau khi cài, máy tự khởi động lại. Nếu máy không lên, giữ nút BOOT khi cắm cáp để vào chế độ nạp
+    rồi làm lại, hoặc khôi phục bản sao lưu.</p>
+</main>
+
+<script type="module">
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.7.1/bundle.js";
+
+// Flash layout of inkdesk (partitions.csv; tools/flash/flash.ps1).
+const FLASH_BYTES = 16 * 1024 * 1024;
+const ADDR = { bootloader: 0x2000, table: 0x8000, nvs: 0x9000, otadata: 0xf000, app: 0x20000 };
+const NVS_AND_OTADATA = 0x8000; // 0x9000..0x11000: erased by a full install, as flash.ps1 -Full does
+const BAUD = 921600;
+
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+const log = (s) => { logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; };
+const terminal = { clean() { logEl.textContent = ""; }, writeLine: log, write: (s) => { logEl.textContent += s; } };
+
+let transport = null, loader = null, busy = false;
+let firmware = {}; // name -> Uint8Array: inkdesk.bin, bootloader.bin, partition-table.bin, ota_data_initial.bin
+let version = "";
+
+function state(text, kind = "") {
+  const el = $("state");
+  el.textContent = text;
+  el.className = "status " + (kind || "muted");
+}
+function progress(done, total) {
+  const bar = $("bar");
+  bar.hidden = total === 0;
+  bar.max = total || 1;
+  bar.value = done;
+}
+function refresh() {
+  const on = loader !== null && !busy;
+  $("connect").disabled = loader !== null || busy;
+  $("disconnect").disabled = loader === null || busy;
+  $("backup").disabled = !on;
+  const full = document.querySelector("input[name=kind]:checked").value === "full";
+  const haveAll = ["inkdesk.bin", "bootloader.bin", "partition-table.bin", "ota_data_initial.bin"].every((n) => firmware[n]);
+  $("install").disabled = !on || !firmware["inkdesk.bin"] || (full && !haveAll);
+  $("restore").disabled = !on || !$("restorefile").files.length;
+}
+
+if (!("serial" in navigator)) {
+  $("nosupport").hidden = false;
+  $("connect").disabled = true;
+}
+
+// The firmware next to this page (tools/web-installer/pack.sh), else files chosen by hand.
+async function loadBundled() {
+  try {
+    const res = await fetch("firmware/manifest.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const manifest = await res.json();
+    for (const name of manifest.files) {
+      const r = await fetch("firmware/" + name, { cache: "no-store" });
+      if (!r.ok) throw new Error(name);
+      firmware[name] = new Uint8Array(await r.arrayBuffer());
+    }
+    version = manifest.version || "";
+    $("fwinfo").textContent = `Bản đi kèm trang: inkdesk ${version} (${(firmware["inkdesk.bin"].length / 1048576).toFixed(1)} MB).`;
+  } catch (e) {
+    $("fwinfo").textContent = "Trang này không kèm bản firmware: chọn tệp từ máy tính.";
+    $("pick").hidden = false;
+  }
+  refresh();
+}
+$("files").addEventListener("change", async (ev) => {
+  for (const f of ev.target.files) firmware[f.name] = new Uint8Array(await f.arrayBuffer());
+  const names = Object.keys(firmware).sort().join(", ");
+  $("fwinfo").textContent = names ? "Đã chọn: " + names : "Chưa chọn tệp.";
+  refresh();
+});
+document.querySelectorAll("input[name=kind]").forEach((r) => r.addEventListener("change", refresh));
+$("restorefile").addEventListener("change", refresh);
+
+async function run(label, job) {
+  busy = true;
+  refresh();
+  state(label + "…");
+  try {
+    await job();
+  } catch (e) {
+    log("Lỗi: " + (e && e.message ? e.message : e));
+    state("Không xong: " + (e && e.message ? e.message : e), "bad");
+  } finally {
+    busy = false;
+    progress(0, 0);
+    refresh();
+  }
+}
+
+$("connect").addEventListener("click", () => run("Đang kết nối", async () => {
+  const port = await navigator.serial.requestPort({});
+  transport = new Transport(port, true);
+  loader = new ESPLoader({ transport, baudrate: BAUD, terminal, debugLogging: false });
+  let chip;
+  try {
+    chip = await loader.main();
+  } catch (e) {
+    await transport.disconnect().catch(() => {});
+    loader = null;
+    throw e;
+  }
+  if (!String(chip).includes("ESP32-S31")) {
+    await transport.disconnect().catch(() => {});
+    loader = null;
+    throw new Error(`đây là ${chip}, không phải máy Metalio E-INK4 Plus (ESP32-S31)`);
+  }
+  const size = await loader.detectFlashSize().catch(() => undefined);
+  $("chip").textContent = `Đã nối: ${chip}${size ? " · bộ nhớ " + size : ""}`;
+  $("chip").className = "status ok";
+  state("Đã kết nối.", "ok");
+}));
+
+$("disconnect").addEventListener("click", () => run("Đang ngắt", async () => {
+  await transport.disconnect();
+  transport = loader = null;
+  $("chip").textContent = "";
+  state("Đã ngắt kết nối.");
+}));
+
+function save(data, name) {
+  const url = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+$("backup").addEventListener("click", () => run("Đang đọc 16 MB", async () => {
+  const t0 = Date.now();
+  const data = await loader.readFlash(0, FLASH_BYTES, (_packet, done, total) => {
+    progress(done, total);
+    state(`Đang đọc… ${Math.floor((done * 100) / total)}%`);
+  });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  save(data, `metalio-e-ink4-plus-backup-${stamp}.bin`);
+  state(`Đã sao lưu ${(data.length / 1048576).toFixed(0)} MB trong ${Math.round((Date.now() - t0) / 1000)} s. Giữ tệp này cẩn thận.`, "ok");
+}));
+
+async function writeAndReset(fileArray, options) {
+  const total = fileArray.reduce((n, f) => n + f.data.length, 0);
+  const before = fileArray.map((f, i) => fileArray.slice(0, i).reduce((n, g) => n + g.data.length, 0));
+  await loader.writeFlash({
+    fileArray,
+    flashMode: options.mode || "keep",
+    flashFreq: options.freq || "keep",
+    flashSize: options.size || "keep",
+    eraseAll: false,
+    compress: true,
+    reportProgress: (index, written, size) => {
+      const done = before[index] + (written / size) * fileArray[index].data.length;
+      progress(done, total);
+      state(`Đang ghi… ${Math.floor((done * 100) / total)}%`);
+    },
+  });
+  log("Khởi động lại máy");
+  await loader.after("hard_reset");
+  await transport.disconnect().catch(() => {});
+  transport = loader = null;
+  $("chip").textContent = "";
+}
+
+$("install").addEventListener("click", () => run("Đang cài", async () => {
+  const full = document.querySelector("input[name=kind]:checked").value === "full";
+  const app = firmware["inkdesk.bin"];
+  if (app[0] !== 0xe9) throw new Error("inkdesk.bin không phải ảnh ứng dụng ESP");
+  const files = [];
+  if (full) {
+    // NVS and otadata erased (0xFF), with the initial otadata in place: the app in ota_0 boots.
+    const blank = new Uint8Array(NVS_AND_OTADATA).fill(0xff);
+    blank.set(firmware["ota_data_initial.bin"].subarray(0, NVS_AND_OTADATA - (ADDR.otadata - ADDR.nvs)), ADDR.otadata - ADDR.nvs);
+    files.push({ data: firmware["bootloader.bin"], address: ADDR.bootloader });
+    files.push({ data: firmware["partition-table.bin"], address: ADDR.table });
+    files.push({ data: blank, address: ADDR.nvs });
+  }
+  files.push({ data: app, address: ADDR.app });
+  await writeAndReset(files, full ? { mode: "dio", freq: "80m", size: "16MB" } : {});
+  state(full ? "Đã cài inkdesk. Máy đang khởi động lại." : "Đã cập nhật inkdesk. Máy đang khởi động lại.", "ok");
+}));
+
+$("restore").addEventListener("click", () => run("Đang khôi phục", async () => {
+  const data = new Uint8Array(await $("restorefile").files[0].arrayBuffer());
+  if (data.length !== FLASH_BYTES) throw new Error(`tệp có ${data.length} byte, bản sao lưu phải đúng 16 MB`);
+  if (data[ADDR.bootloader] !== 0xe9) throw new Error("tệp không có bootloader ở 0x2000: không phải bản sao lưu của máy này");
+  if (!confirm("Ghi đè toàn bộ bộ nhớ của máy bằng tệp sao lưu này?")) {
+    state("Đã huỷ.");
+    return;
+  }
+  await writeAndReset([{ data, address: 0 }], {});
+  state("Đã khôi phục bản sao lưu. Máy đang khởi động lại.", "ok");
+}));
+
+loadBundled();
+</script>
+</body>
+</html>
