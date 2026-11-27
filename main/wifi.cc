@@ -42,6 +42,20 @@ void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
         const auto* got = static_cast<ip_event_got_ip_t*>(data);
         char ip[16];
         snprintf(ip, sizeof(ip), IPSTR, IP2STR(&got->ip_info.ip));
+        // DNS: the router's first; public servers behind it when it does not
+        // answer (a router's DNS timed out for a CNAME host: KOSync failed).
+        if (g_netif != nullptr) {
+            esp_netif_dns_info_t dns = {};
+            if (esp_netif_get_dns_info(g_netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK) {
+                ESP_LOGI(TAG, "DNS from the router: " IPSTR, IP2STR(&dns.ip.u_addr.ip4));
+            }
+            esp_netif_dns_info_t backup = {};
+            backup.ip.type = ESP_IPADDR_TYPE_V4;
+            backup.ip.u_addr.ip4.addr = ESP_IP4TOADDR(8, 8, 8, 8);
+            esp_netif_set_dns_info(g_netif, ESP_NETIF_DNS_BACKUP, &backup);
+            backup.ip.u_addr.ip4.addr = ESP_IP4TOADDR(1, 1, 1, 1);
+            esp_netif_set_dns_info(g_netif, ESP_NETIF_DNS_FALLBACK, &backup);
+        }
         self->ip_ = ip;
         self->connected_ = true;
     }

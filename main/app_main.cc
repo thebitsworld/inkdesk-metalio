@@ -642,6 +642,7 @@ public:
                                                  : KoSync::Describe(r);
         }
         ShowKosync();
+        DrawBanner(ko_status_.c_str()); // the result, hard to miss (the status line is small)
     }
 
     // Chapter (TOC entry) holding a text offset, or the book's title.

@@ -9,6 +9,8 @@
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
+#include <esp_timer.h>
+#include <lwip/netdb.h>
 
 #define TAG "Http"
 
@@ -61,6 +63,31 @@ int Open(esp_http_client* c, const char* method, const HttpHeaders& headers, con
     return 0;
 }
 
+// Look the host of `url` up (IPv4) and log how it went: DNS failures were
+// hard to tell from the HTTP client's own error.
+void ProbeDns(const std::string& url) {
+    const size_t start = url.find("://");
+    if (start == std::string::npos) return;
+    std::string host = url.substr(start + 3);
+    host = host.substr(0, host.find_first_of("/:?"));
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    const int64_t t0 = esp_timer_get_time();
+    const int err = getaddrinfo(host.c_str(), nullptr, &hints, &res);
+    const int ms = static_cast<int>((esp_timer_get_time() - t0) / 1000);
+    if (err == 0 && res != nullptr) {
+        const auto* in = reinterpret_cast<const sockaddr_in*>(res->ai_addr);
+        char ip[16];
+        inet_ntoa_r(in->sin_addr, ip, sizeof(ip));
+        ESP_LOGI(TAG, "DNS %s -> %s in %d ms", host.c_str(), ip, ms);
+    } else {
+        ESP_LOGW(TAG, "DNS %s failed (%d) after %d ms", host.c_str(), err, ms);
+    }
+    if (res) freeaddrinfo(res);
+}
+
 Client NewClient(const std::string& url) {
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
@@ -71,6 +98,7 @@ Client NewClient(const std::string& url) {
     cfg.user_agent = "inkdesk";
     cfg.disable_auto_redirect = true; // followed in Open (streamed reads)
     cfg.keep_alive_enable = false;
+    cfg.addr_type = HTTP_ADDR_TYPE_INET; // IPv4 lookups only (the reader has no IPv6 route)
     return Client(esp_http_client_init(&cfg));
 }
 
@@ -81,6 +109,7 @@ HttpResponse HttpRequest(const char* method, const std::string& url, const HttpH
     HttpResponse r;
     ESP_LOGI(TAG, "%s %s (internal heap %u)", method, url.c_str(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    ProbeDns(url);
     Client c = NewClient(url);
     if (!c) {
         r.error = "no client";
