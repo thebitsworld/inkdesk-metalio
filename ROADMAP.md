@@ -497,9 +497,15 @@ and table of contents (touch the middle of a page); USB drive mode
      6. Search in the book (6ce8b67): magnifier in the menu's chapter row,
         marks/case ignored, up to 200 places in TocView. Speed on the
         device not measured (PC: 90 ms for 14 MB).
-   - Next in the list: fonts from the SD card, MOBI/AZW3, library covers
-     and filters, Wi-Fi (send books, KOSync, OPDS), key mapping, light
-     schedule, web installer, per-book overrides, word/letter spacing.
+     7. Fonts from the card (9c37cd4): CrossInk .cpfont v4 in /sd/fonts
+        (`<Name>_<size>.cpfont`), in the menu's "Kiểu chữ" cycle after the
+        built-ins; tools/fonts/README.md shows how to make them. Test files:
+        WSL ~/ref/cpfonts (NotoSans 16, LexendSD 16/20). CrossInk's
+        "reading"/"builtin" intervals lack IPA (U+0250-02AF): add it for
+        dictionary phonetics.
+   - Next in the list: library covers and filters, key mapping, light
+     schedule, per-book overrides, word/letter spacing, MOBI/AZW3, Wi-Fi
+     (send books, KOSync, OPDS), web installer.
    - Device checks to hand the owner: the footer choices, the sleep screen
      (cover, title frame for TXT), setting the clock and that it survives a
      reset (RTC), the stats after some reading, the goal cycle, that EPUBs
@@ -507,6 +513,8 @@ and table of contents (touch the middle of a page); USB drive mode
      Copy a StarDict dictionary (e.g. an English-Vietnamese one) to
      /sd/dict and look words up; time the first lookup (index scan) and a
      search in a large book.
+     Copy ~/ref/cpfonts/*.cpfont to /sd/fonts and cycle "Kiểu chữ"; check
+     the load time and that page turns stay as fast.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
