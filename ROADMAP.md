@@ -93,8 +93,8 @@ mean "read the vendor code, write our own".
       loaded): the old book is released first and the text reserved once.
 - [x] Books of any size: text cached on the SD card and read through a
       512 KB window (TXT and EPUB); chapter-title TOC fallback.
-- [x] TXT: legacy Vietnamese encodings (27 November 2026, host-checked,
-      not yet on the device). A TXT file without a BOM that is not UTF-8 is
+- [x] TXT: legacy Vietnamese encodings (27 November 2026, owner checked
+      on the device). A TXT file without a BOM that is not UTF-8 is
       guessed from its first 64 KB (Windows-1258, TCVN3 or VNI: the decoding
       with the most common Vietnamese words wins; Windows-1258 when none has
       any) and decoded to NFC UTF-8 (`main/vn_legacy.cc`). TXT cache v8.
@@ -276,9 +276,12 @@ and table of contents (touch the middle of a page); USB drive mode
    rows for black depth, standby after, power off after, light colour,
    light level, clean refresh every N pages; tap a row to cycle, saved in
    NVS namespace `settings` (`main/settings.cc`, `main/settings_view.cc`).
-7. Old Vietnamese TXT encodings: done on the host, **not yet checked on the
-   device** (a session on 27 November 2026 on a second PC, user `quang`,
-   repo at `~/inkdesk-metalio` in the same WSL layout). `main/vn_legacy.cc`:
+7. Old Vietnamese TXT encodings: done, owner checked on the device
+   (27 November 2026, from a second PC: user `quang`, same WSL layout, the
+   device on **COM9** there). Test files `thu-tcvn3.txt`, `thu-vni.txt`,
+   `thu-cp1258.txt` (the built-in sample encoded by Unikey) are in
+   `/sd/books`; all three read right, and the device's cache of `thu-vni`
+   (3385 bytes) matches the host conversion. `main/vn_legacy.cc`:
    `DetectTextEncoding` (UTF-8 unless invalid sequences are more than 1/20
    of the multi-byte ones; then the legacy decoding of the first 32 KB with
    the most hits in a list of common Vietnamese words) and `LegacyDecoder`
@@ -328,3 +331,8 @@ and table of contents (touch the middle of a page); USB drive mode
   owner taps Xong (and sometimes replugs).
 - `render.sh` turns pages into PNGs with the ESP-IDF Python, which has no
   Pillow on a fresh install: `~/.espressif/python_env/*/bin/python -m pip install pillow`.
+- The boot log is only on the serial port while it is open: to see the
+  first lines, reset with `python -m esptool --chip esp32s31 --port COMx chip-id`
+  and start `readlog.py` right after (read at least 20 s; shorter reads
+  stopped before the app's own lines). `TXT encoding: ...` is logged only
+  when a book is converted, not when its cache is reused.
