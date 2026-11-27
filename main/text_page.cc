@@ -162,7 +162,7 @@ int TextPage::MeasureWord(const char* begin, const char* end, int* style) const 
         if (p < end) cp = font.applyLigatures(cp, p);
         if (utf8IsCombiningMark(cp)) continue; // placed over the previous glyph, no advance
         if (prev) pen += font.getKerning(prev, cp);
-        if (const EpdGlyph* g = font.getGlyph(cp)) pen += g->advanceX;
+        if (const EpdGlyph* g = font.getGlyph(cp)) pen += g->advanceX + letter_spacing_fp_;
         prev = cp;
     }
     return fp4::toPixel(pen);
@@ -258,7 +258,7 @@ int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline, 
         base_x = x + fp4::toPixel(pen);
         DrawGlyph(g, base_x, baseline);
         base = g;
-        if (g) pen += g->advanceX;
+        if (g) pen += g->advanceX + letter_spacing_fp_;
         prev = cp;
     }
     return fp4::toPixel(pen);
@@ -479,7 +479,8 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         }
         heading_para_ = heading;
         cur_ = heading ? heading_ : font_;
-        const int space_w = SpaceWidth();
+        const int space_w = std::max(1, SpaceWidth() * style.word_spacing / 100);
+        letter_spacing_fp_ = fp4::fromPixel(style.letter_spacing);
         const int ascent = cur_->ascender;
         const int descent = -cur_->descender;
         const int line_step = cur_->advanceY + style.line_gap;

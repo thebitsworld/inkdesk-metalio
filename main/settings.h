@@ -23,6 +23,8 @@ enum class Setting : int {
     kKeyHold,       // holding a volume key in a book: next/previous chapter, or nothing
     kLightOnAt,     // frontlight on at this hour (needs the clock)
     kLightOffAt,    // frontlight off at this hour
+    kWordSpacing,   // reading: space between words (the menu is full: on the settings screen)
+    kLetterSpacing, // reading: space between letters
     // Reading layout (the reader menu; not on the settings screen). Global,
     // as in dpReader 1.4.4+: every book uses the same.
     kFontSize,
@@ -48,6 +50,8 @@ struct ReaderLayout {
     int paragraph_gap; // pixels after a paragraph
     int family;        // 0 Bitter (serif), 1 Lexend Deca (sans)
     std::string font_name; // a family from the card (SdFonts); wins over `family` when set
+    int word_spacing = 100; // percent of the font's space
+    int letter_spacing = 0; // pixels after each letter
     bool operator==(const ReaderLayout&) const = default;
 };
 

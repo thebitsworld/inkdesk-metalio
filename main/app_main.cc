@@ -897,6 +897,10 @@ private:
         case Setting::kCleanEvery:
             reader_.SetCleanEvery(cfg.CleanEvery());
             break;
+        case Setting::kWordSpacing:
+        case Setting::kLetterSpacing:
+            reader_.SetLayout(cfg.Layout()); // the book is laid out again when shown
+            break;
         default: // standby and power-off times are read when used
             break;
         }

@@ -45,6 +45,11 @@ constexpr const char* kLightOnTexts[] = {"Không", "17:00", "18:00", "19:00", "2
 constexpr int kLightOnHours[] = {-1, 17, 18, 19, 20};
 constexpr const char* kLightOffTexts[] = {"Không", "21:00", "22:00", "23:00", "0:00"};
 constexpr int kLightOffHours[] = {-1, 21, 22, 23, 0};
+// Spacing (CrossInk: word spacing 50-200 %, letter spacing -2..+2 px).
+constexpr const char* kWordSpacingTexts[] = {"Hẹp", "Vừa", "Rộng", "Rất rộng"};
+constexpr int kWordSpacings[] = {75, 100, 130, 160};
+constexpr const char* kLetterSpacingTexts[] = {"Sát (−1)", "Vừa (0)", "Thưa (+1)", "Rất thưa (+2)"};
+constexpr int kLetterSpacings[] = {-1, 0, 1, 2};
 // Reading layout. Defaults keep the look before these settings existed
 // (Bitter 14, 40 px margins, justified, indented).
 constexpr const char* kSizeTexts[] = {"12", "14", "16", "18", "20"};
@@ -79,6 +84,8 @@ const Spec kSpecs[] = {
     SPEC("keyhold", "Giữ phím âm lượng", 0, kKeyHoldTexts),
     SPEC("lighton", "Tự bật đèn lúc", 0, kLightOnTexts),
     SPEC("lightoff", "Tự tắt đèn lúc", 0, kLightOffTexts),
+    SPEC("wordsp", "Khoảng cách từ", 1, kWordSpacingTexts),
+    SPEC("lettersp", "Khoảng cách chữ", 1, kLetterSpacingTexts),
     SPEC("fontsize", "Cỡ chữ", 1, kSizeTexts),
     SPEC("spacing", "Giãn dòng", 2, kSpacingTexts),
     SPEC("margin", "Lề", 2, kMarginTexts),
@@ -175,7 +182,8 @@ bool Settings::Step(Setting s, int delta) {
 ReaderLayout Settings::Layout() const {
     return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
             Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)],
-            Index(Setting::kFontFamily), font_name_};
+            Index(Setting::kFontFamily), font_name_, kWordSpacings[Index(Setting::kWordSpacing)],
+            kLetterSpacings[Index(Setting::kLetterSpacing)]};
 }
 
 int Settings::LightOnHour() const {

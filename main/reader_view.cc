@@ -134,6 +134,8 @@ void ReaderView::SetLayout(const ReaderLayout& layout) {
     style_.paragraph_gap = layout.paragraph_gap;
     style_.first_line_indent = layout.indent ? line * 9 / 10 : 0;
     style_.justify = layout.justify;
+    style_.word_spacing = layout.word_spacing;
+    style_.letter_spacing = layout.letter_spacing;
     box_ = {layout.margin, kPageTop, kW - 2 * layout.margin, kPageH};
     if (book_ != nullptr && !starts_.empty()) { // same first byte, new page breaks
         const size_t pos = Position();

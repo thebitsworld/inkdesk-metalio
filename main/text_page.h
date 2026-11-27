@@ -78,6 +78,8 @@ struct PageStyle {
     int paragraph_gap = 10;    // extra pixels after a paragraph
     int first_line_indent = 32;
     bool justify = true;
+    int word_spacing = 100; // space width in percent of the font's
+    int letter_spacing = 0; // extra pixels after each letter
 };
 
 class TextPage {
@@ -157,6 +159,7 @@ private:
     bool Hyphenate(const char* begin, const char* end, int style, int room, Word* out) const;
     // Draw a laid-out word (and its hyphen); records note references and the word's box.
     void DrawLaidOutWord(const Word& w, int x, int baseline, const char* text_base);
+    int32_t letter_spacing_fp_ = 0; // PageStyle::letter_spacing of the page being laid out (fp4)
     // Gray of the last mark covering [begin, end), or -1.
     int MarkGray(size_t begin, size_t end) const;
     // Draw a line's words at `xs`, with mark backgrounds first.
