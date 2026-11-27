@@ -602,11 +602,12 @@ public:
         panel_.Show("Đồng bộ KOReader", ko_status_,
                     {{"Máy chủ", ks.Server()},
                      {"Tên đăng nhập", ks.User().empty() ? std::string("(chạm để nhập)") : ks.User()},
-                     {"Mật khẩu", ks.HasPassword() ? std::string("••••••••") : std::string("(chạm để nhập)")}},
-                    "Đồng bộ vị trí đọc sách EPUB với KOReader (điện thoại, Kobo, máy tính…) và CrossPoint qua "
-                    "máy chủ KOSync (mặc định: máy chủ của CrossPoint). Trong KOReader dùng cùng máy chủ và tài "
-                    "khoản (Công cụ › Đồng bộ tiến trình › Máy chủ tuỳ chỉnh).\n"
-                    "Khi đọc: mở menu, chạm biểu tượng hai mũi tên cạnh kính lúp.",
+                     {"Mật khẩu", ks.HasPassword() ? std::string("••••••••") : std::string("(chạm để nhập)")},
+                     {"Nhận diện sách", ks.MatchByName() ? "Theo tên tệp" : "Theo nội dung tệp (binary)"},
+                     {"Khi vị trí khác nhau", ks.Smart() ? "Lấy chỗ đọc xa hơn" : "Hỏi mỗi lần"},
+                     {"Tự đồng bộ", ks.Auto() ? "Khi mở sách, rời sách và khi nghỉ" : "Tắt (bấm nút trong menu)"}},
+                    "Dùng cùng máy chủ, tài khoản và cách nhận diện sách với KOReader, CrossPoint. Khi đọc: menu › "
+                    "nút hai mũi tên cạnh kính lúp.",
                     {"Đăng nhập", "Tạo tài khoản"});
     }
 
@@ -625,6 +626,19 @@ public:
             return;
         case 2:
             StartTyping(Typing::KoPass, "Mật khẩu KOSync", "Mật khẩu (chỉ lưu dạng mã MD5)", "", "Lưu ›", true);
+            return;
+        case 3:
+            ks.ToggleMatchByName();
+            ko_doc_path_.clear(); // the id changes
+            ShowKosync();
+            return;
+        case 4:
+            ks.ToggleSmart();
+            ShowKosync();
+            return;
+        case 5:
+            ks.ToggleAuto();
+            ShowKosync();
             return;
         default:
             break;
@@ -675,10 +689,7 @@ public:
             return;
         }
         panel_.ShowBusy("Đồng bộ vị trí", "Đang hỏi máy chủ…");
-        if (ko_doc_path_ != book_.Path()) {
-            ko_doc_id_ = KoDocumentId(book_.Path());
-            ko_doc_path_ = book_.Path();
-        }
+        UpdateDocId();
         KoSync& ks = KoSync::Get();
         KoSync::Remote remote;
         const KoSync::Result r = ks.Pull(ko_doc_id_, &remote);
@@ -692,6 +703,19 @@ public:
             sync_remote_ = KoOffsetOf(book_, remote.progress, remote.percentage, &exact);
             ESP_LOGI(TAG, "sync: server %s (%.4f) -> %u%s, here %u", remote.progress.c_str(), remote.percentage,
                      static_cast<unsigned>(sync_remote_), exact ? "" : " (approximate)", static_cast<unsigned>(here));
+            if (ks.Smart()) { // the place further in the book wins
+                if (sync_remote_ > here) {
+                    Wifi::Get().Stop();
+                    mode_ = Mode::Reader;
+                    reader_.JumpTo(sync_remote_);
+                    DrawBanner(("Đến chỗ của " + (remote.device.empty() ? std::string("máy kia") : remote.device) +
+                                " (" + Percent(remote.percentage) + ").")
+                                   .c_str());
+                } else {
+                    PushHere();
+                }
+                return;
+            }
             std::string who = remote.device.empty() ? std::string("Máy kia") : "Máy kia (" + remote.device + ")";
             if (remote.device_id == ks.DeviceId()) who = "Máy này, lần trước";
             if (remote.timestamp > 0) {
@@ -710,6 +734,30 @@ public:
             return;
         }
         PushHere();
+    }
+
+    void UpdateDocId() {
+        const std::string key = book_.Path() + (KoSync::Get().MatchByName() ? "#name" : "#bin");
+        if (ko_doc_path_ == key) return;
+        ko_doc_id_ = KoSync::Get().DocumentId(book_.Path());
+        ko_doc_path_ = key;
+    }
+
+    bool AutoSyncOn() const {
+        return KoSync::Get().Auto() && KoSync::Get().Configured() && !book_.Spine().empty() &&
+               !Wifi::Get().SavedSsid().empty();
+    }
+
+    // Automatic sync: the place goes to the server without asking (leaving a
+    // book, standby). Wi-Fi is joined for it and stopped after.
+    void PushQuietly() {
+        if (!AutoSyncOn()) return;
+        Wifi& w = Wifi::Get();
+        if (!w.Connected() && !w.ConnectSaved()) return;
+        UpdateDocId();
+        const KoSync::Result r = KoSync::Get().Push(ko_doc_id_, KoXPointer(book_, reader_.Position()), HerePercent());
+        ESP_LOGI(TAG, "auto sync on leaving: %s", KoSync::Describe(r));
+        w.Stop();
     }
 
     void PushHere() {
@@ -1277,6 +1325,10 @@ public:
             } else if (reader_.MenuOpen()) {
                 reader_.CloseMenu(); // any key closes the menu
             } else if (k == kBoot) {
+                if (AutoSyncOn()) {
+                    DrawBanner("Đang gửi vị trí đọc…");
+                    PushQuietly();
+                }
                 ShowLibrary();
             } else {
                 reader_.Turn(KeyDirection(k));
@@ -1454,6 +1506,7 @@ private:
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
+        if (AutoSyncOn()) SyncBook(); // the server's place first (asks, or the smart choice)
         // The cover for the library's grid, once per book.
         struct stat st = {};
         if (!path.empty() && stat(Thumbnail::PathFor(path).c_str(), &st) != 0) {
@@ -1545,6 +1598,7 @@ private:
         ESP_LOGI(TAG, "idle: standby");
         stats_.Pause(); // the time until now is saved; standby does not count
         server_.Stop(); // no radio in standby
+        if (mode_ == Mode::Reader) PushQuietly(); // automatic sync: the place before sleeping
         Wifi::Get().Stop();
         if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
         if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;

@@ -29,6 +29,19 @@ public:
     void SetUser(const std::string& user);
     void SetPassword(const std::string& password); // kept as its MD5 only
 
+    // Options (as CrossPoint's KOReader sync settings):
+    /** Book ids from the file name instead of its content (KOReader "filename" matching). */
+    bool MatchByName() const { return by_name_; }
+    /** Another place on the server: take the one further in the book (CrossPoint "smart sync") instead of asking. */
+    bool Smart() const { return smart_; }
+    /** Sync when a book opens, and send the place when leaving it or going to standby. */
+    bool Auto() const { return auto_; }
+    void ToggleMatchByName();
+    void ToggleSmart();
+    void ToggleAuto();
+    /** The document id of a book file by the chosen matching. */
+    std::string DocumentId(const std::string& path) const;
+
     enum class Result { Ok, NoAccount, AuthFailed, UserExists, NotFound, Network, Server };
     static const char* Describe(Result r);
 
@@ -54,4 +67,5 @@ private:
     std::string server_ = kDefaultServer;
     std::string user_;
     std::string key_; // MD5 of the password
+    bool by_name_ = false, smart_ = false, auto_ = false;
 };
