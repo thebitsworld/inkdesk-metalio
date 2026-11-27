@@ -40,10 +40,21 @@ inline void nvs_close(nvs_handle_t) {}
 H
 ID=$R/components/image_decode
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
+# The firmware embeds the hyphenation patterns with EMBED_TXTFILES; same symbols here.
+cat > "$BUILD/hyph.S" <<S
+.section .rodata
+.global _binary_hyph_en_us_pat_txt_start
+_binary_hyph_en_us_pat_txt_start:
+.incbin "$R/main/assets/hyph-en-us.pat.txt"
+.byte 0
+.global _binary_hyph_en_us_pat_txt_end
+_binary_hyph_en_us_pat_txt_end:
+S
+gcc -c "$BUILD/hyph.S" -o "$BUILD/hyph.o"
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

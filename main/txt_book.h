@@ -55,6 +55,11 @@ public:
     /** Packed picture data from the book's image file (see text_page.h kImageMark). */
     bool ReadImage(uint32_t offset, size_t bytes, uint8_t* out) const;
 
+    /** English text: hyphenate at line ends. */
+    bool Hyphenate() const { return hyphenate_; }
+    /** Offset of the note a reference mark at `ref` points to, or SIZE_MAX. */
+    size_t NoteTarget(size_t ref) const;
+
 private:
     void Release();
     bool LoadWindow(size_t from, size_t to) const;
@@ -63,6 +68,8 @@ private:
     std::string title_;
     std::string text_path_; // cache file; empty for embedded text
     std::string image_path_; // pictures of an EPUB; empty when it has none
+    bool hyphenate_ = false;
+    std::vector<std::pair<size_t, size_t>> notes_; // reference mark offset -> note offset, sorted
     size_t size_ = 0;
     std::vector<TocEntry> toc_;
     mutable std::string window_;

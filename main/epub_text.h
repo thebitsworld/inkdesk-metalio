@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct TocEntry {
@@ -32,6 +33,9 @@ struct EpubText {
     int chapters = 0;
     int images = 0;         // pictures written to the image file
     size_t image_bytes = 0; // bytes written to the image file
+    bool hyphenate = false; // English text (dc:language "en" and nearly all ASCII)
+    // Note references: offset of the kNoteMark in the text -> offset of the note.
+    std::vector<std::pair<size_t, size_t>> notes;
 };
 
 /**

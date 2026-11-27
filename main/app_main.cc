@@ -18,8 +18,8 @@
 //   device light-sleeps in 60 s slices; the power key wakes it (without
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
-#include "bq27220_gauge.h"
 #include "fonts.h"
+#include "metalio_bsp_hooks.h"
 #include "frontlight.h"
 #include "library_view.h"
 #include "metalio_accel.h"
@@ -28,6 +28,8 @@
 #include "metalio_touch.h"
 #include "metalio_vibe.h"
 #include "reader_view.h"
+#include "settings.h"
+#include "settings_view.h"
 #include "toc_view.h"
 #include "txt_book.h"
 #include "usb_view.h"
@@ -51,7 +53,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, HardwareTest, Usb };
+enum class Mode { Library, Reader, Toc, HardwareTest, Usb, Settings };
 
 bool MountSd() {
     if (metalio_sd_mount() != ESP_OK) return false;
@@ -86,14 +88,11 @@ void DrawTestScreen() {
 }
 
 void LogStatus() {
-    int level = -1;
-    bool charging = false, discharging = false;
-    // The vendor sampled the gauge from a system-monitor task (not ported):
-    // read it directly here.
-    auto& gauge = Bq27220Gauge::GetInstance();
-    gauge.GetBatteryLevel(level, charging, discharging);
-    uint16_t mv = 0;
-    gauge.GetVoltageMv(mv);
+    // Sampled by the BSP's battery monitor task.
+    const metalio_battery_t battery = metalio_battery();
+    const int level = battery.level;
+    const bool charging = battery.charging;
+    const unsigned mv = static_cast<unsigned>(battery.mv);
     int gx = 0, gy = 0, gz = 0;
     const bool accel = MetalioAccel_GetAppGravity(&gx, &gy, &gz);
     const time_t now = time(nullptr);
@@ -106,9 +105,34 @@ void LogStatus() {
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
+} // namespace
+
+// Battery protection (cx25601n.cc) is about to cut the battery: say so on the
+// panel, which keeps the message after power is gone. Runs in the charger's
+// shutdown task; skipped in standby, when the panel is parked.
+extern "C" bool metalio_bsp_show_low_battery_notice(bool low_voltage) {
+    if (metalio_standby_active()) return false;
+    TextPage ui(UiFont());
+    constexpr int kH = 160;
+    const int y = METALIO_LOGICAL_H - kH;
+    metalio_panel_fill_rect(0, y, METALIO_LOGICAL_W, kH, 15);
+    metalio_panel_fill_rect(0, y, METALIO_LOGICAL_W, 4, 0);
+    const char* line1 = "Pin đã cạn: máy tự tắt.";
+    const char* line2 = low_voltage ? "Hãy cắm sạc trước khi bật lại." : "Hãy sạc pin rồi bật lại.";
+    ui.DrawLine(line1, (METALIO_LOGICAL_W - ui.MeasureLine(line1)) / 2, y + 64);
+    ui.DrawLine(line2, (METALIO_LOGICAL_W - ui.MeasureLine(line2)) / 2, y + 116);
+    Frontlight::GetInstance().ForceAllLow();
+    return metalio_panel_refresh_area(METALIO_REFRESH_FULL, 0, y, METALIO_LOGICAL_W, kH) == ESP_OK;
+}
+
+namespace {
+
 class App {
 public:
     void Start() {
+        Settings::Get().Load();
+        Apply(Setting::kBlackDepth);
+        Apply(Setting::kCleanEvery);
         sd_ok_ = MountSd();
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();
@@ -119,18 +143,33 @@ public:
     void OnTouchRelease(const metalio_touch_point_t& p) {
         switch (mode_) {
         case Mode::Library:
-            if (library_.HitUsbButton(p.start_x, p.start_y)) {
+            if (library_.HitSettingsButton(p.start_x, p.start_y)) {
+                ShowSettings();
+            } else if (library_.HitUsbButton(p.start_x, p.start_y)) {
                 StartUsb();
             } else if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
                 if (!OpenBook(*path)) library_.Show();
+            }
+            break;
+        case Mode::Settings:
+            if (settings_.HitBack(p.start_x, p.start_y)) {
+                ShowLibrary();
+            } else if (const Setting s = settings_.Hit(p.start_x, p.start_y); s != Setting::kCount) {
+                Settings::Get().Cycle(s);
+                Apply(s);
+                settings_.Show();
             }
             break;
         case Mode::Usb:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
             break;
         case Mode::Reader:
-            if (p.start_x > METALIO_LOGICAL_W / 3 && p.start_x < METALIO_LOGICAL_W * 2 / 3 &&
-                p.start_y > METALIO_LOGICAL_H / 4 && p.start_y < METALIO_LOGICAL_H * 3 / 4) {
+            if (reader_.NoteOpen()) {
+                reader_.CloseNote();
+            } else if (const size_t note = reader_.NoteAt(p.start_x, p.start_y); note != static_cast<size_t>(-1)) {
+                reader_.ShowNote(note);
+            } else if (p.start_x > METALIO_LOGICAL_W / 3 && p.start_x < METALIO_LOGICAL_W * 2 / 3 &&
+                       p.start_y > METALIO_LOGICAL_H / 4 && p.start_y < METALIO_LOGICAL_H * 3 / 4) {
                 mode_ = Mode::Toc;
                 toc_.Open(&book_.Toc(), reader_.Position());
             } else {
@@ -170,7 +209,9 @@ public:
             }
             break;
         case Mode::Reader:
-            if (k == kBoot) {
+            if (reader_.NoteOpen()) {
+                reader_.CloseNote();
+            } else if (k == kBoot) {
                 ShowLibrary();
             } else {
                 reader_.Turn(k == kVolDown ? 1 : -1);
@@ -178,6 +219,9 @@ public:
             break;
         case Mode::Usb:
             if (k == kBoot) StopUsb();
+            break;
+        case Mode::Settings:
+            if (k == kBoot) ShowLibrary();
             break;
         case Mode::Toc:
             if (k == kBoot) {
@@ -209,13 +253,13 @@ public:
         ApplyLight();
     }
 
-    // Standby after kIdleUs without touch or keys (vendor: fixed 5 minutes).
+    // Standby after the configured idle time without touch or keys (vendor: 5 minutes).
     void MaybeStandby() {
         if (mode_ == Mode::Usb || mode_ == Mode::HardwareTest) {
             NoteActivity(); // never while the card is on the PC or during the test screen
             return;
         }
-        if (esp_timer_get_time() - last_activity_ >= kIdleUs) Standby();
+        if (esp_timer_get_time() - last_activity_ >= Settings::Get().StandbyAfterUs()) Standby();
     }
 
     void Poll() {
@@ -223,6 +267,32 @@ public:
     }
 
 private:
+    void ShowSettings() {
+        mode_ = Mode::Settings;
+        settings_.SetCalibratedVcom(metalio_panel_loaded_vcom());
+        settings_.Show();
+    }
+
+    // Put a setting into effect (after loading or changing it).
+    void Apply(Setting s) {
+        const Settings& cfg = Settings::Get();
+        switch (s) {
+        case Setting::kBlackDepth:
+            // A VCOM calibrated for this unit (read from the Bluetooth chip) wins.
+            if (metalio_panel_loaded_vcom() == 0) metalio_panel_set_vcom(cfg.BlackDepthMv());
+            break;
+        case Setting::kLightColor:
+        case Setting::kLightLevel:
+            if (light_on_) ApplyLight();
+            break;
+        case Setting::kCleanEvery:
+            reader_.SetCleanEvery(cfg.CleanEvery());
+            break;
+        default: // standby and power-off times are read when used
+            break;
+        }
+    }
+
     void StartUsb() {
         mode_ = Mode::Usb;
         if (!usb_.Start()) ESP_LOGW(TAG, "USB drive not started");
@@ -251,13 +321,12 @@ private:
         return true;
     }
 
-    static constexpr int64_t kIdleUs = 5LL * 60 * 1000 * 1000;
-    static constexpr uint32_t kSliceMs = 60 * 1000;               // vendor: at most 60 s per light-sleep slice
-    static constexpr int64_t kPowerOffUs = 30LL * 60 * 1000 * 1000; // vendor default: power off after 30 min
+    static constexpr uint32_t kSliceMs = 60 * 1000; // vendor: at most 60 s per light-sleep slice
 
     void ApplyLight() {
-        Frontlight::GetInstance().SetCct(light_on_ ? FrontlightCct::kWarm : FrontlightCct::kOff);
-        Frontlight::GetInstance().SetBrightness(light_on_ ? 40 : 0);
+        const Settings& cfg = Settings::Get();
+        Frontlight::GetInstance().SetCct(light_on_ ? cfg.LightColor() : FrontlightCct::kOff);
+        Frontlight::GetInstance().SetBrightness(light_on_ ? cfg.LightLevel() : 0);
     }
 
     // A band over the bottom of whatever is on screen (the page stays visible).
@@ -277,6 +346,9 @@ private:
             break;
         case Mode::Toc:
             toc_.Show();
+            break;
+        case Mode::Settings:
+            settings_.Show();
             break;
         default:
             library_.Show();
@@ -305,7 +377,7 @@ private:
                 vTaskDelay(pdMS_TO_TICKS(1000)); // stay parked and try again
             }
             if (why == METALIO_WAKE_POWER_KEY) break;
-            if (slept >= kPowerOffUs && !power_off_tried) {
+            if (slept >= Settings::Get().PowerOffAfterUs() && !power_off_tried) {
                 power_off_tried = true;
                 ESP_LOGW(TAG, "standby for %lld min: power off", static_cast<long long>(slept / 60000000));
                 metalio_standby_exit();
@@ -361,6 +433,7 @@ private:
     LibraryView library_;
     ReaderView reader_;
     TocView toc_;
+    SettingsView settings_;
     UsbView usb_;
     TextPage ui_{UiFont()};
     bool light_on_ = false;

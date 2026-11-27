@@ -44,9 +44,6 @@ void UsbView::Draw(bool started) {
     const TextBox box = {kMarginX, 160, METALIO_LOGICAL_W - 2 * kMarginX, kButtonY - 200};
     ui_.DrawPage(body, 0, box, style);
 
-    // Diagnostics line (bring-up): raw TinyUSB state.
-    if (started) ui_.DrawLine(status_.c_str(), kMarginX, METALIO_LOGICAL_H - 40);
-
     metalio_panel_fill_rect(kButtonX, kButtonY, kButtonW, kButtonH, 0);
     const char* label = started ? "Xong" : "Quay lại";
     const int lw = ui_.MeasureLine(label);

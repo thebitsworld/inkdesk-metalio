@@ -25,6 +25,16 @@ public:
     size_t Position() const;
     /** Last TOC entry at or before the page on screen, or nullptr. */
     const TocEntry* CurrentChapter() const;
+    /** A clean (flashing) refresh every `n` page turns; 0: never. */
+    void SetCleanEvery(int n) { clean_every_ = n; }
+
+    /** Note offset for a touch on a note reference of the page on screen, or SIZE_MAX. */
+    size_t NoteAt(int x, int y) const;
+    /** Show a note in a box over the lower part of the page. */
+    void ShowNote(size_t offset);
+    bool NoteOpen() const { return note_open_; }
+    /** Close the note box (redraws the page). */
+    void CloseNote();
 
 private:
     bool AddPagesBefore(); // lay out backwards from the first known page start
@@ -37,4 +47,7 @@ private:
     size_t index_ = 0;
     bool at_end_ = false;
     int turns_ = 0;
+    int clean_every_ = 8;
+    size_t page_base_ = 0; // window base of the page on screen (note hits are relative to it)
+    bool note_open_ = false;
 };

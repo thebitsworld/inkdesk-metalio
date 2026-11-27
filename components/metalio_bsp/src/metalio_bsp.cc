@@ -176,6 +176,7 @@ extern "C" esp_err_t metalio_bsp_init(void) {
     if (!MetalioTouch_UpgradeOnBoot()) ESP_LOGE(TAG, "touch upgrade failed; continuing with touch probe");
 #endif
     MetalioPower_Init();
+    metalio_battery_start();
 
     // The vendor defers frontlight output until the Bluetooth chip's shared
     // power reset ends; inkdesk does not reset that rail at boot yet.

@@ -3,9 +3,11 @@
 #include "EpdFont.h"
 #include "FontDecompressor.h"
 #include "Utf8.h"
+#include "hyphenator.h"
 #include "metalio_bsp.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <vector>
 
@@ -46,7 +48,7 @@ std::string StripStyleMarks(const std::string& s) {
     out.reserve(s.size());
     const char* end = s.data() + s.size();
     for (const char* p = s.data(); p < end;) {
-        if (StyleMarkAt(p, end) >= 0) {
+        if (StyleMarkAt(p, end) >= 0 || NoteMarkAt(p, end)) {
             p += 3;
         } else {
             out += *p++;
@@ -78,8 +80,9 @@ bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* of
 struct TextPage::Word {
     const char* begin;
     const char* end;
-    int width;
-    int style; // style at `begin`
+    int width;   // including the hyphen
+    int style;   // style at `begin`
+    bool hyphen; // the word continues on the next line: draw '-' after it
 };
 
 TextPage::TextPage(const EpdFontData* font, const EpdFontData* heading)
@@ -129,6 +132,10 @@ int TextPage::MeasureWord(const char* begin, const char* end, int* style) const 
             cur_ = FontFor(s);
             font = EpdFont(cur_);
             prev = 0;
+            continue;
+        }
+        if (NoteMarkAt(p, end)) {
+            p += 3;
             continue;
         }
         uint32_t cp = NextCp(p);
@@ -208,6 +215,10 @@ int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline, 
             base = nullptr;
             continue;
         }
+        if (NoteMarkAt(p, end)) {
+            p += 3;
+            continue;
+        }
         uint32_t cp = NextCp(p);
         if (p < end) cp = font.applyLigatures(cp, p);
         const EpdGlyph* g = font.getGlyph(cp);
@@ -231,6 +242,53 @@ int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline, 
     return fp4::toPixel(pen);
 }
 
+bool TextPage::Hyphenate(const char* begin, const char* end, int style, int room, Word* out) const {
+    // Only plain ASCII tokens: leading punctuation, a run of letters, trailing punctuation.
+    const char* letters = begin;
+    while (letters < end && !isalpha(static_cast<unsigned char>(*letters))) {
+        if (static_cast<unsigned char>(*letters) >= 0x80) return false;
+        ++letters;
+    }
+    const char* letters_end = letters;
+    while (letters_end < end && isalpha(static_cast<unsigned char>(*letters_end))) ++letters_end;
+    for (const char* p = letters_end; p < end; ++p) {
+        if (static_cast<unsigned char>(*p) >= 0x80 || isalnum(static_cast<unsigned char>(*p))) return false;
+    }
+    const size_t n = static_cast<size_t>(letters_end - letters);
+    bool points[Hyphenator::kMaxWord];
+    if (!Hyphenator::English().Breaks(letters, n, points)) return false;
+    int s = style;
+    const int hyphen_w = MeasureWord("-", "-" + 1, &s);
+    for (size_t i = n; i-- > 0;) { // longest start first
+        if (!points[i]) continue;
+        const char* cut = letters + i + 1;
+        s = style;
+        const int w = MeasureWord(begin, cut, &s) + hyphen_w;
+        if (w <= room) {
+            *out = {begin, cut, w, style, true};
+            return true;
+        }
+    }
+    return false;
+}
+
+void TextPage::DrawLaidOutWord(const Word& w, int x, int baseline, const char* text_base) {
+    const int advance = DrawWord(w.begin, w.end, x, baseline, w.style);
+    if (w.hyphen) DrawWord("-", "-" + 1, x + advance, baseline, w.style);
+    for (const char* p = w.begin; p + 2 < w.end; ++p) {
+        if (!NoteMarkAt(p, w.end)) continue;
+        // A note reference: underline it (from the mark on: "customer![*]"
+        // underlines "[*]") and remember where it is.
+        int s = w.style;
+        const int lead = MeasureWord(w.begin, p, &s);
+        const int ref_w = std::max(8, MeasureWord(p, w.end, &s));
+        const int ascent = font_->ascender;
+        metalio_panel_fill_rect(x + lead, baseline + 4, ref_w, 2, 6);
+        note_hits_.push_back({x + lead, baseline - ascent, ref_w, ascent + 8, static_cast<size_t>(p - text_base)});
+        break;
+    }
+}
+
 int TextPage::DrawLine(const char* utf8, int x, int baseline) {
     heading_para_ = false;
     const char* end = utf8;
@@ -251,6 +309,7 @@ int TextPage::MeasureLine(const char* utf8) const {
 }
 
 size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style) {
+    note_hits_.clear();
     return Layout(text, start, box, style, true);
 }
 
@@ -384,10 +443,19 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 const int ww = MeasureWord(q, we, &run_style);
                 const int need = line.empty() ? ww : used + space_w + ww;
                 if (need > avail && !line.empty()) {
-                    run_style = word_style; // the word moves to the next line
+                    run_style = word_style; // the word moves to the next line...
+                    // ...or its hyphenated start fills the gap on this one.
+                    Word part;
+                    const int room = avail - used - space_w;
+                    if (hyphenate_ && !heading && style.justify && room >= 3 * space_w &&
+                        Hyphenate(q, we, word_style, room, &part)) {
+                        line.push_back(part);
+                        used += space_w + part.width;
+                        q = part.end;
+                    }
                     break;
                 }
-                line.push_back({q, we, ww, word_style});
+                line.push_back({q, we, ww, word_style, false});
                 used = need;
                 q = we;
             }
@@ -411,12 +479,12 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 if (heading) x = box.x + (box.w - used) / 2; // centred
                 if (justify) {
                     for (int i = 0; i < static_cast<int>(line.size()); ++i) {
-                        DrawWord(line[i].begin, line[i].end, x, baseline, line[i].style);
+                        DrawLaidOutWord(line[i], x, baseline, base);
                         x += line[i].width + (i < gaps ? slack / gaps + (i < slack % gaps ? 1 : 0) : 0);
                     }
                 } else {
                     for (const Word& wd : line) {
-                        DrawWord(wd.begin, wd.end, x, baseline, wd.style);
+                        DrawLaidOutWord(wd, x, baseline, base);
                         x += wd.width + space_w;
                     }
                 }

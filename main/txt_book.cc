@@ -31,18 +31,22 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 // v5: EPUB pictures (picture paragraphs U+E005 ..., image file <stem>.img).
 // v6: pictures of picture-only chapters (covers) get a page of their own
 //     ('!' at the end of their line).
+// v7: footnote reference marks (U+E006), note targets and the hyphenation
+//     flag in the index.
 // Positions saved against an older cache are mapped by skipping what the
 // newer versions added (MapOldPosition).
-constexpr int kCacheVersion = 6;
+constexpr int kCacheVersion = 7;
 
 // Offset in the new text (cache file) of byte `old_pos` of the text an older
-// cache version produced: the old text is the new one minus the own-page
-// flag '!' of picture lines (v6), minus whole picture lines for versions
-// before 5 and minus style marks before 4. An inline picture also splits
-// its paragraph, which shifts the mapping by one byte (corrected below).
+// cache version produced: the old text is the new one minus note marks
+// (v7), minus the own-page flag '!' of picture lines (v6), minus whole
+// picture lines before 5 and minus style marks before 4. An inline picture
+// also splits its paragraph, which shifts the mapping by one byte
+// (corrected below).
 size_t MapOldPosition(const std::string& text_path, size_t old_pos, int old_version) {
     const bool skip_styles = old_version < 4;
     const bool old_has_pictures = old_version >= 5;
+    const bool old_has_own_page = old_version >= 6;
     FILE* f = fopen(text_path.c_str(), "rb");
     if (f == nullptr) return old_pos;
     std::string buf(64 * 1024, '\0');
@@ -60,7 +64,7 @@ size_t MapOldPosition(const std::string& text_path, size_t old_pos, int old_vers
             }
             if (in_picture) {
                 in_picture = buf[i] != '\n';
-                if (!old_has_pictures || buf[i] == '!') continue; // not in the old text
+                if (!old_has_pictures || (buf[i] == '!' && !old_has_own_page)) continue; // not in the old text
                 if (plain == old_pos) {
                     done = true;
                     break;
@@ -87,6 +91,10 @@ size_t MapOldPosition(const std::string& text_path, size_t old_pos, int old_vers
                     if (!old_has_pictures) continue; // otherwise counted like text below
                 }
                 if (skip_styles && have && next[0] == 0x80 && next[1] >= 0x81 && next[1] <= 0x84) {
+                    skip = 2;
+                    continue;
+                }
+                if (have && next[0] == 0x80 && next[1] == 0x86) { // note marks are new in v7
                     skip = 2;
                     continue;
                 }
@@ -168,7 +176,7 @@ std::string OneLine(std::string s) {
 // Streams a TXT file into normalised text: UTF-16 (with BOM) to UTF-8,
 // NormaliseLineEnds, NFC. Works paragraph by paragraph, so the file size
 // is not limited by memory.
-bool ConvertTxt(FILE* in, FILE* out, size_t* written) {
+bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, size_t* other_chars) {
     constexpr size_t kChunk = 64 * 1024;
     enum class Enc { Utf8, Utf16Le, Utf16Be };
     Enc enc = Enc::Utf8;
@@ -184,6 +192,11 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written) {
         seg.assign(ready, 0, n);
         utf8ComposeNfcInPlace(seg.data());
         const size_t len = strlen(seg.c_str());
+        for (size_t i = 0; i < len; ++i) { // to tell English text (hyphenation)
+            const auto c = static_cast<unsigned char>(seg[i]);
+            if (c < 0x80 && isalpha(c)) ++*ascii_letters;
+            else if (c >= 0xC0) ++*other_chars;
+        }
         ready.erase(0, n);
         *written += len;
         return fwrite(seg.data(), 1, len, out) == len;
@@ -247,8 +260,9 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written) {
 }
 
 // Index file: title '\n' text-size '\n' toc-count '\n' {offset '\t' depth '\t' label '\n'}
+// then optional lines: "hyphen\t1" and {"note\t" ref-offset '\t' note-offset '\n'}.
 bool WriteIndex(const std::string& index_path, const std::string& title, size_t size,
-                const std::vector<TocEntry>& toc) {
+                const std::vector<TocEntry>& toc, bool hyphenate, const std::vector<std::pair<size_t, size_t>>& notes) {
     FILE* f = fopen(index_path.c_str(), "wb");
     if (f == nullptr) return false;
     bool ok = fprintf(f, "%s\n%u\n%u\n", OneLine(title).c_str(), static_cast<unsigned>(size),
@@ -256,11 +270,15 @@ bool WriteIndex(const std::string& index_path, const std::string& title, size_t 
     for (const TocEntry& e : toc) {
         ok = ok && fprintf(f, "%u\t%d\t%s\n", static_cast<unsigned>(e.offset), e.depth, OneLine(e.label).c_str()) > 0;
     }
+    if (hyphenate) ok = ok && fprintf(f, "hyphen\t1\n") > 0;
+    for (const auto& [ref, target] : notes) {
+        ok = ok && fprintf(f, "note\t%u\t%u\n", static_cast<unsigned>(ref), static_cast<unsigned>(target)) > 0;
+    }
     return fclose(f) == 0 && ok;
 }
 
 bool ReadIndex(const std::string& index_path, const std::string& text_path, std::string* title, size_t* size,
-               std::vector<TocEntry>* toc) {
+               std::vector<TocEntry>* toc, bool* hyphenate, std::vector<std::pair<size_t, size_t>>* notes) {
     FILE* f = fopen(index_path.c_str(), "rb");
     if (f == nullptr) return false;
     fseek(f, 0, SEEK_END);
@@ -296,6 +314,17 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
         if (t2 == std::string::npos) return false;
         toc->push_back({static_cast<size_t>(strtoul(entry.c_str(), nullptr, 10)),
                         static_cast<int>(strtol(entry.c_str() + t1 + 1, nullptr, 10)), entry.substr(t2 + 1)});
+    }
+    *hyphenate = false;
+    notes->clear();
+    while (next_line(entry)) {
+        if (entry == "hyphen\t1") {
+            *hyphenate = true;
+        } else if (entry.compare(0, 5, "note\t") == 0) {
+            char* end = nullptr;
+            const size_t ref = strtoul(entry.c_str() + 5, &end, 10);
+            if (end && *end == '\t') notes->push_back({ref, static_cast<size_t>(strtoul(end + 1, nullptr, 10))});
+        }
     }
     return true;
 }
@@ -336,6 +365,13 @@ void TxtBook::Release() {
     title_.clear();
     text_path_.clear();
     image_path_.clear();
+    hyphenate_ = false;
+    std::vector<std::pair<size_t, size_t>>().swap(notes_);
+}
+
+size_t TxtBook::NoteTarget(size_t ref) const {
+    const auto it = std::lower_bound(notes_.begin(), notes_.end(), std::make_pair(ref, size_t{0}));
+    return it != notes_.end() && it->first == ref ? it->second : static_cast<size_t>(-1);
 }
 
 bool TxtBook::ReadImage(uint32_t offset, size_t bytes, uint8_t* out) const {
@@ -364,7 +400,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     const std::string image_path = std::string(stem) + ".img";
 
     const int64_t t0 = esp_timer_get_time();
-    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_)) {
+    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_, &hyphenate_, &notes_)) {
         ESP_LOGI(TAG, "%s: cached text %u bytes, %u TOC entries in %lld ms", title_.c_str(),
                  static_cast<unsigned>(size_), static_cast<unsigned>(toc_.size()),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
@@ -389,14 +425,18 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             if (epub.images == 0) remove(image_path.c_str());
             size_ = epub.text_size;
             toc_ = std::move(epub.toc);
+            hyphenate_ = epub.hyphenate;
+            notes_ = std::move(epub.notes);
             title_ = epub.title.empty() ? TitleFromPath(path) : OneLine(utf8ComposeNfc(epub.title));
         } else if (FILE* in = fopen(path.c_str(), "rb")) {
-            ok = ConvertTxt(in, out, &size_);
+            size_t ascii = 0, other = 0;
+            ok = ConvertTxt(in, out, &size_, &ascii, &other);
             fclose(in);
+            hyphenate_ = other * 200 < ascii; // English-looking: under 0.5% non-ASCII
             title_ = TitleFromPath(path);
         }
         ok = fclose(out) == 0 && ok && size_ > 0;
-        ok = ok && WriteIndex(index_path, title_, size_, toc_);
+        ok = ok && WriteIndex(index_path, title_, size_, toc_, hyphenate_, notes_);
         if (!ok) {
             ESP_LOGW(TAG, "%s: conversion failed", path.c_str());
             remove(text_path.c_str());

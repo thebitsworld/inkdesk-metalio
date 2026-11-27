@@ -79,6 +79,10 @@ void ReviveUsbSerial() {
 
 } // namespace
 
+extern "C" bool metalio_standby_active(void) {
+    return s_parked;
+}
+
 extern "C" esp_err_t metalio_standby_enter(void) {
     if (s_parked) return ESP_OK;
     if (metalio_usb_disk_active()) return ESP_ERR_INVALID_STATE;

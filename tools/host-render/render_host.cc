@@ -81,6 +81,8 @@ int main(int argc, char** argv) {
   TextPage page(ReaderFont(), HeadingFont());
   page.SetStyleFonts(ReaderItalicFont(), ReaderBoldFont(), ReaderBoldItalicFont());
   page.SetImageReader([&book](uint32_t offset, size_t bytes, uint8_t* out) { return book.ReadImage(offset, bytes, out); });
+  page.SetHyphenate(book.Hyphenate());
+  fprintf(stderr, "hyphenation %s\n", book.Hyphenate() ? "on" : "off");
   size_t start = toc_index >= 0 ? book.Toc().at(toc_index).offset : 0;
   for (int n = 1; n <= 6 && start < book.Size(); ++n) {
     for (auto& row : g_fb) for (auto& p : row) p = 15;

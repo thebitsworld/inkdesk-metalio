@@ -134,6 +134,18 @@ void metalio_usb_disk_status(char* out, size_t size);
 /** Ask the power IC to cut power (vendor pulse train on TCA9555 P1.3). */
 void metalio_bsp_power_off_pulse(void);
 
+typedef struct {
+    int level;     // 0..100 %, -1 while the gauge has not answered
+    int mv;        // battery voltage, 0 if unknown
+    bool charging; // the charger is filling the battery
+} metalio_battery_t;
+
+/** Start the battery monitor (every 3 s); called by metalio_bsp_init. */
+void metalio_battery_start(void);
+
+/** Latest battery state from the monitor (no I2C access). */
+metalio_battery_t metalio_battery(void);
+
 // ---- Standby (light sleep) -------------------------------------------------------
 
 typedef enum {
@@ -161,6 +173,9 @@ esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why);
 
 /** Restore the P5 rail, panel bus, SD card (if it was mounted) and accelerometer. */
 esp_err_t metalio_standby_exit(void);
+
+/** Between metalio_standby_enter and _exit: the panel cannot be refreshed. */
+bool metalio_standby_active(void);
 
 #ifdef __cplusplus
 }

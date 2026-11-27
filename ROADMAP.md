@@ -229,7 +229,7 @@ and table of contents (touch the middle of a page); USB drive mode
    `power_hw_light_sleep_once`) parks SD, TPS, EPD bus, accelerometer INT,
    cuts P5 and light-sleeps in 60 s slices; the power key wakes it (that
    press does not switch the frontlight); 30 min of standby sends the
-   power-off pulse. Checked: banner, wake by power key, page redraw, touch
+   power-off pulse (both timeouts now set on the settings screen). Checked: banner, wake by power key, page redraw, touch
    and keys after wake; RTC trace `previous_sleep ... phase=9` = clean exit.
    Not yet checked: standby current (needs a meter), the 30 min power-off
    on battery and on USB power.
@@ -237,7 +237,8 @@ and table of contents (touch the middle of a page); USB drive mode
    `AT+RX=2`, `AT+MODE=1`, `AT+RDATA=470` -> `V1|-mV|panel`). The owner's
    unit answers `AT ERROR` (no record), so it keeps 1200 mV, the same as
    the vendor's default "black depth" level (1200/1600/2000 mV). A
-   black-depth setting could be offered once there is a settings screen.
+   black-depth setting is on the settings screen (locked to the panel's own
+   value when the Bluetooth chip has a record).
 4. EPUB italic/bold: done (cache v4). Style marks U+E001..E004 in the text
    (`text_page.h`), from `<i>/<em>/<cite>/<b>/<strong>`, CSS class rules
    (`.c`, `span.c`) in the book's stylesheets and `style=""`; fonts Bitter
@@ -252,9 +253,25 @@ and table of contents (touch the middle of a page); USB drive mode
    `U+E005 WxH@offset` (`!` = own page, for picture-only chapters such as
    covers). Pictures are never split across pages. Skipped: < 48 px,
    GIF/SVG, progressive JPEG. Device: 61 pictures decoded in 15.4 s; a cover
-   page draws in ~260 ms. Still missing: footnotes, hyphenation.
-5. Battery level is polled by the app every 10 s (vendor monitor task not
-   ported). Diagnostic line still shown on the USB screen.
+   page draws in ~260 ms.
+   Footnotes and hyphenation: done (cache v7, owner checked on the device).
+   A short `<a href="#…">` inside `<sup>` (or with note/footnote/fnref in
+   type/class/role) becomes a note mark U+E006; the `.toc` index lists
+   mark -> target offsets. The reader underlines the label; a tap opens a box
+   with the note text, any tap/key closes it. Hyphenation: Liang with the
+   en-US patterns (`main/hyphenator.cc`, `assets/hyph-en-us.pat.txt`), only
+   for books declared `en` and < 1 % non-ASCII letters (Calibre labels
+   Vietnamese books `en`); TXT < 0.5 %. Old positions are mapped by
+   `MapOldPosition(path, pos, old_version)`.
+5. Battery: done (owner checked). `src/metalio_battery.cc` monitor task
+   (3 s) keeps level/mV/charging (`metalio_battery()`); the charger's
+   low-battery hook draws "Pin đã cạn: máy tự tắt." before the cut. Icon +
+   percentage in the reader and library footers (`main/battery_icon.cc`).
+   USB diagnostic line removed.
+6. Settings screen: done (owner checked). "Cài đặt" in the library header;
+   rows for black depth, standby after, power off after, light colour,
+   light level, clean refresh every N pages; tap a row to cycle, saved in
+   NVS namespace `settings` (`main/settings.cc`, `main/settings_view.cc`).
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

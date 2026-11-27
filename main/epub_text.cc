@@ -253,6 +253,8 @@ bool IsBlockTag(const std::string& n) {
 struct Outline {
     std::vector<TocEntry> headings; // h1-h4
     std::vector<TocEntry> titles;   // paragraphs that look like chapter titles
+    std::vector<std::pair<size_t, std::string>> note_refs; // mark offset -> "entry#id"
+    size_t ascii_letters = 0, other_chars = 0;              // to tell English text
 };
 
 // Builds one chapter's text in `out`; `base` is the book offset of out[0].
@@ -276,10 +278,26 @@ public:
             AppendStyleMark(para_, style_);
             emitted_style_ = style_;
         }
+        if (c != ' ' && pending_note_) { // the note mark goes right before the reference's text
+            para_ += kNoteMark;
+            pending_note_ = false;
+        }
+        if (isalpha(static_cast<unsigned char>(c)) && static_cast<unsigned char>(c) < 0x80) {
+            ++outline_.ascii_letters;
+        } else if (static_cast<unsigned char>(c) >= 0xC0) { // first byte of a non-ASCII character
+            ++outline_.other_chars;
+        }
         para_ += c;
     }
     /** Style of the text that follows (TextStyle). */
     void SetStyle(int style) { style_ = style; }
+    /** The text that follows is a reference to the note at `key` ("entry#id"). */
+    void NoteRef(std::string key) {
+        if (heading_) return;
+        if (pending_note_ && !note_keys_.empty()) note_keys_.pop_back(); // the previous one had no text
+        note_keys_.push_back(std::move(key));
+        pending_note_ = true;
+    }
     void Str(const std::string& s) {
         for (char c : s) Char(c);
     }
@@ -296,6 +314,12 @@ public:
                 } else {
                     std::string plain = StripStyleMarks(composed);
                     if (LooksLikeChapterTitle(plain)) outline_.titles.push_back({at, 0, std::move(plain)});
+                    // Note marks, in order, take the queued note keys.
+                    size_t k = 0;
+                    for (size_t m = composed.find(kNoteMark); m != std::string::npos && k < note_keys_.size();
+                         m = composed.find(kNoteMark, m + 3)) {
+                        outline_.note_refs.push_back({at + m, std::move(note_keys_[k++])});
+                    }
                 }
                 out_ += composed;
                 out_ += '\n';
@@ -307,6 +331,8 @@ public:
         pending_space_ = false;
         heading_ = false;
         emitted_style_ = kStyleRegular; // every paragraph starts regular
+        pending_note_ = false;
+        note_keys_.clear();
     }
     void StartHeading() {
         Break();
@@ -338,6 +364,8 @@ private:
     bool heading_ = false;
     int style_ = kStyleRegular;         // style of the text being read
     int emitted_style_ = kStyleRegular; // style in effect at the end of para_
+    bool pending_note_ = false;         // a note reference starts at the next character
+    std::vector<std::string> note_keys_; // note keys of this paragraph's references
 };
 
 // ---- Italic / bold from tags, CSS classes and style attributes ------------------
@@ -372,6 +400,7 @@ uint8_t DeclStyle(const std::string& decls) {
 }
 
 std::string Trim(const std::string& s);
+std::string CleanLabel(const std::string& raw);
 
 // Rules whose selectors are a plain class (".c4", "span.c4"); others are ignored.
 void ParseCss(const std::string& css, ClassStyles& out) {
@@ -477,6 +506,12 @@ public:
         }
     }
     int Style() const { return (italic_ ? kStyleItalic : 0) | (bold_ ? kStyleBold : 0); }
+    bool Inside(const char* name) const {
+        for (const Element& e : stack_) {
+            if (e.name == name) return true;
+        }
+        return false;
+    }
 
 private:
     struct Element {
@@ -581,6 +616,27 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
                     tb.SetStyle(styles.Style());
                 }
                 if (name == "img") picture(tag, "src");
+                if (name == "a" && !self_closing) {
+                    // A footnote reference: a link to an anchor whose text is a
+                    // short marker ("1", "*", "[12]"), in <sup> or marked as a note.
+                    const std::string href = Attr(tag, "href");
+                    const size_t hash = href.find('#');
+                    if (hash != std::string::npos && hash + 1 < href.size()) {
+                        std::string kind = Attr(tag, "type") + " " + Attr(tag, "class") + " " + Attr(tag, "role");
+                        for (char& ch : kind) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+                        const bool noteish = kind.find("note") != std::string::npos ||
+                                             kind.find("footnote") != std::string::npos ||
+                                             kind.find("fnref") != std::string::npos;
+                        const size_t close = html.find("</", gt + 1);
+                        const std::string label =
+                            close == std::string::npos ? std::string() : CleanLabel(html.substr(gt + 1, close - gt - 1));
+                        if (!label.empty() && label.size() <= 6 && (noteish || styles.Inside("sup"))) {
+                            const std::string file =
+                                hash == 0 ? entry : ResolveHref(dir, href.substr(0, hash));
+                            tb.NoteRef(file + "#" + PercentDecode(href.substr(hash + 1)));
+                        }
+                    }
+                }
             } else {
                 styles.Close(name);
                 tb.SetStyle(styles.Style());
@@ -994,6 +1050,21 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
         ESP_LOGI(TAG, "%d pictures, %u KB, decoded in %lld ms", out.images, static_cast<unsigned>(out.image_bytes / 1024),
                  static_cast<long long>(image_us / 1000));
     }
+    // Footnote references whose target was found in the converted text.
+    out.notes.clear();
+    for (const auto& [ref, key] : outline.note_refs) {
+        const auto a = anchors.find(key);
+        if (a != anchors.end() && a->second < written && a->second != ref) out.notes.push_back({ref, a->second});
+    }
+    // Hyphenate only English books: dc:language says "en" (Calibre writes it
+    // by default, also for Vietnamese books) and under 1% non-ASCII letters.
+    std::string lang = Trim(ElementText(opf, "language"));
+    for (char& ch : lang) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    out.hyphenate = lang.compare(0, 2, "en") == 0 && outline.other_chars * 100 < outline.ascii_letters;
+    ESP_LOGI(TAG, "%u note references of %u, language \"%s\", %u%% non-ASCII: hyphenation %s",
+             static_cast<unsigned>(out.notes.size()), static_cast<unsigned>(outline.note_refs.size()), lang.c_str(),
+             static_cast<unsigned>(outline.ascii_letters ? outline.other_chars * 100 / outline.ascii_letters : 0),
+             out.hyphenate ? "on" : "off");
     return written > 0;
 }
 

@@ -24,6 +24,8 @@ public:
 
     /** The "USB" button in the header (copy books from a PC). */
     bool HitUsbButton(int x, int y) const;
+    /** The "Cài đặt" (settings) button in the header. */
+    bool HitSettingsButton(int x, int y) const;
 
 private:
     struct Entry {
@@ -37,4 +39,6 @@ private:
     std::vector<Entry> entries_;
     bool sd_mounted_ = false;
     int page_ = 0;
+    int usb_x_ = 440; // left edges of the header buttons, set by Show
+    int settings_x_ = 300;
 };

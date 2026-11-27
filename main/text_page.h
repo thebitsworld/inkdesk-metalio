@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "EpdFontData.h"
 
@@ -36,7 +37,19 @@ inline void AppendStyleMark(std::string& s, int style) {
     s += static_cast<char>(0x81 + style);
 }
 
-/** The text without style marks (labels, titles). */
+/**
+ * U+E006 right before a note reference (a footnote link such as "[1]"): the
+ * reference is underlined and its place recorded (TextPage::NoteHits) so a
+ * touch can open the note. Zero width, like the style marks.
+ */
+inline constexpr char kNoteMark[] = "\xEE\x80\x86";
+
+inline bool NoteMarkAt(const char* p, const char* end) {
+    return end - p >= 3 && static_cast<uint8_t>(p[0]) == 0xEE && static_cast<uint8_t>(p[1]) == 0x80 &&
+           static_cast<uint8_t>(p[2]) == 0x86;
+}
+
+/** The text without style and note marks (labels, titles). */
 std::string StripStyleMarks(const std::string& s);
 
 /**
@@ -77,6 +90,16 @@ public:
     /** Without a reader pictures keep their space but are drawn as a frame. */
     void SetImageReader(ImageReader reader) { image_reader_ = std::move(reader); }
 
+    /** Hyphenate English words at line ends (justified body text only). */
+    void SetHyphenate(bool on) { hyphenate_ = on; }
+
+    /** A note reference drawn by the last DrawPage: its box and text offset (of the mark). */
+    struct NoteHit {
+        int x, y, w, h;
+        size_t offset;
+    };
+    const std::vector<NoteHit>& NoteHits() const { return note_hits_; }
+
     /**
      * Lay out text starting at byte offset `start` into `box` and draw it.
      * Returns the byte offset of the first character that did not fit
@@ -104,6 +127,10 @@ private:
     int DrawWord(const char* begin, const char* end, int x, int baseline, int style);
     int DrawGlyph(const EpdGlyph* glyph, int x, int baseline);
     void DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset);
+    // The longest hyphenated start of [begin, end) that fits `room`; false if none.
+    bool Hyphenate(const char* begin, const char* end, int style, int room, Word* out) const;
+    // Draw a laid-out word (and its hyphen); records note references.
+    void DrawLaidOutWord(const Word& w, int x, int baseline, const char* text_base);
     int SpaceWidth() const;
     const EpdFontData* FontFor(int style) const { return heading_para_ ? heading_ : styles_[style]; }
 
@@ -114,4 +141,6 @@ private:
     bool heading_para_ = false;      // laying out a heading: style marks are ignored
     FontDecompressor* decompressor_;
     ImageReader image_reader_;
+    bool hyphenate_ = false;
+    std::vector<NoteHit> note_hits_;
 };

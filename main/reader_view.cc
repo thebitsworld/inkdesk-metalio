@@ -1,5 +1,6 @@
 #include "reader_view.h"
 
+#include "battery_icon.h"
 #include "fonts.h"
 
 #include <cstdio>
@@ -14,7 +15,6 @@ namespace {
 
 constexpr TextBox kPageBox = {40, 48, METALIO_LOGICAL_W - 80, METALIO_LOGICAL_H - 48 - 90};
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
-constexpr int kCleanEvery = 8;
 constexpr size_t kBackStep = 6000; // bytes to back up when paging before the resume point
 constexpr size_t kAhead = 16 * 1024; // text needed after a page start (a page is a few KB)
 // Pictures are scaled to the text box when a book is converted.
@@ -45,6 +45,8 @@ ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
 
 void ReaderView::Open(const TxtBook* book) {
     book_ = book;
+    body_.SetHyphenate(book->Hyphenate());
+    note_open_ = false;
     starts_.assign(1, book->LoadPosition());
     index_ = 0;
     at_end_ = false;
@@ -90,6 +92,8 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     const bool readable =
         start >= base && start - base <= text.size() && (start < base + text.size() || base + text.size() >= total);
     size_t next = start;
+    note_open_ = false;
+    page_base_ = base;
     if (readable) {
         next = base + body_.DrawPage(text, start - base, kPageBox, style_);
         if (index_ + 1 == starts_.size() && next < total) starts_.push_back(next);
@@ -103,7 +107,9 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
     char left[24];
     snprintf(left, sizeof(left), "%u%%", pct);
-    const int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
+    int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
+    const int battery_w = DrawBattery(ui_, kPageBox.x + left_w + 24, kFooterBaseline);
+    if (battery_w > 0) left_w += 24 + battery_w;
     const int title_x = kPageBox.x + left_w + 24;
     const TocEntry* chapter = CurrentChapter();
     const std::string title =
@@ -127,7 +133,8 @@ void ReaderView::Turn(int delta) {
         if (index_ == 0 && !AddPagesBefore()) return;
         --index_;
     }
-    const bool clean = ++turns_ % kCleanEvery == 0;
+    ++turns_;
+    const bool clean = clean_every_ > 0 && turns_ % clean_every_ == 0;
     Show(clean ? METALIO_REFRESH_CLEAN : METALIO_REFRESH_GRAY);
 }
 
@@ -142,6 +149,44 @@ const TocEntry* ReaderView::CurrentChapter() const {
 
 size_t ReaderView::Position() const {
     return starts_.empty() ? 0 : starts_[index_];
+}
+
+size_t ReaderView::NoteAt(int x, int y) const {
+    constexpr int kSlop = 24; // fingers are wider than a "[1]"
+    for (const TextPage::NoteHit& h : body_.NoteHits()) {
+        if (x >= h.x - kSlop && x <= h.x + h.w + kSlop && y >= h.y - kSlop && y <= h.y + h.h + kSlop) {
+            return book_->NoteTarget(page_base_ + h.offset);
+        }
+    }
+    return static_cast<size_t>(-1);
+}
+
+void ReaderView::ShowNote(size_t offset) {
+    // A framed box over the lower part of the page with the note's text
+    // (as much as fits); any touch or key closes it.
+    constexpr int kTop = METALIO_LOGICAL_H / 2 - 60;
+    const TextBox box = {kPageBox.x + 16, kTop + 24, kPageBox.w - 32, METALIO_LOGICAL_H - 90 - kTop - 40};
+    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, kPageBox.w + 24, METALIO_LOGICAL_H - 90 - kTop + 12, 15);
+    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, kPageBox.w + 24, 3, 0);
+    metalio_panel_fill_rect(kPageBox.x - 12, METALIO_LOGICAL_H - 93, kPageBox.w + 24, 3, 0);
+    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
+    metalio_panel_fill_rect(kPageBox.x + kPageBox.w + 9, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
+    size_t base = 0;
+    const std::string& text = book_->Window(offset, offset + 4096, &base);
+    if (offset >= base && offset < base + text.size()) {
+        PageStyle style = style_;
+        style.first_line_indent = 0;
+        body_.DrawPage(text, offset - base, box, style);
+    }
+    metalio_panel_refresh(METALIO_REFRESH_GRAY);
+    note_open_ = true;
+    ESP_LOGI(TAG, "note at byte %u", static_cast<unsigned>(offset));
+}
+
+void ReaderView::CloseNote() {
+    if (!note_open_) return;
+    // The note's window may have replaced the page's: Show reloads it.
+    Show(METALIO_REFRESH_GRAY);
 }
 
 void ReaderView::JumpTo(size_t offset) {

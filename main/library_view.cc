@@ -1,5 +1,6 @@
 #include "library_view.h"
 
+#include "battery_icon.h"
 #include "fonts.h"
 #include "metalio_bsp.h"
 
@@ -90,13 +91,17 @@ void LibraryView::Page(int delta) {
 void LibraryView::Show() {
     metalio_panel_clear();
     ui_.DrawLine("Thư viện", kMarginX, kHeaderBaseline);
-    // Header button: hand the card to a PC over USB.
-    const char* usb = "Chép qua USB";
-    const int usb_w = ui_.MeasureLine(usb);
-    const int bx = METALIO_LOGICAL_W - kMarginX - usb_w - 32;
-    metalio_panel_fill_rect(bx, kUsbTop, usb_w + 32, kUsbH, 0);
-    metalio_panel_fill_rect(bx + 3, kUsbTop + 3, usb_w + 26, kUsbH - 6, 15);
-    ui_.DrawLine(usb, bx + 16, kHeaderBaseline);
+    // Header buttons: settings, and hand the card to a PC over USB.
+    auto button = [&](const char* label, int right) {
+        const int w = ui_.MeasureLine(label) + 32;
+        const int x = right - w;
+        metalio_panel_fill_rect(x, kUsbTop, w, kUsbH, 0);
+        metalio_panel_fill_rect(x + 3, kUsbTop + 3, w - 6, kUsbH - 6, 15);
+        ui_.DrawLine(label, x + 16, kHeaderBaseline);
+        return x;
+    };
+    usb_x_ = button("Chép qua USB", METALIO_LOGICAL_W - kMarginX);
+    settings_x_ = button("Cài đặt", usb_x_ - 16);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     const int first = page_ * kRows;
@@ -124,6 +129,7 @@ void LibraryView::Show() {
         metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
     }
 
+    DrawBattery(ui_, METALIO_LOGICAL_W - kMarginX - 180, kFooterBaseline); // room for "Sạc 100%"
     char footer[80];
     if (!sd_mounted_) {
         snprintf(footer, sizeof(footer), "Không đọc được thẻ nhớ");
@@ -138,8 +144,11 @@ void LibraryView::Show() {
 }
 
 bool LibraryView::HitUsbButton(int x, int y) const {
-    // Generous target: the right half of the header band.
-    return x >= METALIO_LOGICAL_W / 2 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
+    return x >= usb_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
+}
+
+bool LibraryView::HitSettingsButton(int x, int y) const {
+    return x >= settings_x_ - 20 && x < usb_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
 }
 
 const std::string* LibraryView::Hit(int x, int y) const {
