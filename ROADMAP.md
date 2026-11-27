@@ -449,10 +449,13 @@ and table of contents (touch the middle of a page); USB drive mode
      left/right edge (dpReader), status bar choices, go to % keypad,
      bookmarks, a sans font (Lexend) for reading, per-book overrides
      (CrossInk), word/letter spacing, refresh-every setting in the menu.
-12. Edge light, bookmarks, sans font (28 November 2026; built and
-   host-rendered, **not flashed: COM9 gone again (standby after 5 min);
-   flash when the owner wakes the device, then have them check. Start here
-   next time.**)
+12. Edge light, bookmarks, sans font (28 November 2026; flashed with -Full
+   for the new partition table and seen booting; **owner to check on the
+   device. Start here next time.**)
+   - Partitions (owner's choice): LittleFS 1.44 MB (0x170000, unused so
+     far), the rest split over the two OTA slots, 0x730000 (7.2 MB) each:
+     app 2.7 MB, 64 % free. The -Full flash erased NVS (settings, reading
+     positions); highlights, notes and bookmarks are on the SD card.
    - Light from the page edges (dpReader): a vertical drag starting within
      48 px of the left edge sets brightness, of the right edge warmth
      (`Frontlight::SetWarmth`, 0 cool .. 100 warm), 600 px for the full
@@ -470,7 +473,7 @@ and table of contents (touch the middle of a page); USB drive mode
    - Font family: Bitter or Lexend Deca (12-20 pt, regular/italic/bold;
      bold stands for bold italic; heading = bold of the next size), a fourth
      cycle button in the menu. `make-reader-fonts.sh` takes FAMILY/PREFIX.
-     App 2.7 MB, 35 % free: further fonts should come from the SD card.
+     App 2.7 MB (35 % of the old 4 MB slot; see the partitions below).
    - Host: `--reader` steps also take `mark`.
 
 **Gotchas learned this session**
