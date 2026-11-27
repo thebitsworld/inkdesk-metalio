@@ -124,7 +124,22 @@ int TextPage::DrawLine(const char* utf8, int x, int baseline) {
     return DrawWord(utf8, end, x, baseline);
 }
 
+int TextPage::MeasureLine(const char* utf8) const {
+    const char* end = utf8;
+    while (*end) ++end;
+    return MeasureWord(utf8, end);
+}
+
 size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style) {
+    return Layout(text, start, box, style, true);
+}
+
+size_t TextPage::MeasurePage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style) {
+    return Layout(text, start, box, style, false);
+}
+
+size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& box, const PageStyle& style,
+                        bool draw) {
     const char* const base = text.data();
     const char* const text_end = base + text.size();
     const int space_w = SpaceWidth();
@@ -132,7 +147,7 @@ size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& 
     const int descent = -font_->descender;
     int baseline = box.y + font_->ascender;
 
-    decompressor_->prewarmCache(font_, base + start); // decompress the page's glyph groups once
+    if (draw) decompressor_->prewarmCache(font_, base + start); // decompress the page's glyph groups once
 
     const char* p = base + start;
     bool paragraph_start = start == 0 || text[start - 1] == '\n';
@@ -174,6 +189,7 @@ size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& 
 
             // Draw it, justified unless it ends the paragraph.
             int x = box.x + indent;
+            if (!draw) line.clear(); // measuring: only the line breaks matter
             int words_w = 0;
             for (const Word& wd : line) words_w += wd.width;
             const int gaps = static_cast<int>(line.size()) - 1;

@@ -27,6 +27,7 @@ git diff vendor/v2.0.83 upstream/main -- main/boards/metalio-e-ink4-plus   # dri
 | `sleep/` | `boards/common/power_policy/s31_sleep/` | ESP32-S31 light-sleep SDK fixes (linker wraps, PMU backport) |
 | `util/settings.*` | `settings.*` | Small NVS wrapper used by the drivers |
 | `src/`, `include/`, `util/metalio_bsp_hooks.c` | new | inkdesk API: init order, panel refresh, hooks |
+| `src/metalio_sd.cc` | adapted from `boards/common/storage/SdCardManager.cc` | microSD mount at `/sd` (S31 internal transfer buffer, 400 to 100 kHz probe retry) |
 
 Not ported (left out of the copy): `metalio_display_setup.cc` (LVGL),
 `epd_img1.h` (7.6 MB boot image), `periph/metalio_audio.cc`, `periph/panel_vcom.cc`,
@@ -56,7 +57,8 @@ is marked with `inkdesk:` in the source.
    needs `metalio_audio.cc`'s mode-1 setup). Until then the panel runs at
    `EPD_VCOM_MV` (1200 mV); call `metalio_panel_set_vcom()` with the unit's
    value. A wrong VCOM only costs contrast, it does not damage the panel.
-2. **SD card** (`metalio_sd.cc`, `SdCardManager`, `sd_access` drain on standby).
+2. ~~SD card~~ mounted since 27 November 2026; still missing: the vendor's
+   `sd_access` drain before standby, pin latching for sleep, USB mass storage.
 3. **Standby / light sleep** (`power_policy`, `power_hw.cc`): rail order,
    TCA9555 masking, wake on power key and RTC. `s31_sleep` is already linked.
 4. **Audio** (Bluetooth chip I2S + AT mode) for voice features.

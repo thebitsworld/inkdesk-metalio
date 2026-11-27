@@ -45,7 +45,7 @@ idf_component_register(
     EMBED_FILES ${BSP_EMBED}
     REQUIRES
         driver esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_uart
-        esp_lcd esp_hal_lcd esp_hal_i2s esp_hal_rmt esp_driver_i2s esp_driver_rmt esp_driver_dma
+        fatfs sdmmc esp_driver_sdmmc esp_lcd esp_hal_lcd esp_hal_i2s esp_hal_rmt esp_driver_i2s esp_driver_rmt esp_driver_dma
         esp_hw_support esp_mm esp_timer esp_adc esp_pm nvs_flash log freertos
     PRIV_REQUIRES
         esp_psram esp_rom heap

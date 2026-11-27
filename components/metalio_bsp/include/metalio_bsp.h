@@ -81,6 +81,19 @@ esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w
 void metalio_panel_set_vcom(int mv);
 int metalio_panel_vcom(void);
 
+// ---- microSD -------------------------------------------------------------------
+
+#define METALIO_SD_MOUNT "/sd"
+
+/**
+ * Mount the microSD card (SDMMC 4-bit, FAT, UTF-8 long names) at
+ * METALIO_SD_MOUNT. Never formats. Returns ESP_ERR_TIMEOUT or similar when no
+ * card is inserted, ESP_FAIL when the card has no FAT filesystem.
+ */
+esp_err_t metalio_sd_mount(void);
+void metalio_sd_unmount(void);
+bool metalio_sd_mounted(void);
+
 // ---- Power -------------------------------------------------------------------
 
 /** Ask the power IC to cut power (vendor pulse train on TCA9555 P1.3). */

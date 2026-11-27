@@ -56,8 +56,12 @@ mean "read the vendor code, write our own".
       14 pt, kerning, ligatures, NFC), justified, paged
       (`main/text_page.cc`, `components/crossink_text`); PC renderer in
       `tools/host-render`. Not yet seen on the device.
-- [ ] Reading font: a serif face (Bitter, or another OFL face with full
-      Vietnamese) generated with `fontconvert.py` at 12-14 pt.
+- [x] Reading font: Bitter 14 pt (serif, OFL, full Vietnamese) from
+      `tools/fonts/make-reader-fonts.sh`; Lexend Deca stays for interface text.
+- [x] microSD mounted at `/sd` (BSP); library of `.txt` files in `/sd/books`
+      and the card root; TXT reader with saved position and reopening the last
+      book on boot. Checked on the device with the built-in sample; reading
+      real files from the card still to be confirmed by the owner.
 - [ ] LVGL display driver on `metalio_bsp` (vendor `lv_adapter_epdiy.cc` as
       reference).
 - [ ] Vietnamese UI locale (`vi`) and a font pack with full Vietnamese
@@ -67,8 +71,11 @@ mean "read the vendor code, write our own".
 
 ## Phase 1: reading (4-6 weeks)
 
-- [ ] Port CrossInk `Txt` and `Epub` (needs an inkdesk `HalStorage` on the SD
-      card and a `Print` shim), hyphenation, margins, TOC, bookmarks.
+- [ ] Port CrossInk `Epub` (needs an inkdesk `HalStorage` on the SD card and
+      a `Print` shim), hyphenation, margins, TOC, bookmarks. (CrossInk's
+      `Txt` was not worth porting: its paging lives in the UI activity.)
+- [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI) and files
+      larger than 8 MB (stream instead of loading into PSRAM).
 - [ ] Long-press a word: offline English-Vietnamese dictionary on SD;
       save the word to a word list with its sentence.
 - [ ] Highlights and notes, exported as Markdown / `My Clippings.txt`.

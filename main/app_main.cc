@@ -1,29 +1,31 @@
-// inkdesk bring-up app.
+// inkdesk app.
 //
-// Reader (default): a Vietnamese sample text laid out with CrossInk's EpdFont.
-//   Touch right half / Vol-: next page. Touch left half / Vol+: previous page.
-//   Every 8th page turn does a clean refresh to clear ghosting.
-// Hardware test (BOOT toggles): frame, 16-level gray ramp, orientation marker;
-//   touch draws dots (fast DU), Vol+ redraws, Vol- vibrates.
-// Both: short power press toggles the frontlight; long press (3 s) sends the
-//   vendor power-off pulse. Battery, RTC and accelerometer are logged every 10 s.
+// Boot: mount the SD card, reopen the last book at its saved position, or
+// show the library.
+// Library: touch a book to open it; Vol+/Vol- page the list; BOOT opens the
+//   hardware test.
+// Reader: touch right half / Vol- next page, left half / Vol+ previous page;
+//   BOOT returns to the library. Every 8th turn is a clean refresh.
+// Hardware test: frame, 16-level gray ramp, orientation marker; touch draws
+//   dots (fast DU); Vol+ redraws, Vol- vibrates; BOOT returns to the library.
+// Everywhere: short power press toggles the frontlight; long press (3 s)
+//   sends the vendor power-off pulse. Status is logged every 10 s.
 
 #include "bq27220_gauge.h"
-#include "fonts.h"
 #include "frontlight.h"
+#include "library_view.h"
 #include "metalio_accel.h"
 #include "metalio_bsp.h"
 #include "metalio_keys.h"
 #include "metalio_touch.h"
 #include "metalio_vibe.h"
-#include "text_page.h"
-#include "Utf8.h"
+#include "reader_view.h"
+#include "txt_book.h"
 
-#include <cstdio>
 #include <ctime>
 #include <string>
-#include <vector>
 
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -38,11 +40,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Reader, HardwareTest };
-
-constexpr TextBox kPageBox = {40, 48, METALIO_LOGICAL_W - 80, METALIO_LOGICAL_H - 48 - 90};
-constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
-constexpr int kCleanEvery = 8;
+enum class Mode { Library, Reader, HardwareTest };
 
 void InitNvs() {
     esp_err_t err = nvs_flash_init();
@@ -70,51 +68,6 @@ void DrawTestScreen() {
     metalio_panel_fill_rect(margin + 20, margin + 20, 60, 60, 0); // logical top-left marker
 }
 
-class Reader {
-public:
-    Reader()
-        // EMBED_TXTFILES appends a NUL; leave it out of the text.
-        : text_(utf8ComposeNfc(std::string(sample_vi_txt_start,
-                                                static_cast<size_t>(sample_vi_txt_end - sample_vi_txt_start) - 1))), page_(ReaderFont()) {
-        starts_.push_back(0);
-    }
-
-    void Show(metalio_refresh_t refresh) {
-        const int64_t t0 = esp_timer_get_time();
-        metalio_panel_clear();
-        const size_t next = page_.DrawPage(text_, starts_[index_], kPageBox, style_);
-        if (index_ + 1 == starts_.size() && next < text_.size()) starts_.push_back(next);
-        at_end_ = next >= text_.size();
-
-        char footer[48];
-        snprintf(footer, sizeof(footer), "%u%s", static_cast<unsigned>(index_ + 1), at_end_ ? " · hết" : "");
-        page_.DrawLine(footer, kPageBox.x, kFooterBaseline);
-        metalio_panel_fill_rect(kPageBox.x, kFooterBaseline - page_.Ascender() - 14, kPageBox.w, 1, 8);
-        const int64_t t1 = esp_timer_get_time();
-
-        metalio_panel_refresh(refresh);
-        ESP_LOGI(TAG, "page %u: layout+draw %lld ms, refresh %lld ms", static_cast<unsigned>(index_ + 1),
-                 static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
-    }
-
-    void Turn(int delta) {
-        if (delta > 0 && at_end_) return;
-        if (delta < 0 && index_ == 0) return;
-        index_ += delta;
-        const bool clean = ++turns_ % kCleanEvery == 0;
-        Show(clean ? METALIO_REFRESH_CLEAN : METALIO_REFRESH_GRAY);
-    }
-
-private:
-    std::string text_;
-    TextPage page_;
-    PageStyle style_;
-    std::vector<size_t> starts_; // byte offset of each page seen so far
-    size_t index_ = 0;
-    bool at_end_ = false;
-    int turns_ = 0;
-};
-
 void LogStatus() {
     int level = -1;
     bool charging = false, discharging = false;
@@ -129,15 +82,114 @@ void LogStatus() {
     const time_t now = time(nullptr);
     struct tm utc = {};
     gmtime_r(&now, &utc);
-    ESP_LOGI(TAG, "battery=%d%% %u mV charging=%d | utc=%04d-%02d-%02d %02d:%02d:%02d | accel=%s %d,%d,%d | touch=%d",
-             level, static_cast<unsigned>(mv), charging, utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min,
-             utc.tm_sec, accel ? "ok" : "n/a", gx, gy, gz, metalio_touch_ok());
+    ESP_LOGI(TAG, "battery=%d%% %u mV charging=%d | utc=%04d-%02d-%02d %02d:%02d:%02d | accel=%s %d,%d,%d | heap int=%u psram=%u",
+             level, static_cast<unsigned>(mv), charging, utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour,
+             utc.tm_min, utc.tm_sec, accel ? "ok" : "n/a", gx, gy, gz,
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
+
+class App {
+public:
+    void Start() {
+        sd_ok_ = metalio_sd_mount() == ESP_OK;
+        library_.Scan(sd_ok_);
+        const std::string last = LoadLastBookPath();
+        if (sd_ok_ && !last.empty() && OpenBook(last)) return;
+        ShowLibrary();
+    }
+
+    void OnTouchRelease(const metalio_touch_point_t& p) {
+        switch (mode_) {
+        case Mode::Library:
+            if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
+                if (!OpenBook(*path)) library_.Show();
+            }
+            break;
+        case Mode::Reader:
+            reader_.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
+            break;
+        case Mode::HardwareTest:
+            break;
+        }
+    }
+
+    void OnTouchDown(const metalio_touch_point_t& p) {
+        if (mode_ != Mode::HardwareTest) return;
+        const int r = 10;
+        metalio_panel_fill_rect(p.x - r, p.y - r, 2 * r, 2 * r, 0);
+        metalio_panel_refresh_area(METALIO_REFRESH_FAST, p.x - r, p.y - r, 2 * r, 2 * r);
+    }
+
+    void OnKey(int k) {
+        switch (mode_) {
+        case Mode::Library:
+            if (k == kBoot) {
+                mode_ = Mode::HardwareTest;
+                DrawTestScreen();
+                metalio_panel_refresh(METALIO_REFRESH_CLEAN);
+            } else {
+                library_.Page(k == kVolDown ? 1 : -1);
+            }
+            break;
+        case Mode::Reader:
+            if (k == kBoot) {
+                ShowLibrary();
+            } else {
+                reader_.Turn(k == kVolDown ? 1 : -1);
+            }
+            break;
+        case Mode::HardwareTest:
+            if (k == kBoot) {
+                ShowLibrary();
+            } else if (k == kVolUp) {
+                DrawTestScreen();
+                metalio_panel_refresh(METALIO_REFRESH_CLEAN);
+            } else {
+                MetalioVibe_Pulse();
+            }
+            break;
+        }
+    }
+
+    bool InHardwareTest() const { return mode_ == Mode::HardwareTest; }
+
+private:
+    bool OpenBook(const std::string& path) {
+        if (path == LibraryView::kSample) {
+            book_.OpenText(std::string(sample_vi_txt_start,
+                                       static_cast<size_t>(sample_vi_txt_end - sample_vi_txt_start) - 1),
+                           "Trang thử chữ");
+        } else if (!book_.Open(path)) {
+            return false;
+        }
+        if (!path.empty()) SaveLastBookPath(path);
+        mode_ = Mode::Reader;
+        reader_.Open(&book_);
+        reader_.Show(METALIO_REFRESH_CLEAN);
+        return true;
+    }
+
+    void ShowLibrary() {
+        mode_ = Mode::Library;
+        if (!sd_ok_) {
+            sd_ok_ = metalio_sd_mount() == ESP_OK; // the card may have been inserted since boot
+            library_.Scan(sd_ok_);
+        }
+        library_.Show();
+    }
+
+    Mode mode_ = Mode::Library;
+    bool sd_ok_ = false;
+    TxtBook book_;
+    LibraryView library_;
+    ReaderView reader_;
+};
 
 } // namespace
 
 extern "C" void app_main(void) {
-    ESP_LOGI(TAG, "inkdesk bring-up starting");
+    ESP_LOGI(TAG, "inkdesk starting");
     InitNvs();
     if (metalio_bsp_init() != ESP_OK) {
         ESP_LOGE(TAG, "BSP init failed; staying idle so the log can be read");
@@ -145,9 +197,8 @@ extern "C" void app_main(void) {
     }
     MetalioAccel_SetAppTracking(true);
 
-    static Reader reader; // large: keep it off the main task stack
-    Mode mode = Mode::Reader;
-    reader.Show(METALIO_REFRESH_CLEAN);
+    static App app; // large: keep it off the main task stack
+    app.Start();
 
     bool light_on = false;
     bool was_down[4] = {};
@@ -155,38 +206,18 @@ extern "C" void app_main(void) {
     while (true) {
         metalio_touch_point_t p;
         if (metalio_touch_read(&p)) {
-            if (mode == Mode::Reader) {
-                while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10)); // act on release
-                reader.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
+            if (app.InHardwareTest()) {
+                app.OnTouchDown(p);
             } else {
-                const int r = 10;
-                metalio_panel_fill_rect(p.x - r, p.y - r, 2 * r, 2 * r, 0);
-                metalio_panel_refresh_area(METALIO_REFRESH_FAST, p.x - r, p.y - r, 2 * r, 2 * r);
+                while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10)); // act on release
+                app.OnTouchRelease(p);
             }
         }
 
         MetalioKeys_TakeEdge();
         for (int k = 0; k < 3; ++k) { // the power key is handled through its click latch below
             const bool down = MetalioKeys_IsDown(k);
-            if (down && !was_down[k]) {
-                ESP_LOGI(TAG, "key %d down", k);
-                if (k == kBoot) {
-                    mode = mode == Mode::Reader ? Mode::HardwareTest : Mode::Reader;
-                    if (mode == Mode::Reader) {
-                        reader.Show(METALIO_REFRESH_CLEAN);
-                    } else {
-                        DrawTestScreen();
-                        metalio_panel_refresh(METALIO_REFRESH_CLEAN);
-                    }
-                } else if (mode == Mode::Reader) {
-                    reader.Turn(k == kVolDown ? 1 : -1);
-                } else if (k == kVolUp) {
-                    DrawTestScreen();
-                    metalio_panel_refresh(METALIO_REFRESH_CLEAN);
-                } else {
-                    MetalioVibe_Pulse();
-                }
-            }
+            if (down && !was_down[k]) app.OnKey(k);
             was_down[k] = down;
         }
         if (MetalioKeys_TakePowerClick()) {

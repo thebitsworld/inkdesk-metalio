@@ -35,6 +35,12 @@ public:
      */
     size_t DrawPage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style);
 
+    /** Same layout as DrawPage without drawing: returns where the next page starts. */
+    size_t MeasurePage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style);
+
+    /** Width in pixels of a UTF-8 string on one line. */
+    int MeasureLine(const char* utf8) const;
+
     /** Draw one line of text at a baseline; returns its width in pixels. */
     int DrawLine(const char* utf8, int x, int baseline);
 
@@ -43,6 +49,7 @@ public:
 
 private:
     struct Word;
+    size_t Layout(const std::string& text, size_t start, const TextBox& box, const PageStyle& style, bool draw);
     int MeasureWord(const char* begin, const char* end) const;
     int DrawWord(const char* begin, const char* end, int x, int baseline);
     int DrawGlyph(const EpdGlyph* glyph, int x, int baseline);

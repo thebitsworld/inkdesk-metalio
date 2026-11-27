@@ -15,7 +15,8 @@ model): a smart, multi-purpose Vietnamese e-reader (see [ROADMAP.md](ROADMAP.md)
 | --- | --- |
 | `components/metalio_bsp/` | Hardware layer taken from CloudZao v2.0.83: EPDiy panel driver + waveforms, TPS65185, TCA9555, touch, keys, frontlight, gauge/charger, RTC, accelerometer, S31 sleep fixes. Provenance and edits: [its README](components/metalio_bsp/README.md) |
 | `components/crossink_text/` | Font and UTF-8 libraries from xteink-pokemon-game (EpdFont, Utf8, uzlib), with small shims instead of Arduino. [README](components/crossink_text/README.md) |
-| `main/` | inkdesk application: reading-page spike (`text_page.cc`) and the hardware test |
+| `main/` | inkdesk application: library, TXT reader (`text_page.cc`, `reader_view.cc`, `txt_book.cc`), hardware test |
+| `tools/fonts/` | Regenerates the built-in fonts with CrossInk's `fontconvert.py` |
 | `tools/host-render/` | Renders reader pages to PNG on the PC, no device needed |
 | `partitions.csv` | 16 MB layout: 2 x 4 MB app slots, 7.8 MB `storage`, NVS, coredump |
 | `tools/flash/` | Windows scripts: `backup.ps1`, `flash.ps1`, `restore.ps1` |
@@ -52,7 +53,7 @@ idf.py --preview set-target esp32s31   # once, creates sdkconfig from sdkconfig.
 idf.py build
 ```
 
-The bring-up build is about 430 KB of a 4 MB slot (27 November 2026).
+The app is about 570 KB of a 4 MB slot (27 November 2026).
 
 ## Flash (Windows)
 
@@ -83,21 +84,34 @@ erases it. Never write eFuses.
 Serial log: `python -m serial.tools.miniterm COM5 115200` (pyserial comes with
 esptool).
 
-## Bring-up app (`main/app_main.cc`)
+## The app (`main/app_main.cc`)
 
-**Reader (on boot):** a Vietnamese sample text (`main/assets/sample_vi.txt`)
-in Lexend Deca 14 pt, justified, about 38 characters per line. Touch the right
-half or press Vol- for the next page, the left half or Vol+ for the previous
-one. Pages use a GL16 update; every 8th turn is a clean refresh. The serial
-log prints layout and refresh times per page.
+**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM) into a `books`
+folder on the microSD card (FAT32/exFAT as formatted by the PC; the root
+folder works too). Up to 8 MB per file.
+
+**Boot:** mounts the card and reopens the last book at the saved position;
+otherwise shows the library.
+
+**Library:** touch a book to open it; Vol+/Vol- page the list; BOOT opens
+the hardware test. A built-in Vietnamese sample is always listed.
+
+**Reader:** Bitter 14 pt (serif), justified, about 38 characters per line;
+footer with percentage and title. Touch the right half or press Vol- for the
+next page, the left half or Vol+ for the previous one; BOOT returns to the
+library. Pages use a GL16 update; every 8th turn is a clean refresh. The
+position is saved in NVS on every turn.
+
+On the device (27 November 2026): layout + draw about 100 ms, GL16 page
+refresh about 0.73 s, clean refresh about 1.55 s.
 
 ![Reader page rendered on the PC](docs/images/reader-spike-page1.png)
 
 Render the same pages on the PC (WSL): `bash tools/host-render/render.sh`.
 
-**Hardware test (BOOT toggles):** frame, 16-step gray ramp, black square at
+**Hardware test:** frame, 16-step gray ramp, black square at
 the logical top-left (orientation); touch draws dots (fast DU); Vol+ redraws,
-Vol- vibrates.
+Vol- vibrates; BOOT returns to the library.
 
 **Both:** short power press toggles the frontlight; long press (3 s) sends the
 vendor power-off pulse. Battery, RTC, accelerometer and touch are logged every
@@ -111,4 +125,5 @@ vendor power-off pulse. Battery, RTC, accelerometer and touch are logged every
   [EPDiy](https://github.com/vroland/epdiy), LGPL-3.0: releasing binaries
   carries LGPL obligations (notice, and a way to relink).
 - Code from xteink-pokemon-game (`components/crossink_text`): MIT, Dave Allie
-  and the CrossPoint Reader organization. Lexend Deca font: SIL OFL 1.1.
+  and the CrossPoint Reader organization. Lexend Deca and Bitter fonts:
+  SIL OFL 1.1.

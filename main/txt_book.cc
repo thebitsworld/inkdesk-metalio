@@ -1,0 +1,163 @@
+#include "txt_book.h"
+
+#include "Utf8.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <nvs.h>
+
+#define TAG "TxtBook"
+
+namespace {
+
+constexpr const char* kNvsNamespace = "reader";
+
+// NVS keys are at most 15 characters: "p" + 8 hex digits of FNV-1a(path).
+std::string PositionKey(const std::string& path) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : path) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    char key[16];
+    snprintf(key, sizeof(key), "p%08lx", static_cast<unsigned long>(h));
+    return key;
+}
+
+std::string Utf16ToUtf8(const std::string& in, bool big_endian) {
+    std::string out;
+    out.reserve(in.size() * 3 / 2);
+    for (size_t i = 0; i + 1 < in.size(); i += 2) {
+        auto unit = [&](size_t at) -> uint32_t {
+            const auto a = static_cast<uint8_t>(in[at]), b = static_cast<uint8_t>(in[at + 1]);
+            return big_endian ? (a << 8 | b) : (b << 8 | a);
+        };
+        uint32_t cp = unit(i);
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 3 < in.size()) {
+            const uint32_t lo = unit(i + 2);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                i += 2;
+            }
+        }
+        utf8AppendCodepoint(cp, out);
+    }
+    return out;
+}
+
+// CRLF / CR to LF, tabs to spaces, other control characters dropped.
+void NormaliseLineEnds(std::string& s) {
+    size_t w = 0;
+    for (size_t r = 0; r < s.size(); ++r) {
+        char c = s[r];
+        if (c == '\r') {
+            if (r + 1 < s.size() && s[r + 1] == '\n') continue;
+            c = '\n';
+        } else if (c == '\t') {
+            c = ' ';
+        } else if (static_cast<unsigned char>(c) < 0x20 && c != '\n') {
+            continue;
+        }
+        s[w++] = c;
+    }
+    s.resize(w);
+}
+
+std::string TitleFromPath(const std::string& path) {
+    size_t slash = path.find_last_of('/');
+    std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    const size_t dot = name.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) name.resize(dot);
+    return name;
+}
+
+} // namespace
+
+bool TxtBook::Open(const std::string& path) {
+    const int64_t t0 = esp_timer_get_time();
+    FILE* f = fopen(path.c_str(), "rb");
+    if (f == nullptr) {
+        ESP_LOGW(TAG, "cannot open %s", path.c_str());
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size <= 0 || static_cast<size_t>(size) > kMaxBytes) {
+        ESP_LOGW(TAG, "%s: size %ld not supported (max %u)", path.c_str(), size, static_cast<unsigned>(kMaxBytes));
+        fclose(f);
+        return false;
+    }
+    std::string raw;
+    raw.resize(static_cast<size_t>(size));
+    const size_t got = fread(raw.data(), 1, raw.size(), f);
+    fclose(f);
+    raw.resize(got);
+    const int64_t t1 = esp_timer_get_time();
+
+    if (raw.size() >= 2 && static_cast<uint8_t>(raw[0]) == 0xFF && static_cast<uint8_t>(raw[1]) == 0xFE) {
+        raw = Utf16ToUtf8(raw.substr(2), false);
+    } else if (raw.size() >= 2 && static_cast<uint8_t>(raw[0]) == 0xFE && static_cast<uint8_t>(raw[1]) == 0xFF) {
+        raw = Utf16ToUtf8(raw.substr(2), true);
+    } else if (raw.size() >= 3 && memcmp(raw.data(), "\xEF\xBB\xBF", 3) == 0) {
+        raw.erase(0, 3);
+    }
+    NormaliseLineEnds(raw);
+    text_ = utf8ComposeNfc(raw); // decomposed Vietnamese (common from macOS / some converters)
+    path_ = path;
+    title_ = TitleFromPath(path);
+    ESP_LOGI(TAG, "%s: %u bytes read in %lld ms, prepared in %lld ms", title_.c_str(), static_cast<unsigned>(got),
+             static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
+    return true;
+}
+
+void TxtBook::OpenText(std::string text, std::string title) {
+    NormaliseLineEnds(text);
+    text_ = utf8ComposeNfc(text);
+    title_ = std::move(title);
+    path_.clear();
+}
+
+size_t TxtBook::LoadPosition() const {
+    if (path_.empty()) return 0;
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return 0;
+    uint32_t pos = 0;
+    nvs_get_u32(h, PositionKey(path_).c_str(), &pos);
+    nvs_close(h);
+    if (pos >= text_.size()) return 0;
+    // Never resume in the middle of a UTF-8 sequence.
+    while (pos > 0 && (static_cast<uint8_t>(text_[pos]) & 0xC0) == 0x80) --pos;
+    return pos;
+}
+
+void TxtBook::SavePosition(size_t offset) const {
+    if (path_.empty()) return;
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u32(h, PositionKey(path_).c_str(), static_cast<uint32_t>(offset));
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void SaveLastBookPath(const std::string& path) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "last", path.c_str());
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+std::string LoadLastBookPath() {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return {};
+    char buf[300];
+    size_t len = sizeof(buf);
+    std::string out;
+    if (nvs_get_str(h, "last", buf, &len) == ESP_OK) out = buf;
+    nvs_close(h);
+    return out;
+}
