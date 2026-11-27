@@ -28,6 +28,7 @@ git diff vendor/v2.0.83 upstream/main -- main/boards/metalio-e-ink4-plus   # dri
 | `util/settings.*` | `settings.*` | Small NVS wrapper used by the drivers |
 | `src/`, `include/`, `util/metalio_bsp_hooks.c` | new | inkdesk API: init order, panel refresh, hooks |
 | `src/metalio_sd.cc` | adapted from `boards/common/storage/SdCardManager.cc` | microSD mount at `/sd` (S31 internal transfer buffer, 400 to 100 kHz probe retry) |
+| `src/metalio_usb_disk.cc` | adapted from `boards/common/storage/usb_virtual_disk.cc` | The SD card as a USB drive (TinyUSB MSC on the HS UTMI port), cable switch on ANA_SW (GPIO36) |
 
 Not ported (left out of the copy): `metalio_display_setup.cc` (LVGL),
 `epd_img1.h` (7.6 MB boot image), `periph/metalio_audio.cc`, `periph/panel_vcom.cc`,
@@ -49,6 +50,23 @@ is marked with `inkdesk:` in the source.
 - `sensor/pcf8563.cc`: the RTC always holds UTC and the system clock is real
   UTC (use `TZ` for local time); the vendor kept a local-time offset in NVS.
 - Touch firmware update on boot is off by default (`CONFIG_METALIO_BSP_TOUCH_UPGRADE`).
+- `display/epd_board_metalio_eink4_plus.c`, `epd_board_metalio_eink4_plus_ana_sw_set`:
+  releases `gpio_hold` on GPIO36 before driving it. On the owner's unit the
+  previous firmware (dpReader) had left the pin latched high, so the USB
+  cable never left the serial port: the PC saw nothing and the HS controller
+  only ever reported bus idle (GINTSTS 0x04008c20). The pin is also
+  configured input+output so its level can be read back.
+
+## USB drive notes
+
+- The vendor's start sequence left the USB Serial/JTAG pull-up on the bus;
+  Windows then kept the COM port "present but not functioning" and never
+  enumerated the drive. `metalio_usb_disk_start` disables the USJ pad and
+  waits 600 ms before switching the cable, so the PC registers an unplug.
+- The HS controller reported a valid B-session (VBUS) on this board; the
+  VBUS override in `metalio_usb_disk_start` is a fallback that did not fire.
+- `metalio_usb_disk_status` prints the controller state (connected, mounted,
+  ANA_SW level, GOTGCTL, GINTSTS, DSTS); the USB screen shows it.
 
 ## Still to port (next milestones)
 
@@ -57,12 +75,13 @@ is marked with `inkdesk:` in the source.
    needs `metalio_audio.cc`'s mode-1 setup). Until then the panel runs at
    `EPD_VCOM_MV` (1200 mV); call `metalio_panel_set_vcom()` with the unit's
    value. A wrong VCOM only costs contrast, it does not damage the panel.
-2. ~~SD card~~ mounted since 27 November 2026; still missing: the vendor's
-   `sd_access` drain before standby, pin latching for sleep, USB mass storage.
+2. ~~SD card~~ mounted since 27 November 2026, USB drive since the same day;
+   still missing: the vendor's `sd_access` drain before standby and pin
+   latching for sleep.
 3. **Standby / light sleep** (`power_policy`, `power_hw.cc`): rail order,
    TCA9555 masking, wake on power key and RTC. `s31_sleep` is already linked.
 4. **Audio** (Bluetooth chip I2S + AT mode) for voice features.
-5. USB mass storage, BLE page turners.
+5. BLE page turners.
 
 ## Licences
 

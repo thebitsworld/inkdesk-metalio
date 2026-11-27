@@ -260,6 +260,7 @@ esp_err_t epd_board_metalio_eink4_plus_pa_set(bool on) {
     return output_update(CFG_PORT_CTRL, CFG_PIN_PA_EN, on ? CFG_PIN_PA_EN : 0);
 }
 
+
 esp_err_t epd_board_metalio_eink4_plus_bt_power_reset(void) {
     output_lock();
     if (!s_ioexp_ok || s_bt_reset_active) {
@@ -321,11 +322,19 @@ esp_err_t epd_board_metalio_eink4_plus_bt_power_reset(void) {
 void epd_board_metalio_eink4_plus_ana_sw_set(bool high) {
     static bool s_gpio_ready = false;
     if (!s_gpio_ready) {
+        /* inkdesk: another firmware (dpReader) can leave this pin latched by
+         * gpio_hold across resets; the vendor never released it, so the
+         * switch stayed on the serial port. */
+        gpio_hold_dis(ANA_SW_GPIO);
         gpio_reset_pin(ANA_SW_GPIO);
-        gpio_set_direction(ANA_SW_GPIO, GPIO_MODE_OUTPUT);
+        gpio_set_direction(ANA_SW_GPIO, GPIO_MODE_INPUT_OUTPUT); /* inkdesk: readable for diagnostics */
         s_gpio_ready = true;
     }
+    gpio_hold_dis(ANA_SW_GPIO);
     gpio_set_level(ANA_SW_GPIO, high ? 1 : 0);
+    if (gpio_get_level(ANA_SW_GPIO) != (high ? 1 : 0)) {
+        ESP_LOGW(TAG, "ANA_SW(GPIO%d) set %d but reads %d", (int)ANA_SW_GPIO, high ? 1 : 0, gpio_get_level(ANA_SW_GPIO));
+    }
 }
 
 esp_err_t epd_board_metalio_eink4_plus_sleep_cut_rails(void) {

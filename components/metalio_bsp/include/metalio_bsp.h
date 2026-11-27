@@ -12,6 +12,7 @@
 // types clash with CrossInk's EpdFont library, which the reader uses.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <esp_err.h>
 
@@ -93,6 +94,29 @@ int metalio_panel_vcom(void);
 esp_err_t metalio_sd_mount(void);
 void metalio_sd_unmount(void);
 bool metalio_sd_mounted(void);
+
+// ---- USB drive -----------------------------------------------------------------
+
+/**
+ * Hand the SD card to the PC as a USB drive (unmounts METALIO_SD_MOUNT).
+ * While active the USB Serial/JTAG port (logs, flashing) is not available.
+ * Blocks about 0.5 s. Returns ESP_ERR_NOT_FOUND without a usable card.
+ */
+esp_err_t metalio_usb_disk_start(void);
+
+/**
+ * Take the card back: disconnects from the PC, remounts METALIO_SD_MOUNT and
+ * restores the serial port. Ask the user to eject the drive on the PC first.
+ */
+esp_err_t metalio_usb_disk_stop(void);
+
+bool metalio_usb_disk_active(void);
+
+/** The PC has enumerated the drive (cable connected to a host). */
+bool metalio_usb_disk_host_connected(void);
+
+/** One-line USB state for diagnostics (connected, mounted, suspended, speed). */
+void metalio_usb_disk_status(char* out, size_t size);
 
 // ---- Power -------------------------------------------------------------------
 

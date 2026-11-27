@@ -22,6 +22,9 @@ public:
     /** Path of the book under a logical touch point; nullptr outside the list. */
     const std::string* Hit(int x, int y) const;
 
+    /** The "USB" button in the header (copy books from a PC). */
+    bool HitUsbButton(int x, int y) const;
+
 private:
     struct Entry {
         std::string path;   // empty: built-in sample

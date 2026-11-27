@@ -53,7 +53,7 @@ idf.py --preview set-target esp32s31   # once, creates sdkconfig from sdkconfig.
 idf.py build
 ```
 
-The app is about 570 KB of a 4 MB slot (27 November 2026).
+The app is about 620 KB of a 4 MB slot (27 November 2026).
 
 ## Flash (Windows)
 
@@ -86,15 +86,22 @@ esptool).
 
 ## The app (`main/app_main.cc`)
 
-**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM) into a `books`
-folder on the microSD card (FAT32/exFAT as formatted by the PC; the root
-folder works too). Up to 8 MB per file.
+**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM) into the `books`
+folder on the microSD card (the root folder works too). Up to 8 MB per file.
+
+**Copying over USB (no need to take the card out):** in the library, touch
+**Chép qua USB** (top right). The card shows up on the PC as a removable drive
+(USB mass storage, high speed). Copy the books, **eject the drive on the PC**,
+then touch **Xong** (or press BOOT). While the drive is active the device's
+serial port (COM port: logs, flashing) is switched off; it comes back after
+Xong.
 
 **Boot:** mounts the card and reopens the last book at the saved position;
 otherwise shows the library.
 
 **Library:** touch a book to open it; Vol+/Vol- page the list; BOOT opens
-the hardware test. A built-in Vietnamese sample is always listed.
+the hardware test; **Chép qua USB** hands the card to a PC. A built-in
+Vietnamese sample is always listed.
 
 **Reader:** Bitter 14 pt (serif), justified, about 38 characters per line;
 footer with percentage and title. Touch the right half or press Vol- for the

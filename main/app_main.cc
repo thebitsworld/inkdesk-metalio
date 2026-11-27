@@ -21,8 +21,10 @@
 #include "metalio_vibe.h"
 #include "reader_view.h"
 #include "txt_book.h"
+#include "usb_view.h"
 
 #include <ctime>
+#include <sys/stat.h>
 #include <string>
 
 #include <esp_heap_caps.h>
@@ -40,7 +42,13 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, HardwareTest };
+enum class Mode { Library, Reader, HardwareTest, Usb };
+
+bool MountSd() {
+    if (metalio_sd_mount() != ESP_OK) return false;
+    mkdir(METALIO_SD_MOUNT "/books", 0775); // so the folder is there when the card shows up on a PC
+    return true;
+}
 
 void InitNvs() {
     esp_err_t err = nvs_flash_init();
@@ -92,7 +100,7 @@ void LogStatus() {
 class App {
 public:
     void Start() {
-        sd_ok_ = metalio_sd_mount() == ESP_OK;
+        sd_ok_ = MountSd();
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();
         if (sd_ok_ && !last.empty() && OpenBook(last)) return;
@@ -102,9 +110,14 @@ public:
     void OnTouchRelease(const metalio_touch_point_t& p) {
         switch (mode_) {
         case Mode::Library:
-            if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
+            if (library_.HitUsbButton(p.start_x, p.start_y)) {
+                StartUsb();
+            } else if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
                 if (!OpenBook(*path)) library_.Show();
             }
+            break;
+        case Mode::Usb:
+            if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
             break;
         case Mode::Reader:
             reader_.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
@@ -139,6 +152,9 @@ public:
                 reader_.Turn(k == kVolDown ? 1 : -1);
             }
             break;
+        case Mode::Usb:
+            if (k == kBoot) StopUsb();
+            break;
         case Mode::HardwareTest:
             if (k == kBoot) {
                 ShowLibrary();
@@ -154,7 +170,24 @@ public:
 
     bool InHardwareTest() const { return mode_ == Mode::HardwareTest; }
 
+    void Poll() {
+        if (mode_ == Mode::Usb) usb_.Poll();
+    }
+
 private:
+    void StartUsb() {
+        mode_ = Mode::Usb;
+        if (!usb_.Start()) ESP_LOGW(TAG, "USB drive not started");
+    }
+
+    void StopUsb() {
+        usb_.Stop();
+        sd_ok_ = metalio_sd_mounted();
+        library_.Scan(sd_ok_); // the PC may have added or removed books
+        mode_ = Mode::Library;
+        library_.Show();
+    }
+
     bool OpenBook(const std::string& path) {
         if (path == LibraryView::kSample) {
             book_.OpenText(std::string(sample_vi_txt_start,
@@ -173,7 +206,7 @@ private:
     void ShowLibrary() {
         mode_ = Mode::Library;
         if (!sd_ok_) {
-            sd_ok_ = metalio_sd_mount() == ESP_OK; // the card may have been inserted since boot
+            sd_ok_ = MountSd(); // the card may have been inserted since boot
             library_.Scan(sd_ok_);
         }
         library_.Show();
@@ -184,6 +217,7 @@ private:
     TxtBook book_;
     LibraryView library_;
     ReaderView reader_;
+    UsbView usb_;
 };
 
 } // namespace
@@ -230,6 +264,7 @@ extern "C" void app_main(void) {
             metalio_bsp_power_off_pulse();
         }
 
+        app.Poll();
         const int64_t now = esp_timer_get_time();
         if (now - last_status > 10 * 1000 * 1000) {
             last_status = now;

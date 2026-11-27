@@ -7,8 +7,10 @@
 #include "metalio_bsp.h"
 
 #include "config.h"
+#include "metalio_sd_internal.h"
 
 #include <atomic>
+#include <cstdlib>
 
 #include <driver/gpio.h>
 #include <driver/sdmmc_defs.h>
@@ -123,4 +125,61 @@ extern "C" void metalio_sd_unmount(void) {
 
 extern "C" bool metalio_sd_mounted(void) {
     return s_mounted;
+}
+
+// ---- Raw card for USB mass storage (metalio_sd_internal.h) ------------------
+
+sdmmc_card_t* metalio_sd_take_raw_card() {
+    metalio_sd_unmount();
+    const gpio_num_t pins[] = {SDMMC_CLK_PIN, SDMMC_CMD_PIN, SDMMC_D0_PIN, SDMMC_D1_PIN, SDMMC_D2_PIN, SDMMC_D3_PIN};
+    for (gpio_num_t pin : pins) gpio_hold_dis(pin);
+
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    if (!PrepareDmaBuffer(host)) return nullptr;
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.clk = SDMMC_CLK_PIN;
+    slot.cmd = SDMMC_CMD_PIN;
+    slot.d0 = SDMMC_D0_PIN;
+    slot.d1 = SDMMC_D1_PIN;
+    slot.d2 = SDMMC_D2_PIN;
+    slot.d3 = SDMMC_D3_PIN;
+    slot.width = 4;
+    slot.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+
+    auto* card = static_cast<sdmmc_card_t*>(calloc(1, sizeof(sdmmc_card_t)));
+    if (card == nullptr) {
+        heap_caps_free(s_dma_buffer);
+        s_dma_buffer = nullptr;
+        return nullptr;
+    }
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < 2 && err != ESP_OK; ++attempt) {
+        s_init_khz = attempt == 0 ? SDMMC_FREQ_PROBING : 100;
+        err = host.init();
+        if (err == ESP_ERR_INVALID_STATE) { // left initialised: reset and retry
+            sdmmc_host_deinit();
+            err = host.init();
+        }
+        if (err != ESP_OK) break;
+        err = sdmmc_host_init_slot(host.slot, &slot);
+        if (err == ESP_OK) err = sdmmc_card_init(&host, card);
+        if (err != ESP_OK) sdmmc_host_deinit();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "raw card init failed: %s", esp_err_to_name(err));
+        free(card);
+        heap_caps_free(s_dma_buffer);
+        s_dma_buffer = nullptr;
+        return nullptr;
+    }
+    ESP_LOGI(TAG, "raw card ready for USB (%u kHz)", static_cast<unsigned>(card->real_freq_khz));
+    return card;
+}
+
+void metalio_sd_release_raw_card(sdmmc_card_t* card) {
+    if (card == nullptr) return;
+    sdmmc_host_deinit();
+    free(card);
+    heap_caps_free(s_dma_buffer);
+    s_dma_buffer = nullptr;
 }

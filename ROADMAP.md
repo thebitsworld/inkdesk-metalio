@@ -74,6 +74,11 @@ mean "read the vendor code, write our own".
 - [ ] Port CrossInk `Epub` (needs an inkdesk `HalStorage` on the SD card and
       a `Print` shim), hyphenation, margins, TOC, bookmarks. (CrossInk's
       `Txt` was not worth porting: its paging lives in the UI activity.)
+- [x] Copy books over USB: the SD card as a PC drive from the library
+      (checked on the device on 27 November 2026; needed a GPIO36 hold fix,
+      see `components/metalio_bsp/README.md`).
+- [ ] Reader speed: layout + draw takes about 0.5 s per page on a real book
+      (0.1 s on the built-in sample); profile and cache.
 - [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI) and files
       larger than 8 MB (stream instead of loading into PSRAM).
 - [ ] Long-press a word: offline English-Vietnamese dictionary on SD;

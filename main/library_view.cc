@@ -21,6 +21,8 @@ constexpr int kListTop = 130;
 constexpr int kRowH = 92;
 constexpr int kRows = 10;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
+constexpr int kUsbTop = 36;
+constexpr int kUsbH = 66;
 
 bool HasTxtExtension(const std::string& name) {
     if (name.size() < 5 || name[0] == '.') return false; // also skips macOS "._" files
@@ -85,6 +87,13 @@ void LibraryView::Page(int delta) {
 void LibraryView::Show() {
     metalio_panel_clear();
     ui_.DrawLine("Thư viện", kMarginX, kHeaderBaseline);
+    // Header button: hand the card to a PC over USB.
+    const char* usb = "Chép qua USB";
+    const int usb_w = ui_.MeasureLine(usb);
+    const int bx = METALIO_LOGICAL_W - kMarginX - usb_w - 32;
+    metalio_panel_fill_rect(bx, kUsbTop, usb_w + 32, kUsbH, 0);
+    metalio_panel_fill_rect(bx + 3, kUsbTop + 3, usb_w + 26, kUsbH - 6, 15);
+    ui_.DrawLine(usb, bx + 16, kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     const int first = page_ * kRows;
@@ -123,6 +132,11 @@ void LibraryView::Show() {
     metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, METALIO_LOGICAL_W - 2 * kMarginX, 1, 8);
     ui_.DrawLine(footer, kMarginX, kFooterBaseline);
     metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+bool LibraryView::HitUsbButton(int x, int y) const {
+    // Generous target: the right half of the header band.
+    return x >= METALIO_LOGICAL_W / 2 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
 }
 
 const std::string* LibraryView::Hit(int x, int y) const {
