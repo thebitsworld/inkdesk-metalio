@@ -32,6 +32,9 @@ Wifi& Wifi::Get() {
 void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
     Wifi* self = static_cast<Wifi*>(arg);
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const auto* d = static_cast<wifi_event_sta_disconnected_t*>(data);
+        self->reason_ = d ? d->reason : 0;
+        ESP_LOGW(TAG, "disconnected, reason %d rssi %d", d ? d->reason : -1, d ? d->rssi : 0);
         self->connected_ = false;
         self->failed_ = true;
         self->ip_.clear();
@@ -102,15 +105,37 @@ std::vector<Wifi::Network> Wifi::Scan() {
 }
 
 bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
-    if (!Start()) return false;
+    error_.clear();
+    if (!Start()) {
+        error_ = "Không bật được Wi-Fi.";
+        return false;
+    }
+    if (!pass.empty() && pass.size() < 8) { // WPA needs 8..63 characters: the driver refuses shorter ones
+        ESP_LOGW(TAG, "\"%s\": password of %u characters", ssid.c_str(), static_cast<unsigned>(pass.size()));
+        error_ = "Mật khẩu Wi-Fi phải có ít nhất 8 ký tự.";
+        return false;
+    }
     wifi_config_t cfg = {};
     strncpy(reinterpret_cast<char*>(cfg.sta.ssid), ssid.c_str(), sizeof(cfg.sta.ssid) - 1);
     strncpy(reinterpret_cast<char*>(cfg.sta.password), pass.c_str(), sizeof(cfg.sta.password) - 1);
     cfg.sta.threshold.authmode = pass.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH; // WPA3 networks too
+    cfg.sta.pmf_cfg.capable = true;
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     esp_wifi_disconnect();
     connected_ = false;
     failed_ = false;
-    if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_connect() != ESP_OK) return false;
+    reason_ = 0;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (err == ESP_OK) err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "\"%s\": cannot start joining: %s (password %u characters)", ssid.c_str(), esp_err_to_name(err),
+                 static_cast<unsigned>(pass.size()));
+        error_ = std::string("Wi-Fi báo lỗi ") + esp_err_to_name(err) + ".";
+        return false;
+    }
+    ESP_LOGI(TAG, "\"%s\": joining (password %u characters)", ssid.c_str(), static_cast<unsigned>(pass.size()));
     for (int i = 0; i < 150 && !connected_; ++i) { // 15 s
         vTaskDelay(pdMS_TO_TICKS(100));
         if (failed_ && i > 40) break; // refused (wrong password): give up after 4 s of tries
@@ -119,8 +144,24 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
             esp_wifi_connect();
         }
     }
-    ESP_LOGI(TAG, "\"%s\": %s %s", ssid.c_str(), connected_ ? "joined" : "failed", ip_.c_str());
-    if (!connected_) return false;
+    ESP_LOGI(TAG, "\"%s\": %s %s (reason %d)", ssid.c_str(), connected_ ? "joined" : "failed", ip_.c_str(), reason_);
+    if (!connected_) {
+        switch (reason_) {
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_MIC_FAILURE:
+            error_ = "Sai mật khẩu Wi-Fi.";
+            break;
+        case WIFI_REASON_NO_AP_FOUND:
+            error_ = "Không thấy mạng này (mạng 5 GHz? máy chỉ dùng 2,4 GHz).";
+            break;
+        default:
+            error_ = reason_ ? "Không nối được (mã " + std::to_string(reason_) + ")." : "Không nối được: hết thời gian chờ.";
+            break;
+        }
+        return false;
+    }
     nvs_handle_t h;
     if (nvs_open(kNvs, NVS_READWRITE, &h) == ESP_OK) {
         nvs_set_str(h, "ssid", ssid.c_str());

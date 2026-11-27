@@ -36,11 +36,18 @@ if "--reset" in sys.argv:
     time.sleep(0.1)
     s.rts = False
 end = time.time() + secs
-while time.time() < end:
+# The log file is written as the lines arrive (tail it while the device runs);
+# secs 0 keeps reading until stopped.
+live = open(out, "a", encoding="utf-8") if out else None
+while secs == 0 or time.time() < end:
     try:
         if s is None:
             s = connect()
-        data += s.read(4096)
+        chunk = s.read(4096)
+        data += chunk
+        if live and chunk:
+            live.write(chunk.decode("utf-8", "replace"))
+            live.flush()
     except (serial.SerialException, OSError):
         # The port vanishes while the chip resets or sleeps: reopen it.
         try:
@@ -52,8 +59,8 @@ while time.time() < end:
 if s is not None:
     s.close()
 text = data.decode("utf-8", "replace")
-if out:
-    open(out, "w", encoding="utf-8").write(text)
+if live:
+    live.close()
 print(f"len={len(data)}")
 for line in text.splitlines():
     if any(k in line for k in sys.argv[4:] or ["rst:", "MetalioBsp: ready", "Reader: page", "inkdesk: battery", "PanelVcom"]):

@@ -447,7 +447,7 @@ public:
         wifi_view_.ShowList(networks_, WifiStatus());
     }
 
-    void JoinNetwork(const std::string& ssid, const std::string& pass) {
+    void JoinNetwork(std::string ssid, const std::string& pass) { // ssid by value: callers pass wifi_password_for_, cleared below
         wifi_password_for_.clear();
         mode_ = Mode::Wifi;
         wifi_view_.ShowBusy(("Đang nối " + ssid + "…").c_str());
@@ -455,7 +455,7 @@ public:
             if (!MetalioRtc_TimeValid()) Wifi::Get().SyncTime(); // the clock, while we are online
             ShowWifiList();
         } else {
-            wifi_view_.ShowList(networks_, "Không nối được " + ssid + " (sai mật khẩu?)");
+            wifi_view_.ShowList(networks_, ssid + ": " + Wifi::Get().LastError());
         }
     }
 

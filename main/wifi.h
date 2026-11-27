@@ -21,6 +21,8 @@ public:
     std::vector<Network> Scan();
     /** Join a network; true once it has an address (timeout 15 s). Saved on success. */
     bool Connect(const std::string& ssid, const std::string& pass);
+    /** Why the last Connect failed, for the screen (Vietnamese), or empty. */
+    const std::string& LastError() const { return error_; }
     /** Join the saved network, if any. */
     bool ConnectSaved();
     /** Stop Wi-Fi (the radio off). */
@@ -42,4 +44,6 @@ private:
     volatile bool connected_ = false;
     volatile bool failed_ = false;
     std::string ip_;
+    std::string error_;
+    volatile int reason_ = 0; // last disconnect reason (wifi_err_reason_t)
 };
