@@ -503,9 +503,14 @@ and table of contents (touch the middle of a page); USB drive mode
         WSL ~/ref/cpfonts (NotoSans 16, LexendSD 16/20). CrossInk's
         "reading"/"builtin" intervals lack IPA (U+0250-02AF): add it for
         dictionary phonetics.
-   - Next in the list: library covers and filters, key mapping, light
-     schedule, per-book overrides, word/letter spacing, MOBI/AZW3, Wi-Fi
-     (send books, KOSync, OPDS), web installer.
+     8. Library grid of covers (9c673d7): 3 x 3, thumbnails `<cache>/<key>.thm`
+        made when a book is opened; footer button "Danh sách"/"Bìa sách".
+        No author/folder filters (the library does not read metadata).
+     9. Settings pages, keys, light schedule (a35b79e): settings screen pages
+        (11 rows); "Phím âm lượng", "Giữ phím âm lượng" (500 ms: chapter;
+        keys then act on release in a book), "Tự bật/tắt đèn lúc".
+   - Next in the list: MOBI/AZW3, per-book overrides, word/letter spacing,
+     Wi-Fi (send books, KOSync, OPDS), web installer, library filters.
    - Device checks to hand the owner: the footer choices, the sleep screen
      (cover, title frame for TXT), setting the clock and that it survives a
      reset (RTC), the stats after some reading, the goal cycle, that EPUBs
@@ -515,6 +520,10 @@ and table of contents (touch the middle of a page); USB drive mode
      search in a large book.
      Copy ~/ref/cpfonts/*.cpfont to /sd/fonts and cycle "Kiểu chữ"; check
      the load time and that page turns stay as fast.
+     Library: the grid, the view button, covers appearing after a book is
+     opened. Settings: both pages; volume keys short/long in a book (and
+     that the delay of acting on release is acceptable); the light schedule
+     at an hour.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
