@@ -19,6 +19,7 @@
 #include "note_editor.h"
 #include "bookmarks.h"
 #include "reader_view.h"
+#include "settings_view.h"
 #include "text_page.h"
 #include "txt_book.h"
 
@@ -105,6 +106,16 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
     else if (step == "next") reader.Turn(1);
     else if (step == "prev") reader.Turn(-1);
     else if (step == "mark") reader.ToggleBookmark();
+    else if (step.rfind("cycle ", 0) == 0) { // a setting's next choice, then the page again
+      const Setting which = static_cast<Setting>(atoi(step.c_str() + 6));
+      Settings::Get().Cycle(which);
+      fprintf(stderr, "READER: %s = %s\n", Settings::Get().Label(which), Settings::Get().ValueText(which));
+      reader.SetLayout(Settings::Get().Layout());
+      reader.Show(METALIO_REFRESH_GRAY);
+    } else if (step == "settings") {
+      SettingsView view;
+      view.Show();
+    }
     else if (sscanf(step.c_str(), "%d,%d", &x, &y) == 2) {
       const ReaderView::MenuResult r = reader.MenuTouch(x, y);
       if (r == ReaderView::MenuResult::OpenToc) fprintf(stderr, "READER: table of contents asked\n");

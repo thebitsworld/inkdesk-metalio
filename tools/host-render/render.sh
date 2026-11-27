@@ -12,7 +12,8 @@
 # --note "<keys>" types the keys on the note editor's on-screen keyboard
 # (through its key positions) and saves the screen as page-note.png.
 # --reader "<steps>" opens the book in ReaderView and runs steps separated by
-# ";": menu, close, next, prev, mark (bookmark), or "x,y" (a touch on the open menu); the
+# ";": menu, close, next, prev, mark (bookmark), "cycle N" (setting N's next
+# choice), settings (the settings screen), or "x,y" (a touch on the open menu); the
 # screen after each step is page-rN.png.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
@@ -83,7 +84,7 @@ g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateRea
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   -DINKDESK_NOTES_DIR="\"$OUT/notes\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

@@ -236,21 +236,66 @@ void ReaderView::Show(metalio_refresh_t refresh) {
 }
 
 void ReaderView::DrawFooter(unsigned pct) {
-    // Percentage read and battery, then the current chapter (or the title);
-    // above them a hairline that is black as far as the book is read.
+    // Left and right ends and the progress line as chosen in the settings
+    // ("Chân trang ..."). Text sits 36 px above the panel's edge (CrossPoint:
+    // descenders at the very edge ghost).
     constexpr int kFooterW = kW - 2 * kChromeX;
-    char left[24];
-    snprintf(left, sizeof(left), "%u%%", pct);
-    int left_w = ui_.DrawLine(left, kChromeX, kFooterBaseline);
-    const int battery_w = DrawBattery(ui_, kChromeX + left_w + 24, kFooterBaseline);
-    if (battery_w > 0) left_w += 24 + battery_w;
-    const int title_x = kChromeX + left_w + 24;
+    const Settings& cfg = Settings::Get();
+    const int left_choice = cfg.Index(Setting::kFooterLeft);   // % and battery, %, battery, none
+    const int right_choice = cfg.Index(Setting::kFooterRight); // chapter, title, pages left, none
+    const int bar_choice = cfg.Index(Setting::kFooterBar);     // book, chapter, none
+
+    // The chapter around the page: [chapter_begin, chapter_end).
     const TocEntry* chapter = CurrentChapter();
-    const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kChromeX + kFooterW - title_x);
-    ui_.DrawLine(title.c_str(), kChromeX + kFooterW - ui_.MeasureLine(title.c_str()), kFooterBaseline);
-    const int line_y = kFooterBaseline - ui_.Ascender() - 14;
-    metalio_panel_fill_rect(kChromeX, line_y, kFooterW, 1, 10);
-    metalio_panel_fill_rect(kChromeX, line_y - 1, kFooterW * static_cast<int>(pct) / 100, 3, 0);
+    size_t chapter_begin = chapter ? chapter->offset : 0, chapter_end = book_->Size();
+    for (const TocEntry& e : book_->Toc()) {
+        if (e.offset > Position() && e.offset < chapter_end) chapter_end = e.offset;
+    }
+
+    int left_w = 0;
+    if (left_choice == 0 || left_choice == 1) {
+        char text[16];
+        snprintf(text, sizeof(text), "%u%%", pct);
+        left_w = ui_.DrawLine(text, kChromeX, kFooterBaseline);
+    }
+    if (left_choice == 0 || left_choice == 2) {
+        const int x = kChromeX + (left_w > 0 ? left_w + 24 : 0);
+        const int battery_w = DrawBattery(ui_, x, kFooterBaseline);
+        if (battery_w > 0) left_w = x - kChromeX + battery_w;
+    }
+
+    std::string right;
+    if (right_choice == 0) {
+        right = chapter ? chapter->label : book_->Title();
+    } else if (right_choice == 1) {
+        right = book_->Title();
+    } else if (right_choice == 2) {
+        // Pages left in the chapter, estimated from this page's size (the
+        // chapter is not laid out ahead).
+        const size_t page_bytes = page_end_ > Position() ? page_end_ - Position() : 1;
+        const size_t left_bytes = chapter_end > page_end_ ? chapter_end - page_end_ : 0;
+        const size_t pages = (left_bytes + page_bytes - 1) / page_bytes;
+        char text[40];
+        if (pages == 0) snprintf(text, sizeof(text), "Trang cuối chương");
+        else snprintf(text, sizeof(text), "Chương còn ~%u trang", static_cast<unsigned>(pages));
+        right = text;
+    }
+    if (!right.empty()) {
+        const int right_x = kChromeX + (left_w > 0 ? left_w + 24 : 0);
+        right = EllipsizeLine(ui_, right, kChromeX + kFooterW - right_x);
+        ui_.DrawLine(right.c_str(), kChromeX + kFooterW - ui_.MeasureLine(right.c_str()), kFooterBaseline);
+    }
+
+    if (bar_choice < 2) {
+        int done = static_cast<int>(pct);
+        if (bar_choice == 1 && chapter_end > chapter_begin) {
+            const size_t at = std::min(std::max(page_end_, chapter_begin), chapter_end);
+            done = static_cast<int>(static_cast<uint64_t>(at - chapter_begin) * 100 / (chapter_end - chapter_begin));
+        }
+        const int line_y = kFooterBaseline - ui_.Ascender() - 14;
+        metalio_panel_fill_rect(kChromeX, line_y, kFooterW, 1, 10);
+        metalio_panel_fill_rect(kChromeX, line_y - 1, kFooterW * done / 100, 3, 0);
+    }
 }
 
 void ReaderView::DrawMenu(unsigned pct) {

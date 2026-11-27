@@ -14,6 +14,9 @@ enum class Setting : int {
     kLightColor,    // frontlight colour when switched on
     kLightLevel,    // frontlight brightness when switched on
     kCleanEvery,    // full clean refresh every N page turns
+    kFooterLeft,    // reading footer: left end
+    kFooterRight,   // reading footer: right end
+    kFooterBar,     // reading footer: progress line of the book or the chapter
     // Reading layout (the reader menu; not on the settings screen). Global,
     // as in dpReader 1.4.4+: every book uses the same.
     kFontSize,
@@ -24,7 +27,7 @@ enum class Setting : int {
     kParagraphGap,
     kFontFamily,
     kCount,
-    kDeviceCount = kFontSize, // the settings screen lists the ones before this
+    kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
 
 /** How the reader lays out pages (from the reading settings). */

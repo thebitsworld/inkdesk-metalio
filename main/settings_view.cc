@@ -11,7 +11,7 @@ namespace {
 constexpr int kMarginX = 40;
 constexpr int kHeaderBaseline = 84;
 constexpr int kListTop = 130;
-constexpr int kRowH = 120;
+constexpr int kRowH = 96; // label left, value framed on the right, one line
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 
 } // namespace
@@ -33,19 +33,20 @@ void SettingsView::Show() {
     for (int i = 0; i < static_cast<int>(Setting::kDeviceCount); ++i) {
         const auto setting = static_cast<Setting>(i);
         const int top = kListTop + i * kRowH;
-        ui_.DrawLine(s.Label(setting), kMarginX, top + 44);
+        const int base = top + kRowH / 2 + ui_.Ascender() / 2;
+        ui_.DrawLine(s.Label(setting), kMarginX, base);
         char value[48];
         if (setting == Setting::kBlackDepth && calibrated_vcom_ > 0) {
             snprintf(value, sizeof(value), "Theo máy (%d mV)", calibrated_vcom_);
         } else {
             snprintf(value, sizeof(value), "%s", s.ValueText(setting));
         }
-        // Value on its own line, right-aligned and framed: it looks tappable.
+        // Value right-aligned and framed: it looks tappable.
         const int vw = ui_.MeasureLine(value);
         const int vx = METALIO_LOGICAL_W - kMarginX - vw - 20;
-        metalio_panel_fill_rect(vx - 2, top + 58, vw + 24, 50, 6);
-        metalio_panel_fill_rect(vx, top + 60, vw + 20, 46, 15);
-        ui_.DrawLine(value, vx + 10, top + 94);
+        metalio_panel_fill_rect(vx - 2, top + 22, vw + 24, kRowH - 44 + 4, 6);
+        metalio_panel_fill_rect(vx, top + 24, vw + 20, kRowH - 44, 15);
+        ui_.DrawLine(value, vx + 10, base);
         metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
     }
     metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, METALIO_LOGICAL_W - 2 * kMarginX, 1, 8);

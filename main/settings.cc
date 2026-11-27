@@ -30,6 +30,11 @@ constexpr const char* kLevelTexts[] = {"10%", "20%", "40%", "60%", "80%", "100%"
 constexpr uint8_t kLevels[] = {10, 20, 40, 60, 80, 100};
 constexpr const char* kCleanTexts[] = {"Mỗi 4 trang", "Mỗi 8 trang", "Mỗi 16 trang", "Không"};
 constexpr int kClean[] = {4, 8, 16, 0};
+// Reading footer (CrossInk's status bar, simplified; no clock until the time
+// is set from the network: the RTC's time is not trusted).
+constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin", "Không"};
+constexpr const char* kFooterRightTexts[] = {"Tên chương", "Tên sách", "Trang còn lại", "Không"};
+constexpr const char* kFooterBarTexts[] = {"Cả sách", "Chương", "Không"};
 // Reading layout. Defaults keep the look before these settings existed
 // (Bitter 14, 40 px margins, justified, indented).
 constexpr const char* kSizeTexts[] = {"12", "14", "16", "18", "20"};
@@ -53,6 +58,9 @@ const Spec kSpecs[] = {
     SPEC("lightcol", "Màu đèn nền", 0, kColorTexts),
     SPEC("lightlvl", "Độ sáng đèn nền", 2, kLevelTexts),
     SPEC("clean", "Làm sạch màn hình", 1, kCleanTexts),
+    SPEC("footleft", "Chân trang bên trái", 0, kFooterLeftTexts),
+    SPEC("footright", "Chân trang bên phải", 0, kFooterRightTexts),
+    SPEC("footbar", "Vạch tiến độ", 0, kFooterBarTexts),
     SPEC("fontsize", "Cỡ chữ", 1, kSizeTexts),
     SPEC("spacing", "Giãn dòng", 2, kSpacingTexts),
     SPEC("margin", "Lề", 2, kMarginTexts),
