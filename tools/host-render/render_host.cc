@@ -41,12 +41,20 @@ static void WritePgm(const std::string& name) {
 }
 
 // --note: type `keys` on the note editor's keyboard by touching its keys
-// ('^' is the capital key, '<' backspace), as a finger would.
+// ('^' is the capital key, '<' backspace, '#1'..'#3' a suggestion), as a
+// finger would.
 static std::string NoteTest(const std::string& quote, const char* keys, const std::string& out) {
   NoteEditor editor;
   editor.Open(quote, "");
   bool capital = false; // after '^' the letter keys show (and type) capitals
   for (const char* k = keys; *k; ++k) {
+    if (*k == '#' && k[1] >= '1' && k[1] <= '3') {
+      int x = 0, y = 0;
+      const std::string word = editor.SuggestionAt(*++k - '1', &x, &y);
+      fprintf(stderr, "NOTE suggestion %c: \"%s\"\n", *k, word.c_str());
+      editor.Touch(x, y);
+      continue;
+    }
     // Codes of the editor's special keys (note_editor.cc): 1 capital, 2 backspace.
     uint32_t code = *k == '^' ? 1 : *k == '<' ? 2 : static_cast<unsigned char>(*k);
     if (capital && code >= 'a' && code <= 'z') code -= 0x20;

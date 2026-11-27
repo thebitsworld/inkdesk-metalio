@@ -23,6 +23,32 @@ void Check(const char* keys, const char* want, const char* start = "") {
     }
 }
 
+// Type `keys` and compare WordKeys() with `want`; `first` is typed before
+// (a capital first letter). Re-typing WordKeys() must give the same word.
+void CheckKeys(const char* keys, const char* want, const char* first = "") {
+    TelexComposer t;
+    t.Reset("");
+    std::string all = std::string(first) + keys;
+    for (char k : all) {
+        if (k == '<') t.Backspace();
+        else t.Key(static_cast<unsigned char>(k));
+    }
+    if (t.WordKeys() != want) {
+        ++failures;
+        printf("FAIL keys %-16s -> \"%s\", want \"%s\"\n", all.c_str(), t.WordKeys().c_str(), want);
+        return;
+    }
+    TelexComposer again;
+    again.Reset("");
+    for (char k : t.WordKeys()) again.Key(static_cast<unsigned char>(k));
+    const std::string text = t.Text();
+    const std::string word = text.substr(text.find_last_of(' ') == std::string::npos ? 0 : text.find_last_of(' ') + 1);
+    if (again.Text() != word) {
+        ++failures;
+        printf("FAIL re-typed %s -> \"%s\", want \"%s\"\n", t.WordKeys().c_str(), again.Text().c_str(), word.c_str());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -88,6 +114,24 @@ int main() {
     Check("as <<", "");
     Check("hay", "Ghi chú hay", "Ghi chú ");
     Check("abc 123.", "abc 123.");
+    // Word keys (for suggestions): as typed, re-spelled after a backspace;
+    // re-typing the re-spelled keys gives the same word.
+    CheckKeys("xin moo", "moo");
+    CheckKeys("guowif<", "Nguwowf", "N");
+    CheckKeys("Vieejt<", "Vieej");
+    CheckKeys("dduwowngf<", "dduwownf");
+    CheckKeys("ab ", "");
+    {
+        TelexComposer t;
+        t.Reset("");
+        for (const char* k = "xin mor"; *k; ++k) t.Key(static_cast<unsigned char>(*k));
+        t.ReplaceWord("một");
+        t.Key(' ');
+        if (t.Text() != "xin một " || !t.WordKeys().empty()) {
+            ++failures;
+            printf("FAIL ReplaceWord -> \"%s\"\n", t.Text().c_str());
+        }
+    }
     if (failures == 0) printf("TELEX OK\n");
     return failures == 0 ? 0 : 1;
 }

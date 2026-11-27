@@ -6,6 +6,8 @@
 // page behind gets a clean refresh when the editor closes.
 //
 // Header: "‹ Huỷ" (left) discards, "Lưu" (right) keeps the text.
+// A bar above the keyboard offers three words for the word being typed
+// (suggest.h); touching one replaces the word and adds a space.
 
 #include <cstdint>
 #include <string>
@@ -38,6 +40,8 @@ public:
     bool KeyCenter(uint32_t code, int* x, int* y) const;
     /** Centre of the key switching layers ("?123" / "ABC"). */
     void LayerKeyCenter(int* x, int* y) const;
+    /** A touch point on suggestion `slot` (0..2) and its word, "" if empty (host tests). */
+    std::string SuggestionAt(int slot, int* x, int* y) const;
 
 private:
     struct Key {
@@ -49,6 +53,9 @@ private:
     // Redraw the text box; *changed_top/bottom: rows that may differ from before.
     void DrawText(int* changed_top = nullptr, int* changed_bottom = nullptr);
     void DrawKeyboard();
+    // Suggestions for the word being typed; true if they changed.
+    bool UpdateSuggestions();
+    void DrawBar();
     void Refresh(int y, int h, bool fast);
 
     TextPage ui_;
@@ -61,4 +68,7 @@ private:
     int cursor_top_ = 0, cursor_bottom_ = 0; // rows of the cursor's line as last drawn
     int pending_keys_ = 0;        // applied since the last Flush
     bool keyboard_dirty_ = false; // the keyboard's layer or capital key changed
+    static constexpr int kSuggestions = 3;
+    std::string suggestions_[kSuggestions]; // as shown in the bar above the keyboard
+    int suggestion_count_ = 0;
 };

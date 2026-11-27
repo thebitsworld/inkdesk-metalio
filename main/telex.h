@@ -24,12 +24,21 @@ public:
     /** The whole text: finished words plus the word being typed. */
     std::string Text() const;
 
+    /**
+     * Keys that type the word being typed (empty between words). After a
+     * backspace these are the word re-spelled: shapes doubled, tone last.
+     */
+    const std::string& WordKeys() const { return keys_; }
+    /** Replace the word being typed with `word` (UTF-8) and finish it. */
+    void ReplaceWord(const std::string& word);
+
 private:
     struct Letter {
         uint32_t base; // lower case: a..z, â ê ô ă ơ ư đ
         bool upper;
     };
     void Commit();
+    void Respell(); // keys_ from word_ and tone_
     std::string RenderWord() const;
     // [first, end) of the vowels that carry the tone (qu/gi left out).
     void VowelCluster(size_t* first, size_t* end) const;
@@ -41,4 +50,5 @@ private:
     std::vector<Letter> word_;
     int tone_ = 0;     // 0 none; 1 s acute, 2 f grave, 3 r hook, 4 x tilde, 5 j dot below
     bool raw_ = false; // an undo happened: the rest of the word is typed as is
+    std::string keys_; // see WordKeys
 };

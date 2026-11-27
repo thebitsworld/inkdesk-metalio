@@ -57,6 +57,15 @@ void TelexComposer::Reset(const std::string& text) {
     word_.clear();
     tone_ = 0;
     raw_ = false;
+    keys_.clear();
+}
+
+void TelexComposer::ReplaceWord(const std::string& word) {
+    word_.clear();
+    tone_ = 0;
+    raw_ = false;
+    keys_.clear();
+    committed_ += word;
 }
 
 bool TelexComposer::HasVowel() const {
@@ -116,6 +125,7 @@ void TelexComposer::Commit() {
     word_.clear();
     tone_ = 0;
     raw_ = false;
+    keys_.clear();
 }
 
 std::string TelexComposer::Text() const { return committed_ + RenderWord(); }
@@ -128,6 +138,7 @@ void TelexComposer::Key(uint32_t c) {
     }
     const bool up = c < 'a';
     const uint32_t lc = c | 0x20;
+    keys_ += static_cast<char>(c);
     if (raw_) {
         Push(lc, up);
         return;
@@ -226,6 +237,27 @@ void TelexComposer::Key(uint32_t c) {
     Push(lc, up);
 }
 
+void TelexComposer::Respell() {
+    keys_.clear();
+    for (const Letter& l : word_) {
+        const char* k;
+        switch (l.base) {
+        case kACirc: k = "aa"; break;
+        case kECirc: k = "ee"; break;
+        case kOCirc: k = "oo"; break;
+        case kABreve: k = "aw"; break;
+        case kOHorn: k = "ow"; break;
+        case kUHorn: k = "uw"; break;
+        case kDStroke: k = "dd"; break;
+        default: k = nullptr; break;
+        }
+        const char first = static_cast<char>(k ? k[0] : l.base);
+        keys_ += l.upper ? static_cast<char>(first - 0x20) : first;
+        if (k) keys_ += k[1];
+    }
+    if (tone_) keys_ += "sfrxj"[tone_ - 1];
+}
+
 void TelexComposer::Backspace() {
     if (!word_.empty()) {
         // The tone goes with the letter that shows it.
@@ -233,6 +265,7 @@ void TelexComposer::Backspace() {
         word_.pop_back();
         if (!HasVowel()) tone_ = 0;
         if (word_.empty()) raw_ = false;
+        Respell();
         return;
     }
     // A finished character: drop its UTF-8 bytes.

@@ -2,6 +2,7 @@
 
 #include "fonts.h"
 #include "metalio_bsp.h"
+#include "suggest.h"
 
 #include <algorithm>
 
@@ -20,7 +21,9 @@ constexpr int kQuoteBaseline = 170;
 constexpr int kKeyH = 96;
 constexpr int kKbTop = kH - 4 * kKeyH - 24;
 constexpr int kTextTop = 204;
-constexpr int kTextBottom = kKbTop - 24;
+constexpr int kBarH = 72; // suggestion bar
+constexpr int kBarTop = kKbTop - 12 - kBarH;
+constexpr int kTextBottom = kBarTop - 12;
 constexpr TextBox kTextBox = {kMarginX + 16, kTextTop + 20, kW - 2 * kMarginX - 32, kTextBottom - kTextTop - 40};
 constexpr int kGrayEvery = 20; // fast updates of the text box before a gray one clears the ghosts
 constexpr int kTouchScaleXPercent = 95; // keyboard touch x correction (see ApplyTouch)
@@ -60,7 +63,30 @@ void NoteEditor::Open(const std::string& quote, const std::string& note) {
     fast_updates_ = 0;
     pending_keys_ = 0;
     keyboard_dirty_ = false;
+    suggestion_count_ = 0;
     Show();
+}
+
+bool NoteEditor::UpdateSuggestions() {
+    std::string next[kSuggestions];
+    const int n = SuggestWords(telex_.WordKeys(), next, kSuggestions);
+    bool same = n == suggestion_count_;
+    for (int i = 0; i < n && same; ++i) same = next[i] == suggestions_[i];
+    if (same) return false;
+    for (int i = 0; i < n; ++i) suggestions_[i] = next[i];
+    suggestion_count_ = n;
+    return true;
+}
+
+void NoteEditor::DrawBar() {
+    metalio_panel_fill_rect(0, kBarTop, kW, kBarH, 15);
+    const int cell = kW / kSuggestions;
+    for (int i = 0; i < suggestion_count_; ++i) {
+        const std::string label = EllipsizeLine(ui_, suggestions_[i], cell - 16);
+        const int w = ui_.MeasureLine(label.c_str());
+        ui_.DrawLine(label.c_str(), i * cell + (cell - w) / 2, kBarTop + kBarH / 2 + ui_.Ascender() / 2);
+        if (i > 0) metalio_panel_fill_rect(i * cell, kBarTop + 14, 2, kBarH - 28, 8);
+    }
 }
 
 int NoteEditor::Keys(Key* out) const {
@@ -103,6 +129,13 @@ bool NoteEditor::KeyCenter(uint32_t code, int* x, int* y) const {
 }
 
 void NoteEditor::LayerKeyCenter(int* x, int* y) const { KeyCenter(kKeyLayer, x, y); }
+
+std::string NoteEditor::SuggestionAt(int slot, int* x, int* y) const {
+    const int cell = kW / kSuggestions;
+    *x = (slot * cell + cell / 2) * 100 / kTouchScaleXPercent; // ApplyTouch scales x back
+    *y = kBarTop + kBarH / 2;
+    return slot < suggestion_count_ ? suggestions_[slot] : std::string();
+}
 
 void NoteEditor::DrawKeyboard() {
     metalio_panel_fill_rect(0, kKbTop - 4, kW, kH - kKbTop + 4, 15);
@@ -164,6 +197,8 @@ void NoteEditor::Show() {
     const std::string quote = EllipsizeLine(ui_, "“" + quote_ + "”", kW - 2 * kMarginX - 20);
     ui_.DrawLine(quote.c_str(), kMarginX + 20, kQuoteBaseline);
     DrawText();
+    UpdateSuggestions();
+    DrawBar();
     DrawKeyboard();
     metalio_panel_refresh(METALIO_REFRESH_FULL);
     fast_updates_ = 0;
@@ -181,11 +216,20 @@ NoteEditor::Result NoteEditor::Touch(int x, int y) {
 
 NoteEditor::Result NoteEditor::ApplyTouch(int x, int y) {
     if (y < kHeaderBottom + 8) return x < kW / 2 ? Result::Cancel : Result::Save;
-    if (y < kKbTop) return Result::None;
+    if (y < kBarTop) return Result::None;
     // Typing tests on the owner's unit: touches land right of the key aimed
     // at by about 5 % of x (a: -2 px, h: +20, m: +30), so near the right edge
     // one key too far ("m" typed "Xoá"). Scale x back.
     x = x * kTouchScaleXPercent / 100;
+    if (y < kKbTop - 4) { // the suggestion bar: the word as shown there replaces the one typed
+        const int slot = std::min(kSuggestions - 1, std::max(0, x * kSuggestions / kW));
+        ESP_LOGD(TAG, "press %d,%d -> suggestion %d", x, y, slot);
+        if (slot >= suggestion_count_) return Result::None;
+        telex_.ReplaceWord(suggestions_[slot]);
+        telex_.Key(' ');
+        ++pending_keys_;
+        return Result::None;
+    }
     // The key of the touched row nearest to x: a row has no dead space, so a
     // touch in the margin of the a..l row still types a or l.
     Key keys[40];
@@ -232,15 +276,21 @@ void NoteEditor::Flush() {
         const int64_t t0 = esp_timer_get_time();
         int top = kTextTop, bottom = kTextBottom;
         DrawText(&top, &bottom);
+        // A refresh costs the same for any height: one that spans the
+        // cursor's line and the bar is cheaper than two.
+        if (UpdateSuggestions()) {
+            DrawBar();
+            bottom = kBarTop + kBarH;
+        }
         const int64_t t1 = esp_timer_get_time();
         const bool fast = ++fast_updates_ < kGrayEvery;
         if (fast) {
             Refresh(top, bottom - top, true);
-        } else { // now and then a gray update of the whole box clears the ghosts
+        } else { // now and then a gray update of the box and the bar clears the ghosts
             fast_updates_ = 0;
-            Refresh(kTextTop, kTextBottom - kTextTop, false);
+            Refresh(kTextTop, kBarTop + kBarH - kTextTop, false);
         }
-        ESP_LOGD(TAG, "%d key(s): draw %lld ms, refresh %lld ms%s", pending_keys_,
+        ESP_LOGD(TAG, "%d key(s): draw+suggest %lld ms, refresh %lld ms%s", pending_keys_,
                  static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000),
                  fast ? "" : " (gray)");
         pending_keys_ = 0;
