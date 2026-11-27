@@ -6,6 +6,7 @@
 // book to open it; Vol+/Vol- page; the footer button switches the view.
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "text_page.h"
@@ -49,6 +50,7 @@ private:
 
     TextPage ui_;
     std::vector<Entry> entries_;
+    std::unordered_set<std::string> no_cover_; // EPUBs whose cover could not be read (not tried again)
     bool sd_mounted_ = false;
     int page_ = 0;
     int usb_x_ = 440; // left edges of the header buttons, set by Show

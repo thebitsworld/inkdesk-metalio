@@ -5,6 +5,7 @@
 #include "metalio_bsp.h"
 #include "settings.h"
 #include "thumbnail.h"
+#include "txt_book.h"
 
 #include <algorithm>
 #include <cctype>
@@ -178,7 +179,15 @@ void LibraryView::DrawGrid() {
         const int cx = kMarginX + (cell % kGridCols) * kCellW, top = kListTop + (cell / kGridCols) * kCellH;
         const int bx = cx + (kCellW - kCoverW) / 2, by = top + 12;
         Thumbnail thumb;
-        if (!e.path.empty() && thumb.Load(e.path)) {
+        bool have = !e.path.empty() && thumb.Load(e.path);
+        if (!have && !e.path.empty() && IsEpubPath(e.path) && no_cover_.count(e.path) == 0) {
+            // Not opened yet: the cover straight from the file, kept for next time.
+            thumb = Thumbnail::FromEpub(e.path, kCoverW, kCoverH);
+            have = thumb.w > 0;
+            if (have) thumb.Save(e.path);
+            else no_cover_.insert(e.path); // not again this session
+        }
+        if (have) {
             // The cover centred in its box, framed.
             const int x = bx + (kCoverW - thumb.w) / 2, y = by + (kCoverH - thumb.h) / 2;
             thumb.Draw(x, y);

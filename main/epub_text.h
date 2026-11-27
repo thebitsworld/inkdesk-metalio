@@ -50,6 +50,14 @@ struct EpubText {
  */
 bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* image_out = nullptr);
 
+/**
+ * The cover picture's file bytes (JPEG/PNG) of an .epub without converting
+ * it: the image the package names (EPUB 3 "cover-image", EPUB 2 meta), else
+ * a manifest image called "cover", else the first picture of the first spine
+ * document. False if none (library thumbnails).
+ */
+bool EpubCoverData(const std::string& path, std::string* data);
+
 /** True for a short paragraph that reads like a chapter title ("Chương 12: ..."). */
 bool LooksLikeChapterTitle(const std::string& paragraph);
 

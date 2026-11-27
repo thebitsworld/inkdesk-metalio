@@ -1403,3 +1403,82 @@ int EpubParagraphAt(const std::string& epub_path, const std::string& entry, cons
     if (want.empty()) return want_text > 1 ? -1 : 0;
     return best;
 }
+
+// ---- The cover alone (library thumbnails) ---------------------------------------
+
+bool EpubCoverData(const std::string& path, std::string* data) {
+    Zip zip;
+    if (!zip.Open(path)) return false;
+    std::string container, opf_path, opf;
+    if (!zip.Read("META-INF/container.xml", container)) return false;
+    for (size_t p = container.find('<'); p != std::string::npos && opf_path.empty(); p = container.find('<', p + 1)) {
+        const size_t gt = container.find('>', p);
+        if (gt == std::string::npos) break;
+        bool closing = false;
+        const std::string tag = container.substr(p + 1, gt - p - 1);
+        if (TagName(tag.data(), tag.size(), &closing) == "rootfile") opf_path = Attr(tag, "full-path");
+    }
+    if (opf_path.empty() || !zip.Read(opf_path, opf)) return false;
+    const std::string opf_dir = DirOf(opf_path);
+    struct Item {
+        std::string id, href, type, props;
+    };
+    std::vector<Item> items;
+    std::string cover_id, first_idref;
+    for (size_t p = opf.find('<'); p != std::string::npos; p = opf.find('<', p + 1)) {
+        const size_t gt = opf.find('>', p);
+        if (gt == std::string::npos) break;
+        bool closing = false;
+        const std::string tag = opf.substr(p + 1, gt - p - 1);
+        const std::string name = TagName(tag.data(), tag.size(), &closing);
+        if (closing) continue;
+        if (name == "item") {
+            items.push_back({Attr(tag, "id"), Attr(tag, "href"), Attr(tag, "media-type"), Attr(tag, "properties")});
+        } else if (name == "meta" && Attr(tag, "name") == "cover") {
+            cover_id = Attr(tag, "content");
+        } else if (name == "itemref" && first_idref.empty()) {
+            first_idref = Attr(tag, "idref");
+        }
+    }
+    auto is_image = [](const Item& it) { return it.type.compare(0, 6, "image/") == 0; };
+    auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::string href;
+    for (const Item& it : items) {
+        if (href.empty() && it.props.find("cover-image") != std::string::npos) href = it.href;
+    }
+    for (const Item& it : items) {
+        if (href.empty() && !cover_id.empty() && it.id == cover_id && is_image(it)) href = it.href;
+    }
+    for (const Item& it : items) {
+        if (href.empty() && is_image(it) && (lower(it.id).find("cover") != std::string::npos ||
+                                             lower(it.href).find("cover") != std::string::npos)) {
+            href = it.href;
+        }
+    }
+    std::string entry = href.empty() ? std::string() : ResolveHref(opf_dir, href);
+    if (entry.empty()) { // the first picture of the first spine document
+        for (const Item& it : items) {
+            if (it.id != first_idref) continue;
+            const std::string doc_entry = ResolveHref(opf_dir, it.href);
+            std::string html;
+            if (!zip.Read(doc_entry, html)) break;
+            for (size_t p = html.find('<'); p != std::string::npos && entry.empty(); p = html.find('<', p + 1)) {
+                const size_t gt = html.find('>', p);
+                if (gt == std::string::npos) break;
+                bool closing = false;
+                const std::string tag = html.substr(p + 1, gt - p - 1);
+                const std::string name = TagName(tag.data(), tag.size(), &closing);
+                std::string src;
+                if (name == "img") src = Attr(tag, "src");
+                else if (name == "image") src = Attr(tag, "href");
+                if (!src.empty() && src.compare(0, 5, "data:") != 0) entry = ResolveHref(DirOf(doc_entry), src);
+            }
+            break;
+        }
+    }
+    if (entry.empty()) return false;
+    return zip.Read(entry, *data) && !data->empty();
+}

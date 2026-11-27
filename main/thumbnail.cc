@@ -1,5 +1,8 @@
 #include "thumbnail.h"
 
+#include "epub_text.h"
+#include "image_gray.h"
+
 #include "metalio_bsp.h"
 #include "txt_book.h"
 
@@ -92,4 +95,19 @@ void Thumbnail::Draw(int x, int y) const {
             if (v != 15) metalio_panel_pixel(x + col, y + row, v);
         }
     }
+}
+
+Thumbnail Thumbnail::FromEpub(const std::string& path, int max_w, int max_h) {
+    Thumbnail t;
+    std::string data;
+    if (!EpubCoverData(path, &data)) return t;
+    GrayImage gray;
+    const char* error = nullptr;
+    if (!DecodeGray(reinterpret_cast<const uint8_t*>(data.data()), data.size(), max_w, max_h, &gray, &error)) return t;
+    std::vector<uint8_t> packed(PackedGray4Size(gray.width(), gray.height()));
+    if (!PackGray4(gray, packed.data())) return t;
+    t.w = gray.width();
+    t.h = gray.height();
+    t.pixels = std::move(packed);
+    return t;
 }
