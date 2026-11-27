@@ -334,7 +334,15 @@ public:
             if (settings_.HitBack(p.start_x, p.start_y)) {
                 ShowLibrary();
             } else if (settings_.HitWifi(p.start_x, p.start_y)) {
+                net_from_settings_ = false;
                 OpenWifi();
+            } else if (settings_.HitSync(p.start_x, p.start_y)) {
+                net_from_settings_ = true;
+                ko_status_.clear();
+                ShowKosync();
+            } else if (settings_.HitOpds(p.start_x, p.start_y)) {
+                net_from_settings_ = true;
+                ShowCatalogs();
             } else if (settings_.HitNextPage(p.start_x, p.start_y)) {
                 settings_.NextPageWrapping();
             } else if (settings_.HitClock(p.start_x, p.start_y)) {
@@ -467,9 +475,11 @@ public:
         } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
             StartTransfer();
         } else if (wifi_view_.HitSync(p.start_x, p.start_y)) {
+            net_from_settings_ = false;
             ko_status_.clear();
             ShowKosync();
         } else if (wifi_view_.HitOpds(p.start_x, p.start_y)) {
+            net_from_settings_ = false;
             ShowCatalogs();
         } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
             wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
@@ -593,8 +603,9 @@ public:
                     {{"Máy chủ", ks.Server()},
                      {"Tên đăng nhập", ks.User().empty() ? std::string("(chạm để nhập)") : ks.User()},
                      {"Mật khẩu", ks.HasPassword() ? std::string("••••••••") : std::string("(chạm để nhập)")}},
-                    "Đồng bộ vị trí đọc sách EPUB với KOReader (điện thoại, Kobo, máy tính…) qua máy chủ KOSync. "
-                    "Trong KOReader dùng cùng máy chủ và tài khoản (Công cụ › Đồng bộ tiến trình).\n"
+                    "Đồng bộ vị trí đọc sách EPUB với KOReader (điện thoại, Kobo, máy tính…) và CrossPoint qua "
+                    "máy chủ KOSync (mặc định: máy chủ của CrossPoint). Trong KOReader dùng cùng máy chủ và tài "
+                    "khoản (Công cụ › Đồng bộ tiến trình › Máy chủ tuỳ chỉnh).\n"
                     "Khi đọc: mở menu, chạm biểu tượng hai mũi tên cạnh kính lúp.",
                     {"Đăng nhập", "Tạo tài khoản"});
     }
@@ -602,12 +613,12 @@ public:
     void OnKosyncTouch(const metalio_touch_point_t& p) {
         KoSync& ks = KoSync::Get();
         if (panel_.HitBack(p.start_x, p.start_y)) {
-            ShowWifiList();
+            LeaveNetScreen();
             return;
         }
         switch (panel_.HitRow(p.start_x, p.start_y)) {
         case 0:
-            StartTyping(Typing::KoServer, "Máy chủ KOSync", "Để trống: máy chủ của KOReader", ks.Server(), "Lưu ›", true);
+            StartTyping(Typing::KoServer, "Máy chủ KOSync", "Để trống: máy chủ của CrossPoint", ks.Server(), "Lưu ›", true);
             return;
         case 1:
             StartTyping(Typing::KoUser, "Tên đăng nhập", "Tên tài khoản KOSync", ks.User(), "Lưu ›", true);
@@ -845,9 +856,19 @@ public:
         opds_list_.Open(&opds_rows_, 0, opds_title_.c_str(), opds_link_.c_str(), "Danh mục trống.");
     }
 
+    // Back from the KOSync or OPDS screens: the settings (Wi-Fi off) or the Wi-Fi list.
+    void LeaveNetScreen() {
+        if (net_from_settings_) {
+            Wifi::Get().Stop();
+            ShowSettings();
+        } else {
+            ShowWifiList();
+        }
+    }
+
     void OpdsBack() {
         if (catalog_ < 0) {
-            ShowWifiList();
+            LeaveNetScreen();
             return;
         }
         if (!feeds_.empty()) feeds_.pop_back();
@@ -1283,7 +1304,7 @@ public:
             if (k == kBoot) StopTransfer();
             break;
         case Mode::Kosync:
-            if (k == kBoot) ShowWifiList();
+            if (k == kBoot) LeaveNetScreen();
             break;
         case Mode::SyncChoice:
             if (k == kBoot) LeaveSync();
@@ -1643,6 +1664,7 @@ private:
     PanelView panel_;
     // KOSync.
     std::string ko_status_;
+    bool net_from_settings_ = false; // KOSync/OPDS opened from the settings list (not the Wi-Fi screen)
     std::string ko_doc_path_, ko_doc_id_; // the document id of the open book, computed once
     size_t sync_remote_ = 0;              // the server's place in the book (SyncChoice)
     // OPDS.

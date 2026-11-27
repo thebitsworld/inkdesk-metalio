@@ -1,7 +1,7 @@
 #pragma once
 
 // Settings screen: one row per setting (label, current choice), eleven a
-// page, then "Ngày giờ". Touch a row to switch to its next choice; Vol+/Vol-
+// page, then "Wi-Fi", "Đồng bộ KOReader", "Thư viện mạng" and "Ngày giờ". Touch a row to switch to its next choice; Vol+/Vol-
 // or the footer page through; touch the header ("Quay lại") or press BOOT
 // to go back.
 
@@ -21,6 +21,9 @@ public:
     bool HitClock(int x, int y) const;
     /** The "Wi-Fi" row (opens the Wi-Fi screen). */
     bool HitWifi(int x, int y) const;
+    /** The "Đồng bộ KOReader" and "Thư viện mạng" rows. */
+    bool HitSync(int x, int y) const;
+    bool HitOpds(int x, int y) const;
     /** The footer's page link; NextPageWrapping goes on (back to the first after the last). */
     bool HitNextPage(int x, int y) const;
     void NextPageWrapping();

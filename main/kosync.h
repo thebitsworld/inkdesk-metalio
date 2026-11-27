@@ -1,8 +1,8 @@
 #pragma once
 
 // KOReader sync (KOSync): reading positions shared with KOReader and other
-// readers through a sync server (the public https://sync.koreader.rocks or
-// one's own). The protocol: JSON over HTTP(S), the user name and the MD5 of
+// readers through a sync server (CrossPoint's https://sync.crosspointreader.com
+// by default, KOReader's https://sync.koreader.rocks, or one's own). The protocol: JSON over HTTP(S), the user name and the MD5 of
 // the password in x-auth-user / x-auth-key headers;
 //   POST /users/create, GET /users/auth,
 //   GET /syncs/progress/<document id>, PUT /syncs/progress.
@@ -16,7 +16,9 @@ class KoSync {
 public:
     static KoSync& Get();
 
-    static constexpr const char* kDefaultServer = "https://sync.koreader.rocks";
+    // CrossPoint's free server (as CrossPoint and xteink-pokemon-game); it
+    // speaks the KOSync protocol, so KOReader can use it too.
+    static constexpr const char* kDefaultServer = "https://sync.crosspointreader.com";
 
     void Load();
     bool Configured() const { return !user_.empty() && !key_.empty(); }

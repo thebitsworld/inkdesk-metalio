@@ -1,5 +1,7 @@
 #include "settings_view.h"
 
+#include "kosync.h"
+
 #include "battery_icon.h"
 #include "fonts.h"
 #include "metalio_bsp.h"
@@ -18,9 +20,12 @@ constexpr int kListTop = 130;
 constexpr int kRowH = 88; // label left, value framed on the right, one line
 constexpr int kRowsPerPage = 11;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
-// Rows: every device setting, then "Wi-Fi" and "Ngày giờ" (screens of their own).
-constexpr int kRowCount = static_cast<int>(Setting::kDeviceCount) + 2;
-constexpr int kWifiRow = kRowCount - 2;
+// Rows: every device setting, then "Wi-Fi", "Đồng bộ KOReader", "Thư viện
+// mạng" and "Ngày giờ" (screens of their own).
+constexpr int kRowCount = static_cast<int>(Setting::kDeviceCount) + 4;
+constexpr int kWifiRow = kRowCount - 4;
+constexpr int kSyncRow = kRowCount - 3;
+constexpr int kOpdsRow = kRowCount - 2;
 constexpr int kClockRow = kRowCount - 1;
 
 } // namespace
@@ -53,13 +58,26 @@ void SettingsView::Show() {
     const int first = page_ * kRowsPerPage;
     const int last = std::min(kRowCount, first + kRowsPerPage);
     for (int i = first; i < last; ++i) {
-        const bool clock_row = i == kClockRow, wifi_row = i == kWifiRow;
-        const auto setting = static_cast<Setting>(clock_row || wifi_row ? 0 : i);
+        const bool clock_row = i == kClockRow, wifi_row = i == kWifiRow, sync_row = i == kSyncRow,
+                   opds_row = i == kOpdsRow;
+        const bool screen_row = clock_row || wifi_row || sync_row || opds_row;
+        const auto setting = static_cast<Setting>(screen_row ? 0 : i);
         const int top = kListTop + (i - first) * kRowH;
         const int base = top + kRowH / 2 + ui_.Ascender() / 2;
-        ui_.DrawLine(clock_row ? "Ngày giờ" : wifi_row ? "Wi-Fi" : s.Label(setting), kMarginX, base);
+        ui_.DrawLine(clock_row  ? "Ngày giờ"
+                     : wifi_row ? "Wi-Fi"
+                     : sync_row ? "Đồng bộ KOReader"
+                     : opds_row ? "Thư viện mạng"
+                                : s.Label(setting),
+                     kMarginX, base);
         char value[48];
-        if (wifi_row) {
+        if (sync_row) {
+            const std::string& user = KoSync::Get().User();
+            snprintf(value, sizeof(value), "%s",
+                     KoSync::Get().Configured() ? EllipsizeLine(ui_, user, 260).c_str() : "Chưa có tài khoản");
+        } else if (opds_row) {
+            snprintf(value, sizeof(value), "Mở ›");
+        } else if (wifi_row) {
             const std::string ssid = Wifi::Get().SavedSsid();
             snprintf(value, sizeof(value), "%s", ssid.empty() ? "Chưa nối" : EllipsizeLine(ui_, ssid, 300).c_str());
         } else if (clock_row) {
@@ -107,7 +125,7 @@ int SettingsView::RowAt(int x, int y) const {
 
 Setting SettingsView::Hit(int x, int y) const {
     const int i = RowAt(x, y);
-    if (i < 0 || i == kClockRow || i == kWifiRow) return Setting::kCount;
+    if (i < 0 || i >= static_cast<int>(Setting::kDeviceCount)) return Setting::kCount;
     const auto s = static_cast<Setting>(i);
     if (s == Setting::kBlackDepth && calibrated_vcom_ > 0) return Setting::kCount;
     return s;
@@ -119,6 +137,14 @@ bool SettingsView::HitClock(int x, int y) const {
 
 bool SettingsView::HitWifi(int x, int y) const {
     return RowAt(x, y) == kWifiRow;
+}
+
+bool SettingsView::HitSync(int x, int y) const {
+    return RowAt(x, y) == kSyncRow;
+}
+
+bool SettingsView::HitOpds(int x, int y) const {
+    return RowAt(x, y) == kOpdsRow;
 }
 
 bool SettingsView::HitBack(int x, int y) const {

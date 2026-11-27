@@ -42,7 +42,9 @@ void KoSync::Load() {
     nvs_handle_t h;
     if (nvs_open(kNvs, NVS_READONLY, &h) != ESP_OK) return;
     const std::string server = GetStr(h, "server");
-    if (!server.empty()) server_ = server;
+    // The first build saved KOReader's server as the default before anyone
+    // chose it: read that as "the default" too.
+    if (!server.empty() && server != "https://sync.koreader.rocks") server_ = server;
     user_ = GetStr(h, "user");
     key_ = GetStr(h, "key");
     nvs_close(h);

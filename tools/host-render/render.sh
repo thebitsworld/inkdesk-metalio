@@ -95,6 +95,11 @@ std::string Wifi::SavedSsid() const { return "Nha Minh 5G"; }
 void Wifi::Forget() {}
 bool Wifi::SyncTime() { return false; }
 CC
+# KOSync's account is the device's (NVS, network): a stand-in with none.
+cat > "$BUILD/kosync_stub.cc" <<'CC'
+#include "kosync.h"
+KoSync& KoSync::Get() { static KoSync k; return k; }
+CC
 ID=$R/components/image_decode
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
 # The firmware embeds the hyphenation patterns with EMBED_TXTFILES; same symbols here.
@@ -112,7 +117,7 @@ g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateRea
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   -DINKDESK_NOTES_DIR="\"$OUT/notes\"" -DINKDESK_DICT_DIR="\"$OUT/dict\"" -DINKDESK_FONT_DIR="\"$OUT/fonts\"" -DMETALIO_SD_MOUNT="\"$OUT/sd\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/dictionary.cc $R/main/book_search.cc $R/main/sd_fonts.cc $R/main/thumbnail.cc $R/main/library_view.cc $R/main/wifi_view.cc "$BUILD/wifi_stub.cc" $R/main/toc_view.cc $R/main/settings.cc $R/main/kosync_map.cc $R/main/md5.cc $R/main/net_util.cc $R/main/opds.cc $R/main/panel_view.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/dictionary.cc $R/main/book_search.cc $R/main/sd_fonts.cc $R/main/thumbnail.cc $R/main/library_view.cc $R/main/wifi_view.cc "$BUILD/wifi_stub.cc" "$BUILD/kosync_stub.cc" $R/main/toc_view.cc $R/main/settings.cc $R/main/kosync_map.cc $R/main/md5.cc $R/main/net_util.cc $R/main/opds.cc $R/main/panel_view.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png
