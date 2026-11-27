@@ -237,7 +237,13 @@ and table of contents (touch the middle of a page); USB drive mode
    unit answers `AT ERROR` (no record), so it keeps 1200 mV, the same as
    the vendor's default "black depth" level (1200/1600/2000 mV). A
    black-depth setting could be offered once there is a settings screen.
-4. EPUB: no italics/bold runs, images, footnotes. No hyphenation.
+4. EPUB italic/bold: done (cache v4). Style marks U+E001..E004 in the text
+   (`text_page.h`), from `<i>/<em>/<cite>/<b>/<strong>`, CSS class rules
+   (`.c`, `span.c`) in the book's stylesheets and `style=""`; fonts Bitter
+   14 italic/bold/bold-italic. Positions saved against an older cache are
+   mapped by skipping the marks (`MapUnstyledPosition`; checked on 8268
+   host probes and on the device: 13673543 -> 13673555). Still missing:
+   images, footnotes, hyphenation.
 5. Battery level is polled by the app every 10 s (vendor monitor task not
    ported). Diagnostic line still shown on the USB screen.
 

@@ -24,22 +24,57 @@ bool StartsWithMark(const char* p, const char* end) {
     return static_cast<size_t>(end - p) >= kMarkLen && memcmp(p, kHeadingMark, kMarkLen) == 0;
 }
 
+// Style in effect at `at` inside the paragraph starting at `para`.
+int StyleAt(const char* para, const char* at) {
+    int style = kStyleRegular;
+    for (const char* p = para; p + 2 < at; ++p) {
+        const int s = StyleMarkAt(p, at);
+        if (s >= 0) {
+            style = s;
+            p += 2;
+        }
+    }
+    return style;
+}
+
 } // namespace
+
+std::string StripStyleMarks(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    const char* end = s.data() + s.size();
+    for (const char* p = s.data(); p < end;) {
+        if (StyleMarkAt(p, end) >= 0) {
+            p += 3;
+        } else {
+            out += *p++;
+        }
+    }
+    return out;
+}
 
 struct TextPage::Word {
     const char* begin;
     const char* end;
     int width;
+    int style; // style at `begin`
 };
 
 TextPage::TextPage(const EpdFontData* font, const EpdFontData* heading)
-    : font_(font), heading_(heading ? heading : font), cur_(font), decompressor_(new FontDecompressor()) {
+    : font_(font), heading_(heading ? heading : font), styles_{font, font, font, font}, cur_(font),
+      decompressor_(new FontDecompressor()) {
     decompressor_->init();
 }
 
 TextPage::~TextPage() {
     decompressor_->deinit();
     delete decompressor_;
+}
+
+void TextPage::SetStyleFonts(const EpdFontData* italic, const EpdFontData* bold, const EpdFontData* bold_italic) {
+    styles_[kStyleItalic] = italic ? italic : font_;
+    styles_[kStyleBold] = bold ? bold : font_;
+    styles_[kStyleBoldItalic] = bold_italic ? bold_italic : styles_[kStyleBold];
 }
 
 int TextPage::LineHeight() const {
@@ -58,12 +93,22 @@ int TextPage::SpaceWidth() const {
     return fp4::toPixel(syntheticGlyph::spaceAdvanceX(' ', em ? em->advanceX : 0, 0));
 }
 
-int TextPage::MeasureWord(const char* begin, const char* end) const {
+int TextPage::MeasureWord(const char* begin, const char* end, int* style) const {
+    cur_ = FontFor(*style);
     EpdFont font(cur_);
     int32_t pen = 0;
     uint32_t prev = 0;
     const char* p = begin;
     while (p < end && *p) {
+        const int s = StyleMarkAt(p, end);
+        if (s >= 0) { // switch fonts; no kerning across the change
+            p += 3;
+            *style = s;
+            cur_ = FontFor(s);
+            font = EpdFont(cur_);
+            prev = 0;
+            continue;
+        }
         uint32_t cp = NextCp(p);
         if (p < end) cp = font.applyLigatures(cp, p);
         if (utf8IsCombiningMark(cp)) continue; // placed over the previous glyph, no advance
@@ -95,7 +140,8 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
     return g->width;
 }
 
-int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline) {
+int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline, int style) {
+    cur_ = FontFor(style);
     EpdFont font(cur_);
     int32_t pen = 0;
     uint32_t prev = 0;
@@ -103,6 +149,15 @@ int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline) 
     int base_x = x;
     const char* p = begin;
     while (p < end && *p) {
+        const int s = StyleMarkAt(p, end);
+        if (s >= 0) {
+            p += 3;
+            cur_ = FontFor(s);
+            font = EpdFont(cur_);
+            prev = 0;
+            base = nullptr;
+            continue;
+        }
         uint32_t cp = NextCp(p);
         if (p < end) cp = font.applyLigatures(cp, p);
         const EpdGlyph* g = font.getGlyph(cp);
@@ -127,18 +182,20 @@ int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline) 
 }
 
 int TextPage::DrawLine(const char* utf8, int x, int baseline) {
-    cur_ = font_;
+    heading_para_ = false;
     const char* end = utf8;
     while (*end) ++end;
-    return DrawWord(utf8, end, x, baseline);
+    const int w = DrawWord(utf8, end, x, baseline, kStyleRegular);
+    cur_ = font_;
+    return w;
 }
 
 int TextPage::MeasureLine(const char* utf8) const {
     const char* end = utf8;
     while (*end) ++end;
     const EpdFontData* saved = cur_;
-    cur_ = font_;
-    const int w = MeasureWord(utf8, end);
+    int style = kStyleRegular;
+    const int w = MeasureWord(utf8, end, &style);
     cur_ = saved;
     return w;
 }
@@ -155,28 +212,43 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                         bool draw) {
     const char* const base = text.data();
     const char* const text_end = base + text.size();
+    const char* p = base + start;
+    bool paragraph_start = start == 0 || text[start - 1] == '\n';
+    // A page may start inside a paragraph: look back for its heading mark
+    // and for the style in effect.
+    bool continued_heading = false;
+    int continued_style = kStyleRegular;
+    if (!paragraph_start) {
+        const char* q = p;
+        while (q > base && q[-1] != '\n') --q;
+        continued_heading = StartsWithMark(q, text_end);
+        continued_style = StyleAt(q, p);
+    }
+
     if (draw) {
         // Decompress the glyph groups this page needs once. prewarmCache scans
         // up to the string's end, so hand it one page worth of text, not the
         // rest of the book (that cost seconds per page on a 2.5 MB book).
         constexpr size_t kPageWindow = 6000;
-        const std::string window(base + start, std::min(kPageWindow, text.size() - start));
+        const std::string window(p, std::min(kPageWindow, text.size() - start));
         // Page slots are not reused (MAX_PAGE_SLOTS = 4): drop the previous
         // page's, or every page after the fourth decodes glyph by glyph.
         decompressor_->clearCache();
         decompressor_->prewarmCache(font_, window.c_str());
         if (heading_ != font_) decompressor_->prewarmCache(heading_, window.c_str());
+        // Styled fonts only when the page uses them (slots are few).
+        bool used[4] = {};
+        used[continued_style] = true;
+        const char* wend = window.data() + window.size();
+        for (const char* w = window.data(); w < wend; ++w) {
+            const int s = StyleMarkAt(w, wend);
+            if (s >= 0) used[s] = true;
+        }
+        for (int s = kStyleItalic; s <= kStyleBoldItalic; ++s) {
+            if (used[s] && styles_[s] != font_) decompressor_->prewarmCache(styles_[s], window.c_str());
+        }
     }
 
-    const char* p = base + start;
-    bool paragraph_start = start == 0 || text[start - 1] == '\n';
-    // A page may start inside a heading paragraph: look back for its mark.
-    bool continued_heading = false;
-    if (!paragraph_start) {
-        const char* q = p;
-        while (q > base && q[-1] != '\n') --q;
-        continued_heading = StartsWithMark(q, text_end);
-    }
     int top = box.y; // top of the next line
     bool first_on_page = true;
     std::vector<Word> line;
@@ -186,11 +258,13 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         const char* para_end = p;
         while (para_end < text_end && *para_end != '\n') ++para_end;
         bool heading = continued_heading;
+        int run_style = paragraph_start ? kStyleRegular : continued_style;
         continued_heading = false;
         if (paragraph_start && StartsWithMark(p, para_end)) {
             heading = true;
             p += kMarkLen;
         }
+        heading_para_ = heading;
         cur_ = heading ? heading_ : font_;
         const int space_w = SpaceWidth();
         const int ascent = cur_->ascender;
@@ -206,6 +280,8 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 // Page full. Never split off a heading's mark from its text.
                 const char* resume = w;
                 if (heading && w == p && paragraph_start) resume -= kMarkLen;
+                heading_para_ = false;
+                cur_ = font_;
                 return static_cast<size_t>(resume - base);
             }
 
@@ -220,10 +296,14 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 if (q >= para_end) break;
                 const char* we = q;
                 while (we < para_end && *we != ' ') ++we;
-                const int ww = MeasureWord(q, we);
+                const int word_style = run_style;
+                const int ww = MeasureWord(q, we, &run_style);
                 const int need = line.empty() ? ww : used + space_w + ww;
-                if (need > avail && !line.empty()) break;
-                line.push_back({q, we, ww});
+                if (need > avail && !line.empty()) {
+                    run_style = word_style; // the word moves to the next line
+                    break;
+                }
+                line.push_back({q, we, ww, word_style});
                 used = need;
                 q = we;
             }
@@ -247,12 +327,12 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 if (heading) x = box.x + (box.w - used) / 2; // centred
                 if (justify) {
                     for (int i = 0; i < static_cast<int>(line.size()); ++i) {
-                        DrawWord(line[i].begin, line[i].end, x, baseline);
+                        DrawWord(line[i].begin, line[i].end, x, baseline, line[i].style);
                         x += line[i].width + (i < gaps ? slack / gaps + (i < slack % gaps ? 1 : 0) : 0);
                     }
                 } else {
                     for (const Word& wd : line) {
-                        DrawWord(wd.begin, wd.end, x, baseline);
+                        DrawWord(wd.begin, wd.end, x, baseline, wd.style);
                         x += wd.width + space_w;
                     }
                 }
@@ -265,10 +345,11 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
             if (last_line) break;
         }
 
-        top += style.paragraph_gap + (heading ? cur_->advanceY / 3 : 0);
+        top += style.paragraph_gap + (heading ? (heading_ ? heading_->advanceY : font_->advanceY) / 3 : 0);
         p = para_end < text_end ? para_end + 1 : para_end; // skip '\n'
         paragraph_start = true;
     }
+    heading_para_ = false;
     cur_ = font_;
     return text.size();
 }

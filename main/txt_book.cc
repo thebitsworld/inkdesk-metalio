@@ -27,7 +27,56 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 // Bump whenever the conversion changes the text: saved positions and TOC
 // offsets are byte offsets into it, and old caches must be rebuilt.
 // v3: whole books (no PSRAM limit), TXT cached too, chapter-title TOC fallback.
-constexpr int kCacheVersion = 3;
+// v4: EPUB italic/bold style marks (U+E001..E004); positions saved against
+//     an older cache are mapped by skipping the marks (MapUnstyledPosition).
+constexpr int kCacheVersion = 4;
+
+// Offset in the styled text (cache file) of byte `old_pos` of the same text
+// without style marks; the old text is the new one minus its marks.
+size_t MapUnstyledPosition(const std::string& text_path, size_t old_pos) {
+    FILE* f = fopen(text_path.c_str(), "rb");
+    if (f == nullptr) return old_pos;
+    std::string buf(64 * 1024, '\0');
+    size_t plain = 0, pos = 0; // bytes of unstyled text seen, bytes of file seen
+    int skip = 0;              // remaining bytes of a style mark split across reads
+    bool done = false;
+    while (!done) {
+        const size_t got = fread(buf.data(), 1, buf.size(), f);
+        if (got == 0) break;
+        for (size_t i = 0; i < got; ++i, ++pos) {
+            if (skip > 0) {
+                --skip;
+                continue;
+            }
+            const auto c = static_cast<uint8_t>(buf[i]);
+            if (c == 0xEE) {
+                // Peek the next two bytes (may cross the buffer end: read them from the file).
+                uint8_t next[2];
+                bool have = i + 2 < got;
+                if (have) {
+                    next[0] = static_cast<uint8_t>(buf[i + 1]);
+                    next[1] = static_cast<uint8_t>(buf[i + 2]);
+                } else {
+                    const long here = ftell(f);
+                    fseek(f, static_cast<long>(pos + 1), SEEK_SET);
+                    have = fread(next, 1, 2, f) == 2;
+                    fseek(f, here, SEEK_SET);
+                }
+                if (have && next[0] == 0x80 && next[1] >= 0x81 && next[1] <= 0x84) {
+                    skip = 2;
+                    continue;
+                }
+            }
+            if (plain == old_pos) {
+                done = true;
+                break;
+            }
+            ++plain;
+        }
+    }
+    fclose(f);
+    return pos;
+}
 
 // NVS keys are at most 15 characters: "p" + 8 hex digits of FNV-1a(path).
 std::string PositionKey(const std::string& path) {
@@ -209,10 +258,11 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
     return true;
 }
 
-// Delete this book's caches from other versions or older copies of the file.
-void RemoveStaleCaches(const std::string& key, const std::string& stem) {
+// Delete this book's caches from older versions (or older copies of the
+// file); true if there were any.
+bool RemoveStaleCaches(const std::string& key, const std::string& stem) {
     DIR* d = opendir(kCacheDir);
-    if (d == nullptr) return;
+    if (d == nullptr) return false;
     std::vector<std::string> stale;
     const std::string prefix = key + "-";
     while (const dirent* e = readdir(d)) {
@@ -226,6 +276,7 @@ void RemoveStaleCaches(const std::string& key, const std::string& stem) {
         ESP_LOGI(TAG, "removing old cache %s", f.c_str());
         remove(f.c_str());
     }
+    return !stale.empty();
 }
 
 } // namespace
@@ -293,9 +344,25 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             Release();
             return false;
         }
-        RemoveStaleCaches(key, stem);
+        const bool replaced = RemoveStaleCaches(key, stem);
         ESP_LOGI(TAG, "%s: converted to %u bytes of text in %lld ms", title_.c_str(), static_cast<unsigned>(size_),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+        // An EPUB read with an older cache (no style marks): keep its page.
+        nvs_handle_t h;
+        if (replaced && IsEpubPath(path) && nvs_open(kNvsNamespace, NVS_READWRITE, &h) == ESP_OK) {
+            const std::string pkey = PositionKey(path);
+            uint32_t pos = 0;
+            if (nvs_get_u32(h, pkey.c_str(), &pos) == ESP_OK && pos > 0) {
+                const size_t mapped = MapUnstyledPosition(text_path, pos);
+                if (mapped != pos && mapped < size_) {
+                    nvs_set_u32(h, pkey.c_str(), static_cast<uint32_t>(mapped));
+                    nvs_commit(h);
+                    ESP_LOGI(TAG, "saved position %u mapped to %u", static_cast<unsigned>(pos),
+                             static_cast<unsigned>(mapped));
+                }
+            }
+            nvs_close(h);
+        }
     }
     path_ = path;
     text_path_ = text_path;

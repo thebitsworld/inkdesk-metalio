@@ -34,7 +34,9 @@ std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
 
 } // namespace
 
-ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {}
+ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
+    body_.SetStyleFonts(ReaderItalicFont(), ReaderBoldFont(), ReaderBoldItalicFont());
+}
 
 void ReaderView::Open(const TxtBook* book) {
     book_ = book;

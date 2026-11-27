@@ -267,8 +267,17 @@ public:
         }
         if (pending_space_ && !para_.empty()) para_ += ' ';
         pending_space_ = false;
+        // A style change is written right before the next non-space
+        // character, so a mark starts or sits inside a word, never alone
+        // between spaces (a zero-width "word" would widen the gap).
+        if (c != ' ' && !heading_ && style_ != emitted_style_) {
+            AppendStyleMark(para_, style_);
+            emitted_style_ = style_;
+        }
         para_ += c;
     }
+    /** Style of the text that follows (TextStyle). */
+    void SetStyle(int style) { style_ = style; }
     void Str(const std::string& s) {
         for (char c : s) Char(c);
     }
@@ -282,8 +291,9 @@ public:
                 if (heading_) {
                     out_ += kHeadingMark;
                     outline_.headings.push_back({at, 0, composed});
-                } else if (LooksLikeChapterTitle(composed)) {
-                    outline_.titles.push_back({at, 0, composed});
+                } else {
+                    std::string plain = StripStyleMarks(composed);
+                    if (LooksLikeChapterTitle(plain)) outline_.titles.push_back({at, 0, std::move(plain)});
                 }
                 out_ += composed;
                 out_ += '\n';
@@ -294,6 +304,7 @@ public:
         para_.clear();
         pending_space_ = false;
         heading_ = false;
+        emitted_style_ = kStyleRegular; // every paragraph starts regular
     }
     void StartHeading() {
         Break();
@@ -311,7 +322,157 @@ private:
     std::string para_;
     bool pending_space_ = false;
     bool heading_ = false;
+    int style_ = kStyleRegular;         // style of the text being read
+    int emitted_style_ = kStyleRegular; // style in effect at the end of para_
 };
+
+// ---- Italic / bold from tags, CSS classes and style attributes ------------------
+
+enum : uint8_t { kItalic = 1, kBold = 2 };
+using ClassStyles = std::unordered_map<std::string, uint8_t>; // class name -> kItalic | kBold
+
+// Style flags set by CSS declarations ("font-style: italic; font-weight: bold").
+uint8_t DeclStyle(const std::string& decls) {
+    uint8_t flags = 0;
+    std::string d;
+    for (char c : decls) d += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    for (size_t p = 0; (p = d.find("font-", p)) != std::string::npos; ++p) {
+        const size_t colon = d.find(':', p);
+        if (colon == std::string::npos) break;
+        std::string prop = d.substr(p, colon - p);
+        while (!prop.empty() && isspace(static_cast<unsigned char>(prop.back()))) prop.pop_back();
+        size_t v = colon + 1;
+        while (v < d.size() && isspace(static_cast<unsigned char>(d[v]))) ++v;
+        const size_t vend = d.find_first_of(";}", v);
+        const std::string value = d.substr(v, (vend == std::string::npos ? d.size() : vend) - v);
+        if (prop == "font-style" && (value.compare(0, 6, "italic") == 0 || value.compare(0, 7, "oblique") == 0)) {
+            flags |= kItalic;
+        } else if (prop == "font-weight" &&
+                   (value.compare(0, 4, "bold") == 0 ||
+                    (value.size() >= 3 && value[0] >= '6' && value[0] <= '9' &&
+                     isdigit(static_cast<unsigned char>(value[1]))))) {
+            flags |= kBold;
+        }
+    }
+    return flags;
+}
+
+std::string Trim(const std::string& s);
+
+// Rules whose selectors are a plain class (".c4", "span.c4"); others are ignored.
+void ParseCss(const std::string& css, ClassStyles& out) {
+    size_t p = 0;
+    while (p < css.size()) {
+        if (css.compare(p, 2, "/*") == 0) {
+            const size_t e = css.find("*/", p + 2);
+            p = e == std::string::npos ? css.size() : e + 2;
+            continue;
+        }
+        const size_t open = css.find('{', p);
+        if (open == std::string::npos) break;
+        const size_t comment = css.find("/*", p);
+        if (comment != std::string::npos && comment < open) { // comment before the selector
+            p = comment;
+            continue;
+        }
+        const std::string selectors = css.substr(p, open - p);
+        if (selectors.find('@') != std::string::npos) { // @media, @font-face, @page: skip the block
+            int depth = 0;
+            size_t q = open;
+            for (; q < css.size(); ++q) {
+                if (css[q] == '{') ++depth;
+                if (css[q] == '}' && --depth == 0) break;
+            }
+            p = q + 1;
+            continue;
+        }
+        const size_t close = css.find('}', open);
+        if (close == std::string::npos) break;
+        const uint8_t flags = DeclStyle(css.substr(open + 1, close - open - 1));
+        if (flags) {
+            size_t s = 0;
+            while (s <= selectors.size()) {
+                size_t e = selectors.find(',', s);
+                if (e == std::string::npos) e = selectors.size();
+                const std::string sel = Trim(selectors.substr(s, e - s));
+                const size_t dot = sel.find('.');
+                bool simple = dot != std::string::npos && dot + 1 < sel.size();
+                for (size_t i = 0; simple && i < sel.size(); ++i) {
+                    const char c = sel[i];
+                    if (i != dot) simple = isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
+                }
+                if (simple) out[sel.substr(dot + 1)] |= flags;
+                s = e + 1;
+            }
+        }
+        p = close + 1;
+    }
+}
+
+bool IsVoidTag(const std::string& n) {
+    static const char* const kVoid[] = {"br",   "hr",   "img", "image",  "meta",  "link",  "input", "col",
+                                        "area", "base", "wbr", "source", "param", "embed", "track"};
+    for (const char* v : kVoid) {
+        if (n == v) return true;
+    }
+    return false;
+}
+
+// Style flags an opening tag adds: the tag itself, its classes and its style attribute.
+uint8_t TagStyle(const std::string& name, const std::string& tag, const ClassStyles& classes) {
+    uint8_t flags = 0;
+    if (name == "i" || name == "em" || name == "cite" || name == "dfn" || name == "var") flags |= kItalic;
+    if (name == "b" || name == "strong") flags |= kBold;
+    if (!classes.empty()) {
+        const std::string cls = Attr(tag, "class");
+        size_t s = 0;
+        while (s < cls.size()) {
+            while (s < cls.size() && isspace(static_cast<unsigned char>(cls[s]))) ++s;
+            size_t e = s;
+            while (e < cls.size() && !isspace(static_cast<unsigned char>(cls[e]))) ++e;
+            if (e > s) {
+                const auto it = classes.find(cls.substr(s, e - s));
+                if (it != classes.end()) flags |= it->second;
+            }
+            s = e;
+        }
+    }
+    const std::string inline_style = Attr(tag, "style");
+    if (!inline_style.empty()) flags |= DeclStyle(inline_style);
+    return flags;
+}
+
+// Open elements and the italic/bold they contribute.
+class StyleStack {
+public:
+    void Open(const std::string& name, uint8_t flags) {
+        if (stack_.size() >= 64) return; // pathological nesting: ignore deeper styles
+        stack_.push_back({name, flags});
+        if (flags & kItalic) ++italic_;
+        if (flags & kBold) ++bold_;
+    }
+    void Close(const std::string& name) {
+        for (size_t i = stack_.size(); i-- > 0;) {
+            if (stack_[i].name != name) continue;
+            while (stack_.size() > i) { // also closes elements left open inside it
+                if (stack_.back().flags & kItalic) --italic_;
+                if (stack_.back().flags & kBold) --bold_;
+                stack_.pop_back();
+            }
+            return;
+        }
+    }
+    int Style() const { return (italic_ ? kStyleItalic : 0) | (bold_ ? kStyleBold : 0); }
+
+private:
+    struct Element {
+        std::string name;
+        uint8_t flags;
+    };
+    std::vector<Element> stack_;
+    int italic_ = 0, bold_ = 0;
+};
+static_assert((kStyleItalic | kStyleBold) == kStyleBoldItalic, "style bits");
 
 bool IsHeadingTag(const std::string& n) {
     return n == "h1" || n == "h2" || n == "h3" || n == "h4";
@@ -323,8 +484,9 @@ using AnchorMap = std::unordered_map<std::string, size_t>;
 // `entry` is the chapter's path in the archive; every id="..." is recorded
 // in `anchors` as "entry#id" -> book offset of the paragraph it falls in.
 void XhtmlToText(const std::string& html, std::string& out, size_t base, const std::string& entry,
-                 AnchorMap& anchors, Outline& outline) {
+                 AnchorMap& anchors, Outline& outline, const ClassStyles& classes) {
     TextBuilder tb(out, base, outline);
+    StyleStack styles;
     const size_t n = html.size();
     for (size_t i = 0; i < n;) {
         const char c = html[i];
@@ -356,14 +518,21 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
             } else if (IsBlockTag(name)) {
                 tb.Break();
             }
+            const bool skipped = name == "head" || name == "script" || name == "style" || name == "svg";
             if (!closing) {
                 const std::string tag = html.substr(i + 1, gt - i - 1);
                 const std::string id = Attr(tag, "id");
                 if (!id.empty()) anchors.emplace(entry + "#" + id, tb.Pos());
+                if (!self_closing && !skipped && !IsVoidTag(name)) {
+                    styles.Open(name, TagStyle(name, tag, classes));
+                    tb.SetStyle(styles.Style());
+                }
+            } else {
+                styles.Close(name);
+                tb.SetStyle(styles.Style());
             }
             i = gt + 1;
-            if (!closing && !self_closing &&
-                (name == "head" || name == "script" || name == "style" || name == "svg")) {
+            if (!closing && !self_closing && skipped) {
                 // Skip the whole element (an <svg> usually only wraps a cover image).
                 const std::string close = "</";
                 size_t end = i;
@@ -606,6 +775,16 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
                  static_cast<unsigned>(largest_html / 1024), static_cast<unsigned>(free_block / 1024));
         return false;
     }
+    // Italic/bold classes from the book's stylesheets (Calibre books style
+    // with classes rather than <i>/<b>).
+    ClassStyles classes;
+    for (const auto& [id, item] : manifest) {
+        if (item.type != "text/css") continue;
+        std::string css;
+        if (zip.Size(ResolveHref(opf_dir, item.href)) <= 512 * 1024 && zip.Read(ResolveHref(opf_dir, item.href), css)) {
+            ParseCss(css, classes);
+        }
+    }
     std::string chapter;
     chapter.reserve(want);
     TextBuilder::ResetTruncated();
@@ -624,7 +803,7 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
             continue;
         }
         chapter.clear();
-        XhtmlToText(html, chapter, written, entry, anchors, outline);
+        XhtmlToText(html, chapter, written, entry, anchors, outline, classes);
         if (chapter.empty()) continue;
         chapter += '\n'; // blank line between chapters (Break leaves room for it)
         ++out.chapters;

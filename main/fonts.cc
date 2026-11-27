@@ -3,12 +3,27 @@
 // exactly one translation unit: this one.
 #include "fonts.h"
 
+#include "bitter_14_bold.h"
+#include "bitter_14_bolditalic.h"
+#include "bitter_14_italic.h"
 #include "bitter_14_regular.h"
 #include "bitter_16_bold.h"
 #include "lexenddeca_14_regular.h"
 
 const EpdFontData* ReaderFont() {
     return &bitter_14_regular;
+}
+
+const EpdFontData* ReaderItalicFont() {
+    return &bitter_14_italic;
+}
+
+const EpdFontData* ReaderBoldFont() {
+    return &bitter_14_bold;
+}
+
+const EpdFontData* ReaderBoldItalicFont() {
+    return &bitter_14_bolditalic;
 }
 
 const EpdFontData* HeadingFont() {

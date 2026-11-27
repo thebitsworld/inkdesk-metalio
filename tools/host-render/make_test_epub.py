@@ -43,6 +43,8 @@ c1 = """<?xml version="1.0" encoding="utf-8"?>
 <!-- chú thích <p>không hiện</p> -->
 <div><p>Đoạn lồng trong div.</p>Chữ sau đoạn lồng.<br/>Dòng sau thẻ br.</div>
 <ul><li>Mục một</li><li>Mục hai</li></ul>
+<p>Kiểu qua CSS: <span class="it">nghiêng bằng class</span>, <span class="bd">đậm bằng span.bd</span>,
+<span style="font-style: italic; font-weight: bold">đậm nghiêng bằng style</span>, <em>em</em> và <strong>strong <i>lồng nghiêng</i></strong>; dấu<i> cách </i>ở mép.</p>
 <p>Tiếng Việt gõ dấu tách rời: Tiếng Việt.</p>
 </body></html>"""
 
@@ -73,5 +75,8 @@ with zipfile.ZipFile(out, "w") as z:
     z.writestr("OEBPS/Text/Chapter 1.xhtml", c1, compress_type=zipfile.ZIP_DEFLATED)
     z.writestr("OEBPS/Text/c2.xhtml", c2, compress_type=zipfile.ZIP_STORED)
     z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
-    z.writestr("OEBPS/Styles/s.css", "p { text-indent: 1em }", compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr("OEBPS/Styles/s.css",
+               "/* test */ p { text-indent: 1em }\n@media print { .it { font-style: normal } }\n"
+               ".it { font-style: italic }\nspan.bd, h9 { font-weight: 700 }\n",
+               compress_type=zipfile.ZIP_DEFLATED)
 print(out)
