@@ -509,8 +509,17 @@ and table of contents (touch the middle of a page); USB drive mode
      9. Settings pages, keys, light schedule (a35b79e): settings screen pages
         (11 rows); "Phím âm lượng", "Giữ phím âm lượng" (500 ms: chapter;
         keys then act on release in a book), "Tự bật/tắt đèn lúc".
-   - Next in the list: MOBI/AZW3, per-book overrides, word/letter spacing,
-     Wi-Fi (send books, KOSync, OPDS), web installer, library filters.
+    10. Wi-Fi (f170f18): Settings › Wi-Fi (scan, join with the keyboard in
+        plain mode, saved in NVS "wifi"), NTP clock (+ RTC) on joining when
+        unset and by "Lấy giờ", "Gửi sách": web page at http://<ip>/ (PUT
+        uploads to /sd/books, .cpfont to /sd/fonts, StarDict to /sd/dict;
+        list and delete). Radio off otherwise and before standby. App 3.4 MB.
+        Built only: nothing of it ran yet (no Wi-Fi on the host).
+   - Skipped: MOBI/AZW3. No sample files could be fetched (Gutenberg blocks
+     scripted downloads); KF8 parsing without samples would be guesswork.
+     Ask the owner for a few .mobi/.azw3 files.
+   - Next in the list: per-book overrides, word/letter spacing, KOSync,
+     OPDS, web installer, library filters.
    - Device checks to hand the owner: the footer choices, the sleep screen
      (cover, title frame for TXT), setting the clock and that it survives a
      reset (RTC), the stats after some reading, the goal cycle, that EPUBs
@@ -524,6 +533,10 @@ and table of contents (touch the middle of a page); USB drive mode
      opened. Settings: both pages; volume keys short/long in a book (and
      that the delay of acting on release is acceptable); the light schedule
      at an hour.
+     Wi-Fi: scan, join (password), the clock set by NTP, "Gửi sách" from a
+     phone (a book, a .cpfont, a dictionary), delete from the page, "Xong";
+     watch the log for heap (internal RAM ~278 KB free before Wi-Fi) and
+     that standby still works after Wi-Fi was used.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
