@@ -77,6 +77,9 @@ mean "read the vendor code, write our own".
 - [x] Copy books over USB: the SD card as a PC drive from the library
       (checked on the device on 27 November 2026; needed a GPIO36 hold fix,
       see `components/metalio_bsp/README.md`).
+- [x] Ghosting on page turns: METALIO_REFRESH_GRAY now runs GL16 over every
+      pixel (vendor "Clear" profile) instead of only changed pixels; checked
+      on the device on 27 November 2026, plus a clean refresh every 8 turns.
 - [ ] Reader speed: layout + draw takes about 0.5 s per page on a real book
       (0.1 s on the built-in sample); profile and cache.
 - [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI) and files

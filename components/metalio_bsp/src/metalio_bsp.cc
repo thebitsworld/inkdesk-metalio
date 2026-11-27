@@ -121,7 +121,10 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
         if (result == EPD_DRAW_SUCCESS) result = epd_hl_update_screen_from_white(hl, MODE_GC16, kTemperatureC);
     } else if (area != nullptr) {
         result = epd_hl_update_area(hl, mode, kTemperatureC, *area);
-    } else if (kind == METALIO_REFRESH_FULL) {
+    } else if (kind == METALIO_REFRESH_FULL || kind == METALIO_REFRESH_GRAY) {
+        // GRAY drives every pixel through the GL16 waveform, as the vendor's
+        // default "Clear" profile does for reading pages; a differential GL16
+        // left ghosting after a few page turns on the owner's unit.
         result = epd_hl_update_screen_full(hl, mode, kTemperatureC);
     } else {
         result = epd_hl_update_screen(hl, mode, kTemperatureC);

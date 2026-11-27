@@ -48,7 +48,7 @@ metalio_bsp_status_t metalio_bsp_status(void);
 typedef enum {
     METALIO_REFRESH_CLEAN, // flash the panel clear, then draw with GC16: removes ghosting (slow)
     METALIO_REFRESH_FULL,  // full GC16 update of every pixel
-    METALIO_REFRESH_GRAY,  // GL16 update of changed pixels (text pages)
+    METALIO_REFRESH_GRAY,  // GL16 over every pixel (text pages; vendor "Clear" reading profile)
     METALIO_REFRESH_FAST,  // DU black/white update of changed pixels (touch feedback)
 } metalio_refresh_t;
 
