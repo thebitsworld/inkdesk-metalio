@@ -414,8 +414,8 @@ and table of contents (touch the middle of a page); USB drive mode
      `--note` takes UTF-8 symbols and walks the three layers.
    - To check on the device: is the bar easy to hit (y 724-796, x split in 3), does an update stay one refresh, are the
      words the right ones while typing without marks.
-11. Reader: layout settings, menu, touch gestures (28 November 2026; flashed
-   as commit a9acaf2, owner to check; item 12 builds on it).
+11. Reader: layout settings, menu, touch gestures: done, owner checked on
+   the device (28 November 2026).
    References studied (in WSL `~/ref`, shallow clones): CrossInk
    (uxjulia/CrossInk), CrossPoint (crosspoint-reader/crosspoint-reader),
    its touch port crosspoint-reader-papers3, dpReader31 (docs only, closed
@@ -449,9 +449,10 @@ and table of contents (touch the middle of a page); USB drive mode
      left/right edge (dpReader), status bar choices, go to % keypad,
      bookmarks, a sans font (Lexend) for reading, per-book overrides
      (CrossInk), word/letter spacing, refresh-every setting in the menu.
-12. Edge light, bookmarks, sans font (28 November 2026; flashed with -Full
-   for the new partition table and seen booting; **owner to check on the
-   device. Start here next time.**)
+12. Edge light, bookmarks, sans font: done, owner checked on the device
+   (28 November 2026). **Next: the ideas at the end of item 11 (status bar
+   choices, per-book overrides, word/letter spacing, refresh setting in the
+   menu) or the open Phase 1 items; ask the owner.**
    - Partitions (owner's choice): LittleFS 1.44 MB (0x170000, unused so
      far), the rest split over the two OTA slots, 0x730000 (7.2 MB) each:
      app 2.7 MB, 64 % free. The -Full flash erased NVS (settings, reading
