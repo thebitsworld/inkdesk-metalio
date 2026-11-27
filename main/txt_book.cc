@@ -240,7 +240,7 @@ void TxtBook::Release() {
     text_path_.clear();
 }
 
-bool TxtBook::Open(const std::string& path) {
+bool TxtBook::Open(const std::string& path, const std::function<void(const std::string&)>& on_convert) {
     Release();
     struct stat st = {};
     if (stat(path.c_str(), &st) != 0 || st.st_size <= 0) {
@@ -263,6 +263,7 @@ bool TxtBook::Open(const std::string& path) {
     } else {
         // Convert once to the card. The index is written last: it marks a
         // complete cache, so an interrupted conversion is redone next time.
+        if (on_convert) on_convert(TitleFromPath(path));
         remove(index_path.c_str());
         FILE* out = fopen(text_path.c_str(), "wb");
         if (out == nullptr) {

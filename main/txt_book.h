@@ -11,6 +11,7 @@
 // kept in NVS per file path.
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,8 +22,12 @@ public:
     /** Bytes of text kept in memory at a time. */
     static constexpr size_t kWindowBytes = 512 * 1024;
 
-    /** Load a file; false (with a log line) if it is missing, empty or unreadable. */
-    bool Open(const std::string& path);
+    /**
+     * Load a file; false (with a log line) if it is missing, empty or
+     * unreadable. `on_convert` runs (with the file's title) before a book
+     * that is not cached yet is converted, which can take tens of seconds.
+     */
+    bool Open(const std::string& path, const std::function<void(const std::string&)>& on_convert = {});
 
     /** Use embedded text instead of a file (no position saving). */
     void OpenText(std::string text, std::string title);
