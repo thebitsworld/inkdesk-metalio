@@ -490,14 +490,23 @@ and table of contents (touch the middle of a page); USB drive mode
         written (BSP `MetalioRtc_SetSystemTime`); footer "Giờ và pin".
      4. Reading stats + daily goal (ed54631): library "Thống kê", stats in
         `<cache>/stats.txt`, sleep screen line. Needs the clock set.
-   - Next in the list: dictionary on a word hold (StarDict on the card),
-     fonts from the SD card, search in the book, MOBI/AZW3, library covers
+     5. Dictionary (a540864): "Tra từ" first in the selection bar; StarDict
+        in /sd/dict (.dict or .dict.dz), English base forms, "Lưu từ" to
+        /sd/notes/Từ vựng.md. Host test `test_dict.sh`. IPA phonetics are
+        missing from Bitter (shown without those letters).
+     6. Search in the book (6ce8b67): magnifier in the menu's chapter row,
+        marks/case ignored, up to 200 places in TocView. Speed on the
+        device not measured (PC: 90 ms for 14 MB).
+   - Next in the list: fonts from the SD card, MOBI/AZW3, library covers
      and filters, Wi-Fi (send books, KOSync, OPDS), key mapping, light
      schedule, web installer, per-book overrides, word/letter spacing.
    - Device checks to hand the owner: the footer choices, the sleep screen
      (cover, title frame for TXT), setting the clock and that it survives a
      reset (RTC), the stats after some reading, the goal cycle, that EPUBs
      re-convert once (cache v8) and keep their positions and bookmarks.
+     Copy a StarDict dictionary (e.g. an English-Vietnamese one) to
+     /sd/dict and look words up; time the first lookup (index scan) and a
+     search in a large book.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
