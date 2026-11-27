@@ -362,8 +362,10 @@ and table of contents (touch the middle of a page); USB drive mode
      x scaled by 0.95 (`kTouchScaleXPercent`).
    - Last test (owner, 3 lines of "mot hai ba bon nam sau bay tam chin muoi"):
      "mỏ hai ba bon nam sau by tam chin muoi", "mit hai …", "… xhin muoi":
-     1-2 slips per 40 keys, neighbour keys (o/i, c/x) or a missed key. The
-     log of that test was not read before the pause. Ideas if it must get
+     1-2 slips per 40 keys, neighbour keys (o/i, c/x) or a missed key. Its
+     log (146 presses, 12 of them caught only at their lift, so fix (2)
+     matters) is in WSL `~/logs/keyboard-test-2026-11-27.log` with every
+     "press x,y -> key" line; not analysed yet. Ideas if it must get
      better: wider hit tolerance from the per-press offsets, a y bias (taps
      land ~+10 px low), word suggestions; the 6 mm keys are the real limit.
    - BSP edits (marked `inkdesk:`, listed in components/metalio_bsp/README.md):
