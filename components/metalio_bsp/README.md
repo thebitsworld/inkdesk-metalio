@@ -75,11 +75,13 @@ is marked with `inkdesk:` in the source.
    needs `metalio_audio.cc`'s mode-1 setup). Until then the panel runs at
    `EPD_VCOM_MV` (1200 mV); call `metalio_panel_set_vcom()` with the unit's
    value. A wrong VCOM only costs contrast, it does not damage the panel.
-2. ~~SD card~~ mounted since 27 November 2026, USB drive since the same day;
-   still missing: the vendor's `sd_access` drain before standby and pin
-   latching for sleep.
-3. **Standby / light sleep** (`power_policy`, `power_hw.cc`): rail order,
-   TCA9555 masking, wake on power key and RTC. `s31_sleep` is already linked.
+2. ~~SD card~~ mounted since 27 November 2026, USB drive since the same day.
+   Standby parks it (`metalio_sd_park`: unmount, CNNT pads to GPIO, pins
+   held low); the app has no background SD users, so no `sd_access` drain.
+3. ~~Standby / light sleep~~ since 27 November 2026: `src/metalio_standby.cc`
+   ports `power_hw_light_sleep_once` (rail order, TCA9555 masking, EXT1 wake
+   on the power key, 60 s timer slices). Not ported: RTC wake, Wi-Fi/4G/audio
+   parking (inkdesk has none of them yet).
 4. **Audio** (Bluetooth chip I2S + AT mode) for voice features.
 5. BLE page turners.
 
