@@ -54,6 +54,7 @@ constexpr int kCornerW = 110, kCornerH = 100;
 // Bookmark and search buttons of the menu, right of the chapter row.
 constexpr int kMenuMarkX = kW - kChromeX - 44;
 constexpr int kMenuSearchX = kMenuMarkX - 64;
+constexpr int kMenuSyncX = kMenuSearchX - 64;
 
 // A ribbon hanging from y: a band with a notch cut at its foot.
 void DrawRibbon(int x, int y, int w, int h, bool filled) {
@@ -85,6 +86,26 @@ void DrawSearchIcon(int cx, int cy) {
         }
     }
     for (int i = 0; i < 12; ++i) metalio_panel_fill_rect(cx + 3 + i, cy + 3 + i, 4, 4, 0);
+}
+
+// Sync: two arcs of a ring, each ending in an arrowhead (as a "refresh" sign).
+void DrawSyncIcon(int cx, int cy) {
+    constexpr int kR = 13, kT = 3;
+    for (int dy = -kR; dy <= kR; ++dy) {
+        for (int dx = -kR; dx <= kR; ++dx) {
+            const int d = dx * dx + dy * dy;
+            if (d > kR * kR || d <= (kR - kT) * (kR - kT)) continue;
+            // Gaps at the upper right and lower left, where the arrows point.
+            if ((dx > 2 && dy < -2 && dx > -dy - 6 && dx < -dy + 6) || (dx < -2 && dy > 2 && -dx > dy - 6 && -dx < dy + 6)) {
+                continue;
+            }
+            metalio_panel_pixel(cx + dx, cy + dy, 0);
+        }
+    }
+    for (int i = 0; i < 7; ++i) { // arrowheads: small triangles at the gaps
+        metalio_panel_fill_rect(cx + kR - 3 - i, cy - kR + 2 + i, 2 * i + 1 > 9 ? 9 : 2 * i + 1, 1, 0);
+        metalio_panel_fill_rect(cx - kR - 5 + i, cy + kR - 2 - i, 2 * i + 1 > 9 ? 9 : 2 * i + 1, 1, 0);
+    }
 }
 
 void Box(int x, int y, int w, int h, uint8_t gray) {
@@ -343,7 +364,8 @@ void ReaderView::DrawMenu(unsigned pct) {
         DrawRibbon(kMenuMarkX + 8, kMenuChapterBase - 34, 26, 40, marked);
     }
     DrawSearchIcon(kMenuSearchX + 20, kMenuChapterBase - 14);
-    const int right_x = kMenuSearchX - 16 - rw;
+    if (sync_enabled_) DrawSyncIcon(kMenuSyncX + 20, kMenuChapterBase - 14);
+    const int right_x = (sync_enabled_ ? kMenuSyncX : kMenuSearchX) - 16 - rw;
     ui_.DrawLine(right, right_x, kMenuChapterBase);
     const TocEntry* chapter = CurrentChapter();
     const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), right_x - 24 - kChromeX);
@@ -582,6 +604,9 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         } else if (x >= kMenuSearchX - 16) {
             menu_open_ = false;
             return MenuResult::Search;
+        } else if (sync_enabled_ && x >= kMenuSyncX - 16) {
+            menu_open_ = false;
+            return MenuResult::Sync;
         }
         return MenuResult::Stay;
     }

@@ -283,7 +283,7 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, siz
 // "cover\t" picture-mark.
 bool WriteIndex(const std::string& index_path, const std::string& title, size_t size,
                 const std::vector<TocEntry>& toc, bool hyphenate, const std::vector<std::pair<size_t, size_t>>& notes,
-                const std::string& cover) {
+                const std::string& cover, const std::vector<std::pair<size_t, std::string>>& spine) {
     FILE* f = fopen(index_path.c_str(), "wb");
     if (f == nullptr) return false;
     bool ok = fprintf(f, "%s\n%u\n%u\n", OneLine(title).c_str(), static_cast<unsigned>(size),
@@ -296,12 +296,15 @@ bool WriteIndex(const std::string& index_path, const std::string& title, size_t 
         ok = ok && fprintf(f, "note\t%u\t%u\n", static_cast<unsigned>(ref), static_cast<unsigned>(target)) > 0;
     }
     if (!cover.empty()) ok = ok && fprintf(f, "cover\t%s\n", cover.c_str()) > 0;
+    for (const auto& [offset, entry] : spine) {
+        ok = ok && fprintf(f, "spine\t%u\t%s\n", static_cast<unsigned>(offset), OneLine(entry).c_str()) > 0;
+    }
     return fclose(f) == 0 && ok;
 }
 
 bool ReadIndex(const std::string& index_path, const std::string& text_path, std::string* title, size_t* size,
                std::vector<TocEntry>* toc, bool* hyphenate, std::vector<std::pair<size_t, size_t>>* notes,
-               std::string* cover) {
+               std::string* cover, std::vector<std::pair<size_t, std::string>>* spine) {
     FILE* f = fopen(index_path.c_str(), "rb");
     if (f == nullptr) return false;
     fseek(f, 0, SEEK_END);
@@ -341,11 +344,16 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
     *hyphenate = false;
     notes->clear();
     cover->clear();
+    spine->clear();
     while (next_line(entry)) {
         if (entry == "hyphen\t1") {
             *hyphenate = true;
         } else if (entry.compare(0, 6, "cover\t") == 0) {
             *cover = entry.substr(6);
+        } else if (entry.compare(0, 6, "spine\t") == 0) {
+            char* end = nullptr;
+            const size_t at = strtoul(entry.c_str() + 6, &end, 10);
+            if (end && *end == '\t') spine->push_back({at, std::string(end + 1)});
         } else if (entry.compare(0, 5, "note\t") == 0) {
             char* end = nullptr;
             const size_t ref = strtoul(entry.c_str() + 5, &end, 10);
@@ -393,6 +401,50 @@ void TxtBook::Release() {
     image_path_.clear();
     hyphenate_ = false;
     std::vector<std::pair<size_t, size_t>>().swap(notes_);
+    std::vector<std::pair<size_t, std::string>>().swap(spine_);
+}
+
+size_t TxtBook::CountBreaks(size_t from, size_t to) const {
+    size_t breaks = 0;
+    if (text_path_.empty() || to <= from) return 0;
+    FILE* f = fopen(text_path_.c_str(), "rb");
+    if (f == nullptr || fseek(f, static_cast<long>(from), SEEK_SET) != 0) {
+        if (f) fclose(f);
+        return 0;
+    }
+    std::string buf(32 * 1024, '\0');
+    for (size_t left = to - from; left > 0;) {
+        const size_t got = fread(buf.data(), 1, std::min(left, buf.size()), f);
+        if (got == 0) break;
+        breaks += static_cast<size_t>(std::count(buf.begin(), buf.begin() + static_cast<long>(got), '\n'));
+        left -= got;
+    }
+    fclose(f);
+    return breaks;
+}
+
+size_t TxtBook::AfterBreaks(size_t from, size_t n) const {
+    if (n == 0 || text_path_.empty()) return std::min(from, size_);
+    FILE* f = fopen(text_path_.c_str(), "rb");
+    if (f == nullptr || fseek(f, static_cast<long>(from), SEEK_SET) != 0) {
+        if (f) fclose(f);
+        return from;
+    }
+    std::string buf(32 * 1024, '\0');
+    size_t at = from;
+    while (true) {
+        const size_t got = fread(buf.data(), 1, buf.size(), f);
+        if (got == 0) break;
+        for (size_t i = 0; i < got; ++i) {
+            if (buf[i] == '\n' && --n == 0) {
+                fclose(f);
+                return at + i + 1;
+            }
+        }
+        at += got;
+    }
+    fclose(f);
+    return size_;
 }
 
 size_t TxtBook::NoteTarget(size_t ref) const {
@@ -426,7 +478,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     const std::string image_path = std::string(stem) + ".img";
 
     const int64_t t0 = esp_timer_get_time();
-    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_, &hyphenate_, &notes_, &cover_)) {
+    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_, &hyphenate_, &notes_, &cover_, &spine_)) {
         ESP_LOGI(TAG, "%s: cached text %u bytes, %u TOC entries in %lld ms", title_.c_str(),
                  static_cast<unsigned>(size_), static_cast<unsigned>(toc_.size()),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
@@ -454,6 +506,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             hyphenate_ = epub.hyphenate;
             notes_ = std::move(epub.notes);
             cover_ = std::move(epub.cover);
+            spine_ = std::move(epub.spine);
             title_ = epub.title.empty() ? TitleFromPath(path) : OneLine(utf8ComposeNfc(epub.title));
         } else if (FILE* in = fopen(path.c_str(), "rb")) {
             size_t ascii = 0, other = 0;
@@ -463,7 +516,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             title_ = TitleFromPath(path);
         }
         ok = fclose(out) == 0 && ok && size_ > 0;
-        ok = ok && WriteIndex(index_path, title_, size_, toc_, hyphenate_, notes_, cover_);
+        ok = ok && WriteIndex(index_path, title_, size_, toc_, hyphenate_, notes_, cover_, spine_);
         if (!ok) {
             ESP_LOGW(TAG, "%s: conversion failed", path.c_str());
             remove(text_path.c_str());

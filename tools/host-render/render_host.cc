@@ -32,6 +32,11 @@
 #include "stats_view.h"
 #include "text_page.h"
 #include "txt_book.h"
+#include "kosync_map.h"
+#include "opds.h"
+#include "panel_view.h"
+#include "md5.h"
+#include "net_util.h"
 
 static uint8_t g_fb[1216][684];
 
@@ -100,6 +105,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
   Bookmarks bookmarks;
   bookmarks.Load(book.Path(), &book);
   reader.SetBookmarks(&bookmarks);
+  reader.SetSyncEnabled(!book.Spine().empty());
   reader.Open(&book);
   reader.Show(METALIO_REFRESH_GRAY);
   int n = 0;
@@ -149,6 +155,51 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
     } else if (step == "transfer") {
       WifiView view;
       view.ShowTransfer("http://192.168.1.23", {"Atomic Habits.epub", "Truyện Kiều.txt"}, 3500000);
+    } else if (step == "kosync") {
+      PanelView view;
+      view.Show("Đồng bộ KOReader", "Đã đăng nhập.",
+                {{"Máy chủ", "https://sync.koreader.rocks"}, {"Tên đăng nhập", "minhanh"}, {"Mật khẩu", "••••••••"}},
+                "Đồng bộ vị trí đọc sách EPUB với KOReader (điện thoại, Kobo, máy tính…) qua máy chủ KOSync. "
+                "Trong KOReader dùng cùng máy chủ và tài khoản (Công cụ › Đồng bộ tiến trình).\n"
+                "Khi đọc: mở menu, chạm biểu tượng hai mũi tên cạnh kính lúp.",
+                {"Đăng nhập", "Tạo tài khoản"});
+    } else if (step == "syncchoice") {
+      const size_t there = KoOffsetOf(book, KoXPointer(book, book.Size() / 2), 0.5);
+      fprintf(stderr, "READER: half way %s\n", KoXPointer(book, book.Size() / 2).c_str());
+      PanelView view;
+      view.Show("Đồng bộ vị trí", "Máy chủ giữ một chỗ khác trong sách này.",
+                {{"Máy kia (KOReader) · 27/11 22:41", "50.2% · " + std::to_string(there)},
+                 {"Đang đọc ở đây", "12.0% · Chương 3"}},
+                "", {"Đến chỗ đó", "Gửi chỗ này"});
+    } else if (step.rfind("opds ", 0) == 0) { // a feed file: its list as the device shows it
+      std::string xml;
+      if (FILE* f = fopen(step.substr(5).c_str(), "rb")) {
+        char buf[4096];
+        size_t got;
+        while ((got = fread(buf, 1, sizeof(buf), f)) > 0) xml.append(buf, got);
+        fclose(f);
+      }
+      static OpdsFeed feed;
+      if (!ParseOpds(xml, "https://m.gutenberg.org/ebooks.opds/", &feed)) fprintf(stderr, "READER: not a feed\n");
+      static std::vector<TocEntry> rows;
+      rows.clear();
+      for (size_t i = 0; i < feed.entries.size(); ++i) {
+        const OpdsEntry& e = feed.entries[i];
+        const std::string& by = !e.author.empty() ? e.author : e.summary;
+        rows.push_back({i + 1, 0, e.title + (by.empty() || by.size() >= 60 ? "" : " · " + by)});
+      }
+      if (!feed.next.empty()) rows.push_back({feed.entries.size() + 1, 0, "Xem tiếp ›"});
+      static std::string title;
+      title = "‹ " + feed.title;
+      static TocView list;
+      list.Open(&rows, 0, title.c_str(), feed.search.empty() ? "" : "Tìm ›", "Danh mục trống.");
+    } else if (step == "opdsbook") {
+      PanelView view;
+      view.Show("Pride and Prejudice", "Đã tải về thư mục books.", {{"Tác giả", "Austen, Jane"}, {"Định dạng", "EPUB"}},
+                "Pride and Prejudice follows the turbulent relationship between Elizabeth Bennet, the daughter of a "
+                "country gentleman, and Fitzwilliam Darcy, a rich aristocratic landowner. They must overcome the "
+                "titular sins of pride and prejudice in order to fall in love and marry.",
+                {"Đọc ngay", "Tải lại"});
     } else if (step == "library") {
       LibraryView library;
       library.Scan(true);
@@ -303,19 +354,87 @@ static bool HighlightTest(const std::string& path, const TxtBook& book, TextPage
   return out->Items().size() == 2;
 }
 
+// KOSync: the partial MD5, JSON and URL helpers, and every spine document's
+// paragraphs through an XPointer and back (the walker must count paragraphs
+// as the conversion does).
+static int KosyncCheck(const std::string& path, const TxtBook& book) {
+  int bad = 0;
+  auto expect = [&](const std::string& got, const std::string& want, const char* what) {
+    if (got != want) {
+      fprintf(stderr, "FAIL %s: \"%s\" (want \"%s\")\n", what, got.c_str(), want.c_str());
+      ++bad;
+    }
+  };
+  expect(Md5::Hex(""), "d41d8cd98f00b204e9800998ecf8427e", "md5 empty");
+  expect(Md5::Hex("The quick brown fox jumps over the lazy dog"), "9e107d9d372bb6826bd81d3542a419d6", "md5 fox");
+  expect(Md5::Hex(std::string(1000, 'a')), "cabe45dcc9ae5b66ba86600cca6b8ba8", "md5 1000a");
+  const std::string json = "{\"percentage\": 0.4321, \"progress\":\"/body/DocFragment[3]/body/p[2]\", "
+                           "\"device\":\"Kobo \\\"Libra\\\" \\u0110\\u1ecdc\", \"timestamp\":\"1700000000\"}";
+  expect(JsonString(json, "progress"), "/body/DocFragment[3]/body/p[2]", "json string");
+  expect(JsonString(json, "device"), "Kobo \"Libra\" Đọc", "json escapes");
+  if (JsonNumber(json, "percentage") != 0.4321 || JsonNumber(json, "timestamp") != 1700000000) {
+    fprintf(stderr, "FAIL json number\n");
+    ++bad;
+  }
+  expect(JsonQuote("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"", "json quote");
+  expect(ResolveUrl("https://m.gutenberg.org/ebooks.opds/", "/ebooks/1342.epub3.images"),
+         "https://m.gutenberg.org/ebooks/1342.epub3.images", "url absolute path");
+  expect(ResolveUrl("https://a.org/opds/root.xml?x=1", "new.xml"), "https://a.org/opds/new.xml", "url relative");
+  expect(ResolveUrl("https://a.org/opds/sub/root.xml", "../b/c.xml"), "https://a.org/opds/b/c.xml", "url dotdot");
+  expect(ResolveUrl("https://a.org/opds/root.xml", "?page=2"), "https://a.org/opds/root.xml?page=2", "url query");
+  expect(ResolveUrl("https://a.org/x", "http://b.org/y"), "http://b.org/y", "url other host");
+  expect(Base64("user:pass"), "dXNlcjpwYXNz", "base64");
+  expect(Base64("ab"), "YWI=", "base64 pad");
+  expect(UrlEncode("chí phèo & co"), "ch%C3%AD%20ph%C3%A8o%20%26%20co", "url encode");
+  fprintf(stderr, "document id %s\n", KoDocumentId(path).c_str());
+  const auto& spine = book.Spine();
+  int docs = 0, counted = 0, tried = 0, exact = 0;
+  for (size_t i = 0; i < spine.size(); ++i) {
+    const size_t start = spine[i].first, end = i + 1 < spine.size() ? spine[i + 1].first : book.Size();
+    if (end <= start) continue;
+    ++docs;
+    const size_t lines = book.CountBreaks(start, end);
+    const size_t paras = lines > 0 ? lines - 1 : 0; // the chapter ends with a blank line
+    ++counted;
+    for (size_t k : {size_t{0}, paras / 3, paras / 2, paras > 0 ? paras - 1 : 0}) {
+      const size_t at = book.AfterBreaks(start, k);
+      const std::string xp = KoXPointer(book, at);
+      bool ok = false;
+      const size_t back = KoOffsetOf(book, xp, 0, &ok);
+      ++tried;
+      // Back at the same paragraph, or past space-only ones (KOReader does not see those).
+      bool same = ok && back >= at && KoXPointer(book, back) == xp;
+      if (same && back > at) {
+        size_t base = 0;
+        const std::string& w = book.Window(at, back, &base);
+        for (size_t q = at; q < back && same; ++q) same = q >= base && q - base < w.size() && strchr(" \n!", w[q - base]);
+      }
+      // Space-only paragraphs at a document's end: the last visible one before them.
+      if (!same && ok && back < at && KoXPointer(book, back) == xp) same = true;
+      if (same) ++exact;
+      else fprintf(stderr, "doc %zu paragraph %zu at %zu: %s -> %zu\n", i + 1, k, at, xp.c_str(), back);
+    }
+    if (i == 2) fprintf(stderr, "e.g. %s\n", KoXPointer(book, book.AfterBreaks(start, paras / 2)).c_str());
+  }
+  fprintf(stderr, "KOSYNC: %d/%d documents counted alike, %d/%d positions back exactly, %d helper failures\n", counted,
+          docs, exact, tried, bad);
+  return bad == 0 && counted == docs && exact == tried ? 0 : 3;
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) {
     fprintf(stderr, "usage: %s <book> <outdir> [toc-index] [--check]\n", argv[0]);
     return 1;
   }
   const std::string path = argv[1], out = argv[2];
-  bool check = false, hl = false;
+  bool check = false, hl = false, kosync = false;
   const char* note_keys = nullptr;
   const char* reader_steps = nullptr;
   int toc_index = -1;
   for (int i = 3; i < argc; ++i) {
     if (strcmp(argv[i], "--check") == 0) check = true;
     else if (strcmp(argv[i], "--hl") == 0) hl = true;
+    else if (strcmp(argv[i], "--kosync") == 0) kosync = true;
     else if (strcmp(argv[i], "--note") == 0 && i + 1 < argc) note_keys = argv[++i];
     else if (strcmp(argv[i], "--reader") == 0 && i + 1 < argc) reader_steps = argv[++i];
     else toc_index = atoi(argv[i]);
@@ -324,6 +443,7 @@ int main(int argc, char** argv) {
   if (!book.Open(path)) return 1;
   for (const TocEntry& e : book.Toc()) fprintf(stderr, "toc %zu depth %d: %s\n", e.offset, e.depth, e.label.c_str());
   fprintf(stderr, "\"%s\": %zu bytes, %zu TOC entries\n", book.Title().c_str(), book.Size(), book.Toc().size());
+  if (kosync) return KosyncCheck(path, book);
   const std::string all = AllText(book);
   if (all.size() != book.Size()) {
     fprintf(stderr, "FAIL: windows give %zu bytes, book has %zu\n", all.size(), book.Size());

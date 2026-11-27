@@ -29,6 +29,12 @@
 #include "clock_view.h"
 #include "wifi.h"
 #include "wifi_view.h"
+#include "http.h"
+#include "kosync.h"
+#include "kosync_map.h"
+#include "net_util.h"
+#include "opds.h"
+#include "panel_view.h"
 #include "sd_fonts.h"
 #include "dictionary.h"
 #include "reading_stats.h"
@@ -57,6 +63,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 #include <sys/stat.h>
 #include <string>
 
@@ -75,7 +82,13 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats, Wifi, Transfer };
+enum class Mode {
+    Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats, Wifi, Transfer,
+    Kosync,     // the KOReader sync account (Wi-Fi screen)
+    SyncChoice, // a book's place here and on the server differ: pick one
+    Opds,       // online libraries: the catalogues, then a feed's entries
+    OpdsBook,   // one book of a feed: download, read
+};
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
@@ -224,8 +237,11 @@ namespace {
 
 class App {
 public:
+    // What the keyboard is typing for a network screen (FinishTyping).
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch };
     void Start() {
         Settings::Get().Load();
+        KoSync::Get().Load();
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
@@ -250,6 +266,10 @@ public:
         if (mode_ != Mode::NoteEdit) return;
         switch (note_editor_.ApplyTouch(x, y)) {
         case NoteEditor::Result::Save:
+            if (typing_ != Typing::None) {
+                FinishTyping(true);
+                break;
+            }
             if (!wifi_password_for_.empty()) {
                 JoinNetwork(wifi_password_for_, note_editor_.Text());
                 break;
@@ -334,6 +354,18 @@ public:
             break;
         case Mode::Transfer:
             if (wifi_view_.HitDone(p.start_x, p.start_y)) StopTransfer();
+            break;
+        case Mode::Kosync:
+            OnKosyncTouch(p);
+            break;
+        case Mode::SyncChoice:
+            OnSyncChoiceTouch(p);
+            break;
+        case Mode::Opds:
+            OnOpdsTouch(p);
+            break;
+        case Mode::OpdsBook:
+            OnOpdsBookTouch(p);
             break;
         case Mode::Stats:
             if (stats_view_.HitBack(p.start_x, p.start_y)) {
@@ -434,6 +466,11 @@ public:
             ShowSettings();
         } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
             StartTransfer();
+        } else if (wifi_view_.HitSync(p.start_x, p.start_y)) {
+            ko_status_.clear();
+            ShowKosync();
+        } else if (wifi_view_.HitOpds(p.start_x, p.start_y)) {
+            ShowCatalogs();
         } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
             wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
             const bool ok = (w.Connected() || w.ConnectSaved()) && w.SyncTime();
@@ -491,6 +528,447 @@ public:
             shown_received_ = got.size();
             wifi_view_.ShowTransfer(transfer_url_, got, server_.Bytes());
         }
+    }
+
+
+    // ---- Typing a network setting (the keyboard in plain mode) ----
+    void StartTyping(Typing what, const char* title, const std::string& hint, const std::string& text,
+                     const char* save, bool plain) {
+        typing_ = what;
+        typing_title_ = title;
+        mode_ = Mode::NoteEdit;
+        note_editor_.Open(hint, text, typing_title_.c_str(), save, true, plain);
+        g_presses.Clear();
+    }
+
+    void FinishTyping(bool save) {
+        const Typing what = typing_;
+        typing_ = Typing::None;
+        std::string text = note_editor_.Text();
+        while (!text.empty() && (text.back() == ' ' || text.back() == '\n')) text.pop_back();
+        while (!text.empty() && (text.front() == ' ' || text.front() == '\n')) text.erase(0, 1);
+        KoSync& ks = KoSync::Get();
+        switch (what) {
+        case Typing::KoServer:
+            if (save) ks.SetServer(text);
+            ShowKosync();
+            break;
+        case Typing::KoUser:
+            if (save) ks.SetUser(text);
+            ShowKosync();
+            break;
+        case Typing::KoPass:
+            if (save) ks.SetPassword(note_editor_.Text()); // as typed: spaces count
+            ShowKosync();
+            break;
+        case Typing::OpdsUrl:
+            if (save && !text.empty()) AddCatalog(text);
+            else ShowCatalogs();
+            break;
+        case Typing::OpdsSearch:
+            if (save && !text.empty()) SearchFeed(text);
+            else ShowFeed();
+            break;
+        case Typing::None:
+            break;
+        }
+        UpdateSyncButton();
+    }
+
+    // Wi-Fi for a network feature: the saved network, joined if needed.
+    bool EnsureOnline(const char* title) {
+        Wifi& w = Wifi::Get();
+        if (w.Connected()) return true;
+        panel_.ShowBusy(title, "Đang nối Wi-Fi…");
+        return w.ConnectSaved();
+    }
+
+    // ---- KOReader sync ----
+    void UpdateSyncButton() { reader_.SetSyncEnabled(KoSync::Get().Configured() && !book_.Spine().empty()); }
+
+    void ShowKosync() {
+        mode_ = Mode::Kosync;
+        const KoSync& ks = KoSync::Get();
+        panel_.Show("Đồng bộ KOReader", ko_status_,
+                    {{"Máy chủ", ks.Server()},
+                     {"Tên đăng nhập", ks.User().empty() ? std::string("(chạm để nhập)") : ks.User()},
+                     {"Mật khẩu", ks.HasPassword() ? std::string("••••••••") : std::string("(chạm để nhập)")}},
+                    "Đồng bộ vị trí đọc sách EPUB với KOReader (điện thoại, Kobo, máy tính…) qua máy chủ KOSync. "
+                    "Trong KOReader dùng cùng máy chủ và tài khoản (Công cụ › Đồng bộ tiến trình).\n"
+                    "Khi đọc: mở menu, chạm biểu tượng hai mũi tên cạnh kính lúp.",
+                    {"Đăng nhập", "Tạo tài khoản"});
+    }
+
+    void OnKosyncTouch(const metalio_touch_point_t& p) {
+        KoSync& ks = KoSync::Get();
+        if (panel_.HitBack(p.start_x, p.start_y)) {
+            ShowWifiList();
+            return;
+        }
+        switch (panel_.HitRow(p.start_x, p.start_y)) {
+        case 0:
+            StartTyping(Typing::KoServer, "Máy chủ KOSync", "Để trống: máy chủ của KOReader", ks.Server(), "Lưu ›", true);
+            return;
+        case 1:
+            StartTyping(Typing::KoUser, "Tên đăng nhập", "Tên tài khoản KOSync", ks.User(), "Lưu ›", true);
+            return;
+        case 2:
+            StartTyping(Typing::KoPass, "Mật khẩu KOSync", "Mật khẩu (chỉ lưu dạng mã MD5)", "", "Lưu ›", true);
+            return;
+        default:
+            break;
+        }
+        const int button = panel_.HitButton(p.start_x, p.start_y);
+        if (button < 0) return;
+        if (!ks.Configured()) {
+            ko_status_ = "Nhập tên đăng nhập và mật khẩu trước.";
+        } else if (!EnsureOnline("Đồng bộ KOReader")) {
+            ko_status_ = "Chưa nối được Wi-Fi.";
+        } else {
+            panel_.ShowBusy("Đồng bộ KOReader", button == 0 ? "Đang đăng nhập…" : "Đang tạo tài khoản…");
+            const KoSync::Result r = button == 0 ? ks.Login() : ks.Register();
+            ko_status_ = r == KoSync::Result::Ok ? (button == 0 ? "Đã đăng nhập." : "Đã tạo tài khoản, đã đăng nhập.")
+                                                 : KoSync::Describe(r);
+        }
+        ShowKosync();
+    }
+
+    // Chapter (TOC entry) holding a text offset, or the book's title.
+    std::string ChapterAt(size_t offset) const {
+        const TocEntry* found = nullptr;
+        for (const TocEntry& e : book_.Toc()) {
+            if (e.offset <= offset && (found == nullptr || e.offset >= found->offset)) found = &e;
+        }
+        return found ? found->label : book_.Title();
+    }
+
+    static std::string Percent(double v) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%.1f%%", v * 100);
+        for (char* c = buf; *c; ++c) {
+            if (*c == '.') *c = ','; // Vietnamese decimal comma
+        }
+        return buf;
+    }
+
+    double HerePercent() const {
+        return book_.Size() ? static_cast<double>(reader_.Position()) / static_cast<double>(book_.Size()) : 0;
+    }
+
+    // The reader menu's sync button: the server's place for this book; if
+    // another reader left it elsewhere, ask which one wins, else send ours.
+    void SyncBook() {
+        if (!EnsureOnline("Đồng bộ vị trí")) {
+            LeaveSync("Chưa nối được Wi-Fi (Cài đặt › Wi-Fi).");
+            return;
+        }
+        panel_.ShowBusy("Đồng bộ vị trí", "Đang hỏi máy chủ…");
+        if (ko_doc_path_ != book_.Path()) {
+            ko_doc_id_ = KoDocumentId(book_.Path());
+            ko_doc_path_ = book_.Path();
+        }
+        KoSync& ks = KoSync::Get();
+        KoSync::Remote remote;
+        const KoSync::Result r = ks.Pull(ko_doc_id_, &remote);
+        if (r != KoSync::Result::Ok && r != KoSync::Result::NotFound) {
+            LeaveSync(KoSync::Describe(r));
+            return;
+        }
+        const size_t here = reader_.Position();
+        if (r == KoSync::Result::Ok && remote.progress != KoXPointer(book_, here)) {
+            bool exact = false;
+            sync_remote_ = KoOffsetOf(book_, remote.progress, remote.percentage, &exact);
+            ESP_LOGI(TAG, "sync: server %s (%.4f) -> %u%s, here %u", remote.progress.c_str(), remote.percentage,
+                     static_cast<unsigned>(sync_remote_), exact ? "" : " (approximate)", static_cast<unsigned>(here));
+            std::string who = remote.device.empty() ? std::string("Máy kia") : "Máy kia (" + remote.device + ")";
+            if (remote.device_id == ks.DeviceId()) who = "Máy này, lần trước";
+            if (remote.timestamp > 0) {
+                const time_t t = static_cast<time_t>(remote.timestamp);
+                struct tm tm = {};
+                localtime_r(&t, &tm);
+                char when[24];
+                strftime(when, sizeof(when), " · %d/%m %H:%M", &tm);
+                who += when;
+            }
+            mode_ = Mode::SyncChoice;
+            panel_.Show("Đồng bộ vị trí", "Máy chủ giữ một chỗ khác trong sách này.",
+                        {{who, Percent(remote.percentage) + " · " + ChapterAt(sync_remote_)},
+                         {"Đang đọc ở đây", Percent(HerePercent()) + " · " + ChapterAt(here)}},
+                        "", {"Đến chỗ đó", "Gửi chỗ này"});
+            return;
+        }
+        PushHere();
+    }
+
+    void PushHere() {
+        panel_.ShowBusy("Đồng bộ vị trí", "Đang gửi vị trí…");
+        const KoSync::Result r = KoSync::Get().Push(ko_doc_id_, KoXPointer(book_, reader_.Position()), HerePercent());
+        LeaveSync(r == KoSync::Result::Ok ? ("Đã gửi vị trí " + Percent(HerePercent()) + " lên máy chủ.").c_str()
+                                          : KoSync::Describe(r));
+    }
+
+    // Back to the page (Wi-Fi off), with a message in a band if any.
+    void LeaveSync(const char* message = nullptr) {
+        Wifi::Get().Stop();
+        mode_ = Mode::Reader;
+        reader_.Show(METALIO_REFRESH_FULL);
+        if (message != nullptr) DrawBanner(message);
+    }
+
+    void OnSyncChoiceTouch(const metalio_touch_point_t& p) {
+        if (panel_.HitBack(p.start_x, p.start_y)) {
+            LeaveSync();
+            return;
+        }
+        switch (panel_.HitButton(p.start_x, p.start_y)) {
+        case 0: // the server's place
+            Wifi::Get().Stop();
+            mode_ = Mode::Reader;
+            reader_.JumpTo(sync_remote_);
+            break;
+        case 1:
+            PushHere();
+            break;
+        default:
+            break;
+        }
+    }
+
+    // ---- Online libraries (OPDS) ----
+    static std::string CatalogsPath() { return std::string(METALIO_SD_MOUNT) + "/opds.txt"; }
+
+    void LoadCatalogs() {
+        std::string text;
+        if (FILE* f = fopen(CatalogsPath().c_str(), "rb")) {
+            char buf[1024];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < 64 * 1024) text.append(buf, n);
+            fclose(f);
+            catalogs_ = ParseCatalogs(text);
+        } else {
+            catalogs_ = DefaultCatalogs();
+            SaveCatalogs();
+        }
+    }
+
+    void SaveCatalogs() {
+        if (FILE* f = fopen(CatalogsPath().c_str(), "wb")) {
+            const std::string text = FormatCatalogs(catalogs_);
+            fwrite(text.data(), 1, text.size(), f);
+            fclose(f);
+        }
+    }
+
+    void AddCatalog(const std::string& url) {
+        const std::vector<OpdsCatalog> added = ParseCatalogs(url.find("://") == std::string::npos ? "http://" + url : url);
+        LoadCatalogs();
+        if (!added.empty()) {
+            catalogs_.push_back(added[0]);
+            SaveCatalogs();
+        }
+        ShowCatalogs();
+    }
+
+    void ShowCatalogs() {
+        mode_ = Mode::Opds;
+        catalog_ = -1;
+        feeds_.clear();
+        LoadCatalogs();
+        opds_rows_.clear();
+        for (size_t i = 0; i < catalogs_.size(); ++i) opds_rows_.push_back({i + 1, 0, catalogs_[i].name});
+        opds_rows_.push_back({catalogs_.size() + 1, 0, "+ Thêm địa chỉ OPDS…"});
+        opds_title_ = "‹ Thư viện mạng";
+        opds_link_.clear();
+        opds_list_.Open(&opds_rows_, 0, opds_title_.c_str(), opds_link_.c_str(), "");
+    }
+
+    HttpHeaders CatalogHeaders() const {
+        HttpHeaders h = {{"Accept", "application/atom+xml, application/xml;q=0.9, */*;q=0.5"}};
+        if (catalog_ >= 0 && static_cast<size_t>(catalog_) < catalogs_.size()) {
+            const OpdsCatalog& c = catalogs_[static_cast<size_t>(catalog_)];
+            if (!c.user.empty()) h.push_back({"Authorization", "Basic " + Base64(c.user + ":" + c.password)});
+        }
+        return h;
+    }
+
+    // Fetch a feed and show it on top of the opened ones; on failure the
+    // screen before stays, with the reason in a band.
+    void OpenFeed(const std::string& url) {
+        const std::string title = catalogs_[static_cast<size_t>(catalog_)].name;
+        std::string error;
+        if (!EnsureOnline(title.c_str())) {
+            error = "Chưa nối được Wi-Fi.";
+        } else {
+            panel_.ShowBusy(title, "Đang tải danh mục…");
+            const HttpResponse r = HttpRequest("GET", url, CatalogHeaders(), {}, 1024 * 1024);
+            OpdsFeed feed;
+            if (r.status == 0) {
+                error = "Không nối được thư viện.";
+            } else if (r.status == 401) {
+                error = "Thư viện cần đăng nhập (sửa opds.txt).";
+            } else if (!r.Ok()) {
+                error = "Thư viện báo lỗi " + std::to_string(r.status) + ".";
+            } else if (!ParseOpds(r.body, r.url.empty() ? url : r.url, &feed)) {
+                error = "Không phải danh mục OPDS (máy chủ đang bảo trì?).";
+            } else {
+                if (feed.title.empty()) feed.title = title;
+                feeds_.push_back(std::move(feed));
+                ShowFeed();
+                return;
+            }
+        }
+        if (feeds_.empty()) ShowCatalogs();
+        else ShowFeed();
+        DrawBanner(error.c_str());
+    }
+
+    void ShowFeed() {
+        if (feeds_.empty()) {
+            ShowCatalogs();
+            return;
+        }
+        mode_ = Mode::Opds;
+        const OpdsFeed& feed = feeds_.back();
+        opds_rows_.clear();
+        for (size_t i = 0; i < feed.entries.size(); ++i) {
+            const OpdsEntry& e = feed.entries[i];
+            std::string label = e.title;
+            // Gutenberg puts the author in the content of a list entry.
+            const std::string& by = !e.author.empty() ? e.author : e.summary;
+            if (!by.empty() && by.size() < 60 && by.find('\n') == std::string::npos) label += " · " + by;
+            opds_rows_.push_back({i + 1, 0, label});
+        }
+        if (!feed.next.empty()) opds_rows_.push_back({feed.entries.size() + 1, 0, "Xem tiếp ›"});
+        opds_link_ = feed.search.empty() ? "" : "Tìm ›";
+        // The title must leave room for "Tìm ›" on the right of the header.
+        opds_title_ = EllipsizeLine(ui_, "‹ " + feed.title, METALIO_LOGICAL_W - 80 - (opds_link_.empty() ? 0 : 120));
+        opds_list_.Open(&opds_rows_, 0, opds_title_.c_str(), opds_link_.c_str(), "Danh mục trống.");
+    }
+
+    void OpdsBack() {
+        if (catalog_ < 0) {
+            ShowWifiList();
+            return;
+        }
+        if (!feeds_.empty()) feeds_.pop_back();
+        if (feeds_.empty()) ShowCatalogs();
+        else ShowFeed();
+    }
+
+    void SearchFeed(const std::string& words) {
+        OpdsFeed& feed = feeds_.back();
+        if (!feed.search_is_template) { // an OpenSearch description: its template first
+            if (!EnsureOnline(feed.title.c_str())) {
+                ShowFeed();
+                DrawBanner("Chưa nối được Wi-Fi.");
+                return;
+            }
+            panel_.ShowBusy(feed.title, "Đang tìm…");
+            const HttpResponse r = HttpRequest("GET", feed.search, CatalogHeaders(), {}, 64 * 1024);
+            const std::string tmpl = r.Ok() ? OpenSearchTemplate(r.body, r.url.empty() ? feed.search : r.url) : "";
+            if (tmpl.empty()) {
+                ShowFeed();
+                DrawBanner("Thư viện này không tìm được.");
+                return;
+            }
+            feed.search = tmpl;
+            feed.search_is_template = true;
+        }
+        OpenFeed(FillSearch(feed.search, words));
+    }
+
+    void OnOpdsTouch(const metalio_touch_point_t& p) {
+        if (const TocEntry* e = opds_list_.Hit(p.start_x, p.start_y)) {
+            const size_t i = e->offset - 1;
+            if (catalog_ < 0) {
+                if (i < catalogs_.size()) {
+                    catalog_ = static_cast<int>(i);
+                    feeds_.clear();
+                    OpenFeed(catalogs_[i].url);
+                } else {
+                    StartTyping(Typing::OpdsUrl, "Thêm thư viện", "Địa chỉ OPDS, ví dụ http://192.168.1.10:8080/opds",
+                                "", "Thêm ›", true);
+                }
+                return;
+            }
+            const OpdsFeed& feed = feeds_.back();
+            if (i >= feed.entries.size()) {
+                OpenFeed(feed.next);
+            } else if (!feed.entries[i].download.empty()) {
+                opds_book_ = i;
+                opds_status_.clear();
+                ShowOpdsBook();
+            } else {
+                OpenFeed(feed.entries[i].nav);
+            }
+        } else if (opds_list_.HitLink(p.start_x, p.start_y) && !opds_link_.empty()) {
+            StartTyping(Typing::OpdsSearch, "Tìm trong thư viện", "Tên sách hoặc tác giả", "", "Tìm ›", false);
+        } else if (opds_list_.HitBack(p.start_x, p.start_y)) {
+            OpdsBack();
+        }
+    }
+
+    // Where a book of the feed goes on the card: books/<title - author>.epub
+    std::string OpdsBookPath(const OpdsEntry& e) const {
+        const std::string name = e.author.empty() ? e.title : e.title + " - " + e.author;
+        return std::string(METALIO_SD_MOUNT) + "/books/" + SafeFileName(name) + (e.format == "TXT" ? ".txt" : ".epub");
+    }
+
+    void ShowOpdsBook() {
+        mode_ = Mode::OpdsBook;
+        const OpdsEntry& e = feeds_.back().entries[opds_book_];
+        const std::string path = OpdsBookPath(e);
+        struct stat st = {};
+        const bool have = stat(path.c_str(), &st) == 0 && st.st_size > 0;
+        std::vector<std::string> buttons = {"Tải về"};
+        if (have) buttons = {"Đọc ngay", "Tải lại"};
+        panel_.Show(e.title, opds_status_.empty() && have ? "Đã có trên thẻ nhớ." : opds_status_,
+                    {{"Tác giả", e.author.empty() ? std::string("—") : e.author}, {"Định dạng", e.format}}, e.summary,
+                    buttons);
+    }
+
+    void OnOpdsBookTouch(const metalio_touch_point_t& p) {
+        if (panel_.HitBack(p.start_x, p.start_y)) {
+            ShowFeed();
+            return;
+        }
+        const int button = panel_.HitButton(p.start_x, p.start_y);
+        if (button < 0) return;
+        const OpdsEntry e = feeds_.back().entries[opds_book_];
+        const std::string path = OpdsBookPath(e);
+        struct stat st = {};
+        const bool have = stat(path.c_str(), &st) == 0 && st.st_size > 0;
+        if (have && button == 0) { // read it
+            Wifi::Get().Stop();
+            library_.Scan(sd_ok_);
+            if (!OpenBook(path)) ShowLibrary();
+            return;
+        }
+        if (!EnsureOnline(e.title.c_str())) {
+            opds_status_ = "Chưa nối được Wi-Fi.";
+            ShowOpdsBook();
+            return;
+        }
+        mkdir((std::string(METALIO_SD_MOUNT) + "/books").c_str(), 0775);
+        panel_.ShowBusy(e.title, "Đang tải về…");
+        int shown = -1;
+        std::string error;
+        const bool ok = HttpDownload(
+            e.download, CatalogHeaders(), path,
+            [&](size_t done, size_t total) {
+                NoteActivity(); // a long download is not idle time
+                const int step = total > 0 ? static_cast<int>(done * 10 / total) : static_cast<int>(done / (512 * 1024));
+                if (step == shown) return;
+                shown = step;
+                char line[64];
+                if (total > 0) snprintf(line, sizeof(line), "Đang tải về… %u%%", static_cast<unsigned>(done * 100 / total));
+                else snprintf(line, sizeof(line), "Đang tải về… %.1f MB", done / (1024.0 * 1024.0));
+                panel_.UpdateBusy(line);
+            },
+            &error);
+        NoteActivity();
+        opds_status_ = ok ? "Đã tải về thư mục books." : "Không tải được (" + error + ").";
+        ShowOpdsBook();
     }
 
     // Search: the keyboard for the words, then the places in TocView.
@@ -605,6 +1083,7 @@ public:
                 if (r == ReaderView::MenuResult::OpenToc) OpenToc(false);
                 if (r == ReaderView::MenuResult::OpenBookmarks) OpenToc(true);
                 if (r == ReaderView::MenuResult::Search) OpenSearch();
+                if (r == ReaderView::MenuResult::Sync) SyncBook();
             }
         } else if (swipe_x) {
             reader_.Turn(dx < 0 ? 1 : -1);
@@ -696,6 +1175,10 @@ public:
     }
 
     void CloseNoteEditor() {
+        if (typing_ != Typing::None) {
+            FinishTyping(false);
+            return;
+        }
         if (!wifi_password_for_.empty()) { // the password box: back to the networks
             wifi_password_for_.clear();
             ShowWifiList();
@@ -798,6 +1281,19 @@ public:
             break;
         case Mode::Transfer:
             if (k == kBoot) StopTransfer();
+            break;
+        case Mode::Kosync:
+            if (k == kBoot) ShowWifiList();
+            break;
+        case Mode::SyncChoice:
+            if (k == kBoot) LeaveSync();
+            break;
+        case Mode::Opds:
+            if (k == kBoot) OpdsBack();
+            else opds_list_.Page(k == kVolDown ? 1 : -1);
+            break;
+        case Mode::OpdsBook:
+            if (k == kBoot) ShowFeed();
             break;
         case Mode::Toc:
             if (k == kBoot) {
@@ -931,6 +1427,7 @@ private:
         highlights_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
         bookmarks_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
         reader_.SetBookmarks(&bookmarks_);
+        UpdateSyncButton();
         mode_ = Mode::Reader;
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
@@ -996,6 +1493,15 @@ private:
         case Mode::Transfer:
             wifi_view_.ShowTransfer(transfer_url_, server_.Received(), server_.Bytes());
             break;
+        case Mode::Kosync:
+            ShowKosync();
+            break;
+        case Mode::Opds:
+            opds_list_.Show();
+            break;
+        case Mode::OpdsBook:
+            ShowOpdsBook();
+            break;
         default:
             library_.Show();
             break;
@@ -1019,6 +1525,7 @@ private:
         server_.Stop(); // no radio in standby
         Wifi::Get().Stop();
         if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
+        if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
         if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
@@ -1130,6 +1637,22 @@ private:
     bool searching_ = false; // the keyboard is the search box
     std::string search_query_, search_title_;
     std::vector<TocEntry> search_rows_;
+    // The keyboard for a network setting or search (FinishTyping).
+    Typing typing_ = Typing::None;
+    std::string typing_title_;
+    PanelView panel_;
+    // KOSync.
+    std::string ko_status_;
+    std::string ko_doc_path_, ko_doc_id_; // the document id of the open book, computed once
+    size_t sync_remote_ = 0;              // the server's place in the book (SyncChoice)
+    // OPDS.
+    TocView opds_list_;
+    std::vector<OpdsCatalog> catalogs_;
+    int catalog_ = -1;          // the catalogue being browsed; -1: the list of catalogues
+    std::vector<OpdsFeed> feeds_; // opened feeds, the one on screen last
+    std::vector<TocEntry> opds_rows_;
+    std::string opds_title_, opds_link_, opds_status_;
+    size_t opds_book_ = 0; // entry of feeds_.back() on the book screen
     // Edge drag of the current touch (OnTouchMove): 0 none, 1 brightness, 2 warmth.
     int edge_ = 0;
     bool edge_checked_ = false, edge_active_ = false;

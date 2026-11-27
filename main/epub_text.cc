@@ -977,6 +977,7 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
         if (it == manifest.end()) continue;
         const std::string entry = ResolveHref(opf_dir, it->second.href);
         file_start.emplace(entry, written);
+        out.spine.push_back({written, entry});
         std::string html;
         if (!zip.Read(entry, html)) {
             ESP_LOGW(TAG, "chapter %s unreadable", entry.c_str());
@@ -1105,4 +1106,300 @@ bool LooksLikeChapterTitle(const std::string& p) {
         return j > i && (j == p.size() || !isalpha(static_cast<unsigned char>(p[j])));
     }
     return false;
+}
+
+// ---- KOReader positions -------------------------------------------------------------
+
+namespace {
+
+struct WalkNode {
+    std::string name;
+    int index = 1;                                 // among the parent's children of this name
+    int texts = 0;                                 // text nodes with visible text so far
+    bool in_text = false;                          // inside such a text node now
+    std::vector<std::pair<std::string, int>> seen; // children by name so far
+    int Next(const std::string& n) {
+        for (auto& c : seen) {
+            if (c.first == n) return ++c.second;
+        }
+        seen.push_back({n, 1});
+        return 1;
+    }
+};
+using WalkStack = std::vector<WalkNode>;
+
+bool IsPictureSrc(std::string src) {
+    if (src.empty() || src.compare(0, 5, "data:") == 0) return false;
+    src = src.substr(0, src.find_first_of("?#"));
+    for (char& c : src) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    auto ends = [&](const char* e) {
+        const size_t n = strlen(e);
+        return src.size() > n && src.compare(src.size() - n, n, e) == 0;
+    };
+    return ends(".jpg") || ends(".jpeg") || ends(".png");
+}
+
+// Walk a chapter's XHTML with XhtmlToText's paragraph rules: a paragraph
+// starts at the first character after a block tag (a space too: the
+// conversion keeps such space-only paragraphs), and a picture is a
+// paragraph of its own.
+// - on_para(n, stack, text) runs when paragraph n (0-based) shows its first
+//   visible character, with the elements open there and the number of the
+//   text node it is in (1-based among the innermost element's text nodes;
+//   0 for a picture). Space-only paragraphs are counted but not reported.
+// - on_open(stack, n_next) runs after each element opens; n_next is the
+//   paragraph its first text belongs to.
+// Either stops the walk by returning true.
+template <class OnPara, class OnOpen>
+void WalkParagraphs(const std::string& html, OnPara on_para, OnOpen on_open) {
+    WalkStack stack(1); // [0]: the document
+    int count = 0;
+    bool fresh = true;    // the next character starts a paragraph
+    bool shown = false;   // the current paragraph has shown a visible character
+    auto text = [&](char c) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u < 0x20) return false;
+        if (fresh) {
+            fresh = false;
+            shown = false;
+            ++count;
+        }
+        if (c == ' ') return false;
+        WalkNode& node = stack.back();
+        if (!node.in_text) {
+            node.in_text = true;
+            ++node.texts;
+        }
+        if (shown) return false;
+        shown = true;
+        return on_para(count - 1, stack, node.texts);
+    };
+    auto picture = [&](const std::string& name) {
+        WalkNode node;
+        node.name = name;
+        node.index = stack.back().Next(name);
+        stack.push_back(std::move(node));
+        const bool stop = on_para(count++, stack, 0);
+        stack.pop_back();
+        fresh = true;
+        return stop;
+    };
+    const size_t n = html.size();
+    for (size_t i = 0; i < n;) {
+        const char c = html[i];
+        if (c != '<') {
+            if (c == '&') {
+                std::string decoded;
+                const size_t next = DecodeEntity(html, i, decoded);
+                if (next != i) {
+                    for (char d : decoded) {
+                        if (text(d)) return;
+                    }
+                    i = next;
+                    continue;
+                }
+            }
+            if (text(c)) return;
+            ++i;
+            continue;
+        }
+        if (html.compare(i, 4, "<!--") == 0) {
+            const size_t end = html.find("-->", i + 4);
+            i = end == std::string::npos ? n : end + 3;
+            continue;
+        }
+        if (html.compare(i, 9, "<![CDATA[") == 0) {
+            const size_t end = html.find("]]>", i + 9);
+            for (size_t k = i + 9; k < (end == std::string::npos ? n : end); ++k) {
+                if (text(html[k])) return;
+            }
+            i = end == std::string::npos ? n : end + 3;
+            continue;
+        }
+        const size_t gt = html.find('>', i + 1);
+        if (gt == std::string::npos) break;
+        if (html[i + 1] == '!' || html[i + 1] == '?') {
+            i = gt + 1;
+            continue;
+        }
+        bool closing = false;
+        const std::string name = TagName(html.data() + i + 1, gt - i - 1, &closing);
+        const bool self_closing = html[gt - 1] == '/';
+        if (IsBlockTag(name)) fresh = true;
+        const bool skipped = name == "head" || name == "script" || name == "style" || name == "svg";
+        const std::string tag = html.substr(i + 1, gt - i - 1);
+        i = gt + 1;
+        stack.back().in_text = false; // a tag ends the text node it interrupts
+        if (closing) {
+            for (size_t k = stack.size(); k-- > 1;) {
+                if (stack[k].name == name) {
+                    stack.resize(k);
+                    break;
+                }
+            }
+            stack.back().in_text = false;
+            continue;
+        }
+        if (name == "img" && IsPictureSrc(Attr(tag, "src"))) {
+            if (picture(name)) return;
+            continue;
+        }
+        if (self_closing || IsVoidTag(name)) {
+            stack.back().Next(name);
+            continue;
+        }
+        WalkNode node;
+        node.name = name;
+        node.index = stack.back().Next(name);
+        stack.push_back(std::move(node));
+        if (on_open(stack, fresh ? count : std::max(0, count - 1))) return;
+        if (!skipped) continue;
+        // Skip the element's content as the conversion does; an <svg> keeps its pictures.
+        size_t end = i;
+        while (true) {
+            end = html.find("</", end);
+            if (end == std::string::npos) break;
+            const size_t egt = html.find('>', end);
+            if (egt == std::string::npos) {
+                end = std::string::npos;
+                break;
+            }
+            bool cl = false;
+            if (TagName(html.data() + end + 1, egt - end - 1, &cl) == name) {
+                end = egt + 1;
+                break;
+            }
+            end = egt + 1;
+        }
+        const size_t stop = end == std::string::npos ? n : end;
+        if (name == "svg") {
+            for (size_t p = html.find('<', i); p != std::string::npos && p < stop; p = html.find('<', p + 1)) {
+                const size_t pgt = html.find('>', p);
+                if (pgt == std::string::npos || pgt > stop) break;
+                bool cl = false;
+                const std::string inner = html.substr(p + 1, pgt - p - 1);
+                if (TagName(inner.data(), inner.size(), &cl) == "image" && !cl && IsPictureSrc(Attr(inner, "href"))) {
+                    if (picture("image")) return;
+                }
+            }
+        }
+        stack.pop_back();
+        stack.back().in_text = false;
+        i = stop;
+    }
+}
+
+// Index of <body> in the stack, 0 if not open.
+size_t BodyOf(const WalkStack& stack) {
+    for (size_t k = 1; k < stack.size(); ++k) {
+        if (stack[k].name == "body") return k;
+    }
+    return 0;
+}
+
+// "/body/div[1]/p[3]" for the elements of `stack` from <body> down.
+std::string PathOf(const WalkStack& stack) {
+    const size_t body = BodyOf(stack);
+    if (body == 0) return "/body";
+    std::string out = "/body";
+    for (size_t k = body + 1; k < stack.size(); ++k) out += "/" + stack[k].name + "[" + std::to_string(stack[k].index) + "]";
+    return out;
+}
+
+bool ReadEntry(const std::string& epub_path, const std::string& entry, std::string& html) {
+    Zip zip;
+    return zip.Open(epub_path) && zip.Read(entry, html);
+}
+
+} // namespace
+
+std::string EpubParagraphPath(const std::string& epub_path, const std::string& entry, int para) {
+    std::string html;
+    if (!ReadEntry(epub_path, entry, html)) return {};
+    // The first paragraph from `para` on with visible text, else (space-only
+    // paragraphs at the end) the last one before it.
+    std::string path;
+    WalkParagraphs(
+        html,
+        [&](int n, const WalkStack& stack, int text) {
+            path = PathOf(stack);
+            // KOReader's text node step: "text()" for the first, "text()[k]" after.
+            if (text == 1) path += "/text().0";
+            else if (text > 1) path += "/text()[" + std::to_string(text) + "].0";
+            return n >= para;
+        },
+        [](const WalkStack&, int) { return false; });
+    return path;
+}
+
+int EpubParagraphAt(const std::string& epub_path, const std::string& entry, const std::string& path) {
+    // The path's elements below <body> (name, index; 1 when not given), and
+    // the text node step if any ("text()" is the first, "text()[k]").
+    std::vector<std::pair<std::string, int>> want;
+    int want_text = 0;
+    size_t p = path.find("/body");
+    if (p == std::string::npos) return -1;
+    p += 5;
+    while (p < path.size() && path[p] == '/') {
+        const size_t end = path.find('/', p + 1);
+        std::string seg = path.substr(p + 1, (end == std::string::npos ? path.size() : end) - p - 1);
+        if (seg.empty()) break;
+        if (seg.compare(0, 6, "text()") == 0) {
+            want_text = seg.size() > 7 && seg[6] == '[' ? atoi(seg.c_str() + 7) : 1;
+            break;
+        }
+        const size_t dot = seg.find('.'); // "p[3].5": an offset after the element
+        if (dot != std::string::npos) seg.resize(dot);
+        int index = 1;
+        const size_t br = seg.find('[');
+        if (br != std::string::npos) {
+            index = atoi(seg.c_str() + br + 1);
+            seg.resize(br);
+        }
+        want.push_back({seg, index});
+        if (end == std::string::npos) break;
+        p = end;
+    }
+    std::string html;
+    if (!ReadEntry(epub_path, entry, html)) return -1;
+    // How many of the wanted elements the stack matches from <body> down
+    // (-1: the stack is off the path).
+    auto matched = [&](const WalkStack& stack) {
+        const size_t body = BodyOf(stack);
+        if (body == 0) return -1;
+        const size_t depth = stack.size() - body - 1;
+        if (depth > want.size()) return -1;
+        for (size_t k = 0; k < depth; ++k) {
+            if (stack[body + 1 + k].name != want[k].first || stack[body + 1 + k].index != want[k].second) return -1;
+        }
+        return static_cast<int>(depth);
+    };
+    int at_text = -1, at_element = -1, best_depth = -1, best = -1;
+    WalkParagraphs(
+        html,
+        [&](int n, const WalkStack& stack, int text) {
+            const bool here = matched(stack) == static_cast<int>(want.size());
+            if (here && ((want_text > 0 && text >= want_text) || (want_text == 0 && text == 0))) { // text, or a picture
+                at_text = n;
+                return true;
+            }
+            return false;
+        },
+        [&](const WalkStack& stack, int next) {
+            const int depth = matched(stack);
+            if (depth < 0) return false;
+            if (depth == static_cast<int>(want.size())) {
+                if (at_element < 0) at_element = next;
+                return want_text == 0; // with a text step, go on to its text node
+            }
+            if (depth > best_depth) { // the deepest match so far, if the rest differs
+                best_depth = depth;
+                best = next;
+            }
+            return false;
+        });
+    if (at_text >= 0) return at_text;
+    if (at_element >= 0) return at_element;
+    if (want.empty()) return want_text > 1 ? -1 : 0;
+    return best;
 }

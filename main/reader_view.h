@@ -30,7 +30,9 @@ public:
     // and the layout settings; the page above shows each change at once.
     void OpenMenu();
     bool MenuOpen() const { return menu_open_; }
-    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks, Search };
+    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks, Search, Sync };
+    /** Show the KOReader sync button in the menu (an EPUB and a KOSync account). */
+    void SetSyncEnabled(bool on) { sync_enabled_ = on; }
     /** A touch while the menu is open: acts and redraws. */
     MenuResult MenuTouch(int x, int y);
     /** Close the menu and redraw the page. */
@@ -130,6 +132,7 @@ private:
     TextBox box_;
     bool menu_open_ = false;
     Bookmarks* bookmarks_ = nullptr;
+    bool sync_enabled_ = false;
     size_t page_end_ = 0; // first byte after the page on screen
     std::vector<size_t> starts_; // byte offset of each page seen so far
     size_t index_ = 0;

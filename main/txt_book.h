@@ -62,6 +62,13 @@ public:
     /** Offset of the note a reference mark at `ref` points to, or SIZE_MAX. */
     size_t NoteTarget(size_t ref) const;
 
+    /** EPUB spine documents: text offset where each starts, archive path (empty for TXT or old caches). */
+    const std::vector<std::pair<size_t, std::string>>& Spine() const { return spine_; }
+    /** Paragraph breaks ('\n') in [from, to), read from the cache file. */
+    size_t CountBreaks(size_t from, size_t to) const;
+    /** Offset after the `n`-th paragraph break from `from` (the end of the book if fewer). */
+    size_t AfterBreaks(size_t from, size_t n) const;
+
 private:
     void Release();
     bool LoadWindow(size_t from, size_t to) const;
@@ -73,6 +80,7 @@ private:
     bool hyphenate_ = false;
     std::string cover_;
     std::vector<std::pair<size_t, size_t>> notes_; // reference mark offset -> note offset, sorted
+    std::vector<std::pair<size_t, std::string>> spine_;
     size_t size_ = 0;
     std::vector<TocEntry> toc_;
     mutable std::string window_;

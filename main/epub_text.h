@@ -37,6 +37,9 @@ struct EpubText {
     std::string cover;      // picture mark of the cover named in the package (kImageMark...), or empty
     // Note references: offset of the kNoteMark in the text -> offset of the note.
     std::vector<std::pair<size_t, size_t>> notes;
+    // Spine documents in order: book offset where each one's text starts and
+    // its path in the archive (KOSync positions, epub_text.h EpubParagraphPath).
+    std::vector<std::pair<size_t, std::string>> spine;
 };
 
 /**
@@ -49,3 +52,14 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
 
 /** True for a short paragraph that reads like a chapter title ("Chương 12: ..."). */
 bool LooksLikeChapterTitle(const std::string& paragraph);
+
+// KOReader positions (KOSync). KOReader names a place in an EPUB with an
+// XPointer: "/body/DocFragment[N]/body/div[2]/p[7]/text().12", the N-th
+// spine document and the element path in it. The functions below walk a
+// spine document's XHTML with the same paragraph rules as the conversion,
+// so paragraph n of the converted chapter maps to an element and back.
+
+/** Element path from <body> ("/body/div[1]/p[3]") of paragraph `para` (0-based) of spine document `entry`; empty if none. */
+std::string EpubParagraphPath(const std::string& epub_path, const std::string& entry, int para);
+/** Paragraph (0-based) of spine document `entry` that a path ("/body/div/p[3]/text().5") points into; -1 if not found. */
+int EpubParagraphAt(const std::string& epub_path, const std::string& entry, const std::string& path);

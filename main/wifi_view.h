@@ -2,7 +2,8 @@
 
 // Wi-Fi screens (Settings › Wi-Fi):
 // - the networks in reach (signal bars, a lock when it needs a password),
-//   the state of the connection, "Gửi sách" and "Lấy giờ" buttons;
+//   the state of the connection, and four buttons: "Gửi sách", "Lấy giờ",
+//   "Đồng bộ KOReader" (KOSync account) and "Thư viện mạng" (OPDS);
 // - sending books: the address to open on a phone or PC on the same
 //   network, what has arrived, and "Xong".
 
@@ -28,6 +29,8 @@ public:
     const Wifi::Network* HitNetwork(int x, int y) const;
     bool HitSend(int x, int y) const;
     bool HitClock(int x, int y) const;
+    bool HitSync(int x, int y) const;
+    bool HitOpds(int x, int y) const;
     bool HitRescan(int x, int y) const;
     bool HitDone(int x, int y) const; // the transfer screen's "Xong"
 

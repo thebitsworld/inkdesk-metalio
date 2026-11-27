@@ -14,8 +14,8 @@ constexpr int kMarginX = 40;
 constexpr int kHeaderBaseline = 84;
 constexpr int kHeaderBottom = 114;
 constexpr int kStatusBase = 170;
-constexpr int kButtonsTop = 200, kButtonH = 80;
-constexpr int kListTop = 320, kRowH = 84, kRows = 9;
+constexpr int kButtonsTop = 196, kButtonH = 84; // two rows of two
+constexpr int kListTop = 410, kRowH = 84, kRows = 8;
 constexpr int kFooterBaseline = kH - 36;
 
 void Frame(int x, int y, int w, int h, uint8_t gray) {
@@ -62,13 +62,15 @@ void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::s
     metalio_panel_fill_rect(kMarginX, kHeaderBottom, kW - 2 * kMarginX, 3, 0);
     const std::string st = EllipsizeLine(ui_, status, kW - 2 * kMarginX);
     ui_.DrawLine(st.c_str(), kMarginX, kStatusBase);
-    // Two buttons: send books, set the clock.
-    const char* labels[] = {"Gửi sách", "Lấy giờ"};
+    // Four buttons: send books, set the clock, KOReader sync, online libraries.
+    const char* labels[] = {"Gửi sách", "Lấy giờ", "Đồng bộ KOReader", "Thư viện mạng"};
     const int bw = (kW - 2 * kMarginX - 20) / 2;
-    for (int i = 0; i < 2; ++i) {
-        const int x = kMarginX + i * (bw + 20);
-        Frame(x, kButtonsTop, bw, kButtonH - 10, 0);
-        ui_.DrawLine(labels[i], x + (bw - ui_.MeasureLine(labels[i])) / 2, kButtonsTop + kButtonH / 2 + ui_.Ascender() / 2 - 4);
+    for (int i = 0; i < 4; ++i) {
+        const int x = kMarginX + (i % 2) * (bw + 20), y = kButtonsTop + (i / 2) * kButtonH;
+        Frame(x, y, bw, kButtonH - 12, 0);
+        const std::string label = EllipsizeLine(ui_, labels[i], bw - 12);
+        ui_.DrawLine(label.c_str(), x + (bw - ui_.MeasureLine(label.c_str())) / 2,
+                     y + (kButtonH - 12) / 2 + ui_.Ascender() / 2 - 4);
     }
     ui_.DrawLine("Mạng Wi-Fi", kMarginX, kListTop - 14);
     for (size_t i = 0; i < networks_.size(); ++i) {
@@ -130,6 +132,14 @@ bool WifiView::HitSend(int x, int y) const {
 
 bool WifiView::HitClock(int x, int y) const {
     return y >= kButtonsTop && y < kButtonsTop + kButtonH && x >= kW / 2;
+}
+
+bool WifiView::HitSync(int x, int y) const {
+    return y >= kButtonsTop + kButtonH && y < kButtonsTop + 2 * kButtonH && x < kW / 2;
+}
+
+bool WifiView::HitOpds(int x, int y) const {
+    return y >= kButtonsTop + kButtonH && y < kButtonsTop + 2 * kButtonH && x >= kW / 2;
 }
 
 bool WifiView::HitRescan(int x, int y) const {
