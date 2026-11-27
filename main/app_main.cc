@@ -290,6 +290,10 @@ public:
         case Mode::Library:
             if (library_.HitSettingsButton(p.start_x, p.start_y)) {
                 ShowSettings();
+            } else if (library_.HitViewButton(p.start_x, p.start_y)) {
+                Settings::Get().Cycle(Setting::kLibraryView);
+                library_.ViewChanged();
+                library_.Show();
             } else if (library_.HitStatsButton(p.start_x, p.start_y)) {
                 mode_ = Mode::Stats;
                 stats_view_.Show(stats_);
@@ -755,6 +759,12 @@ private:
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
+        // The cover for the library's grid, once per book.
+        struct stat st = {};
+        if (!path.empty() && stat(Thumbnail::PathFor(path).c_str(), &st) != 0) {
+            const Thumbnail thumb = reader_.MakeThumbnail(150, 212);
+            if (thumb.w > 0 && !thumb.Save(path)) ESP_LOGW(TAG, "cover thumbnail not saved");
+        }
         return true;
     }
 

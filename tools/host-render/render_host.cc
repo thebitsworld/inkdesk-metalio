@@ -22,6 +22,8 @@
 #include "settings_view.h"
 #include "book_search.h"
 #include "clock_view.h"
+#include "library_view.h"
+#include "thumbnail.h"
 #include "sd_fonts.h"
 #include "toc_view.h"
 #include "dictionary.h"
@@ -137,6 +139,13 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       static TocView list;
       list.Open(&rows, reader.Position(), "‹ Kết quả", "Tìm lại ›", "Không tìm thấy trong sách.");
       if (!rows.empty()) reader.JumpToParagraphOf(rows[0].offset);
+    } else if (step == "thumb") {
+      const Thumbnail t = reader.MakeThumbnail(150, 212);
+      fprintf(stderr, "READER: thumbnail %dx%d %s\n", t.w, t.h, t.w > 0 && t.Save(book.Path()) ? "saved" : "none");
+    } else if (step == "library") {
+      LibraryView library;
+      library.Scan(true);
+      library.Show();
     } else if (step == "stats") {
       ReadingStats stats;
       stats.Load();

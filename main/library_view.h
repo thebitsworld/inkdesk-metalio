@@ -1,7 +1,9 @@
 #pragma once
 
-// Book list: .txt files in /sd/books and the card root, plus the built-in
-// sample. Touch a row to open it; Vol+/Vol- page through the list.
+// Book list: .txt/.epub files in /sd/books and the card root, plus the
+// built-in sample, as a grid of covers (3 x 3; thumbnails made when a book
+// is first opened, the title in a frame until then) or a list. Touch a
+// book to open it; Vol+/Vol- page; the footer button switches the view.
 
 #include <string>
 #include <vector>
@@ -28,6 +30,10 @@ public:
     bool HitSettingsButton(int x, int y) const;
     /** The "Thống kê" (reading stats) button in the header. */
     bool HitStatsButton(int x, int y) const;
+    /** The footer button switching covers / list (the caller cycles kLibraryView). */
+    bool HitViewButton(int x, int y) const;
+    /** After a change of view: keep the first book shown on screen. */
+    void ViewChanged();
 
 private:
     struct Entry {
@@ -36,6 +42,10 @@ private:
         size_t bytes;
     };
     int PageCount() const;
+    int PerPage() const;
+    bool Grid() const;
+    void DrawGrid();
+    void DrawList();
 
     TextPage ui_;
     std::vector<Entry> entries_;
@@ -44,4 +54,5 @@ private:
     int usb_x_ = 440; // left edges of the header buttons, set by Show
     int settings_x_ = 300;
     int stats_x_ = 160;
+    int view_x_ = 250, view_w_ = 160; // the footer button, set by Show
 };

@@ -3,6 +3,8 @@
 #include "battery_icon.h"
 #include "fonts.h"
 #include "metalio_bsp.h"
+#include "settings.h"
+#include "thumbnail.h"
 
 #include <algorithm>
 #include <cctype>
@@ -24,6 +26,11 @@ constexpr int kRows = 10;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr int kUsbTop = 36;
 constexpr int kUsbH = 66;
+// Grid of covers: 3 x 3 cells, the cover in a box, the title under it.
+constexpr int kGridCols = 3, kGridRows = 3;
+constexpr int kCellW = (METALIO_LOGICAL_W - 2 * kMarginX) / kGridCols;
+constexpr int kCellH = 300;
+constexpr int kCoverW = 150, kCoverH = 212;
 
 // ".txt" or ".epub" (any case); also skips hidden and macOS "._" files.
 bool IsBook(const std::string& name) {
@@ -77,8 +84,22 @@ void LibraryView::Scan(bool sd_mounted) {
     ESP_LOGI(TAG, "%u books (sd %s)", static_cast<unsigned>(entries_.size() - 1), sd_mounted ? "mounted" : "missing");
 }
 
+bool LibraryView::Grid() const {
+    return Settings::Get().Index(Setting::kLibraryView) == 0;
+}
+
+int LibraryView::PerPage() const {
+    return Grid() ? kGridCols * kGridRows : kRows;
+}
+
 int LibraryView::PageCount() const {
-    return std::max(1, static_cast<int>((entries_.size() + kRows - 1) / kRows));
+    return std::max(1, static_cast<int>((entries_.size() + PerPage() - 1) / PerPage()));
+}
+
+void LibraryView::ViewChanged() {
+    // The page holding the first book of the old page (the old view's size).
+    const int old_per_page = Grid() ? kRows : kGridCols * kGridRows;
+    page_ = std::min(page_ * old_per_page / PerPage(), PageCount() - 1);
 }
 
 void LibraryView::Page(int delta) {
@@ -105,30 +126,8 @@ void LibraryView::Show() {
     stats_x_ = button("Thống kê", settings_x_ - 16);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
-    const int first = page_ * kRows;
-    const int last = std::min(static_cast<int>(entries_.size()), first + kRows);
-    for (int i = first; i < last; ++i) {
-        const Entry& e = entries_[i];
-        const int top = kListTop + (i - first) * kRowH;
-        const int baseline = top + kRowH / 2 + ui_.Ascender() / 2 - 4;
-        const std::string size = e.path.empty() ? "" : HumanSize(e.bytes);
-        const int size_w = size.empty() ? 0 : ui_.MeasureLine(size.c_str());
-        const int max_title = METALIO_LOGICAL_W - 2 * kMarginX - size_w - 24;
-        std::string title = e.title;
-        while (!title.empty() && ui_.MeasureLine(title.c_str()) > max_title) {
-            do {
-                title.pop_back();
-            } while (!title.empty() && (static_cast<uint8_t>(title.back()) & 0xC0) == 0x80);
-            if (!title.empty()) title.pop_back();
-            if (ui_.MeasureLine((title + "…").c_str()) <= max_title) {
-                title += "…";
-                break;
-            }
-        }
-        ui_.DrawLine(title.c_str(), kMarginX, baseline);
-        if (!size.empty()) ui_.DrawLine(size.c_str(), METALIO_LOGICAL_W - kMarginX - size_w, baseline);
-        metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
-    }
+    if (Grid()) DrawGrid();
+    else DrawList();
 
     DrawBattery(ui_, METALIO_LOGICAL_W - kMarginX - 180, kFooterBaseline); // room for "Sạc 100%"
     char footer[80];
@@ -140,8 +139,90 @@ void LibraryView::Show() {
         snprintf(footer, sizeof(footer), "Trang %d/%d", page_ + 1, PageCount());
     }
     metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, METALIO_LOGICAL_W - 2 * kMarginX, 1, 8);
-    ui_.DrawLine(footer, kMarginX, kFooterBaseline);
+    const int footer_w = ui_.DrawLine(footer, kMarginX, kFooterBaseline);
+    // Switch the view: "Danh sách" in the grid, "Bìa sách" in the list.
+    const char* other = Grid() ? "Danh sách" : "Bìa sách";
+    view_w_ = ui_.MeasureLine(other) + 24;
+    view_x_ = std::max(kMarginX + footer_w + 24, METALIO_LOGICAL_W / 2 - view_w_ / 2);
+    metalio_panel_fill_rect(view_x_, kFooterBaseline - ui_.Ascender() - 6, view_w_, 2, 6);
+    metalio_panel_fill_rect(view_x_, kFooterBaseline + 12, view_w_, 2, 6);
+    metalio_panel_fill_rect(view_x_, kFooterBaseline - ui_.Ascender() - 6, 2, ui_.Ascender() + 20, 6);
+    metalio_panel_fill_rect(view_x_ + view_w_ - 2, kFooterBaseline - ui_.Ascender() - 6, 2, ui_.Ascender() + 20, 6);
+    ui_.DrawLine(other, view_x_ + 12, kFooterBaseline);
     metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+void LibraryView::DrawList() {
+    const int first = page_ * kRows;
+    const int last = std::min(static_cast<int>(entries_.size()), first + kRows);
+    for (int i = first; i < last; ++i) {
+        const Entry& e = entries_[i];
+        const int top = kListTop + (i - first) * kRowH;
+        const int baseline = top + kRowH / 2 + ui_.Ascender() / 2 - 4;
+        const std::string size = e.path.empty() ? "" : HumanSize(e.bytes);
+        const int size_w = size.empty() ? 0 : ui_.MeasureLine(size.c_str());
+        const std::string title = EllipsizeLine(ui_, e.title, METALIO_LOGICAL_W - 2 * kMarginX - size_w - 24);
+        ui_.DrawLine(title.c_str(), kMarginX, baseline);
+        if (!size.empty()) ui_.DrawLine(size.c_str(), METALIO_LOGICAL_W - kMarginX - size_w, baseline);
+        metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
+    }
+}
+
+void LibraryView::DrawGrid() {
+    const int per_page = kGridCols * kGridRows;
+    const int first = page_ * per_page;
+    const int last = std::min(static_cast<int>(entries_.size()), first + per_page);
+    for (int i = first; i < last; ++i) {
+        const Entry& e = entries_[i];
+        const int cell = i - first;
+        const int cx = kMarginX + (cell % kGridCols) * kCellW, top = kListTop + (cell / kGridCols) * kCellH;
+        const int bx = cx + (kCellW - kCoverW) / 2, by = top + 12;
+        Thumbnail thumb;
+        if (!e.path.empty() && thumb.Load(e.path)) {
+            // The cover centred in its box, framed.
+            const int x = bx + (kCoverW - thumb.w) / 2, y = by + (kCoverH - thumb.h) / 2;
+            thumb.Draw(x, y);
+            metalio_panel_fill_rect(x - 2, y - 2, thumb.w + 4, 2, 0);
+            metalio_panel_fill_rect(x - 2, y + thumb.h, thumb.w + 4, 2, 0);
+            metalio_panel_fill_rect(x - 2, y - 2, 2, thumb.h + 4, 0);
+            metalio_panel_fill_rect(x + thumb.w, y - 2, 2, thumb.h + 4, 0);
+        } else {
+            // No cover yet: the title, a few words a line, in a gray frame.
+            metalio_panel_fill_rect(bx, by, kCoverW, kCoverH, 14);
+            metalio_panel_fill_rect(bx, by, kCoverW, 2, 6);
+            metalio_panel_fill_rect(bx, by + kCoverH - 2, kCoverW, 2, 6);
+            metalio_panel_fill_rect(bx, by, 2, kCoverH, 6);
+            metalio_panel_fill_rect(bx + kCoverW - 2, by, 2, kCoverH, 6);
+            std::vector<std::string> lines;
+            std::string line, word;
+            for (char c : e.title + " ") {
+                if (c != ' ' && c != '_' && c != '-') {
+                    word += c;
+                    continue;
+                }
+                if (word.empty()) continue;
+                const std::string tried = line.empty() ? word : line + " " + word;
+                if (!line.empty() && ui_.MeasureLine(tried.c_str()) > kCoverW - 20) {
+                    lines.push_back(line);
+                    line = word;
+                } else {
+                    line = tried;
+                }
+                word.clear();
+            }
+            if (!line.empty()) lines.push_back(line);
+            if (lines.size() > 5) lines.resize(5);
+            const int step = ui_.Ascender() + 14;
+            int y = by + kCoverH / 2 - static_cast<int>(lines.size()) * step / 2 + ui_.Ascender();
+            for (const std::string& l : lines) {
+                const std::string fit = EllipsizeLine(ui_, l, kCoverW - 12);
+                ui_.DrawLine(fit.c_str(), bx + (kCoverW - ui_.MeasureLine(fit.c_str())) / 2, y);
+                y += step;
+            }
+        }
+        const std::string title = EllipsizeLine(ui_, e.title, kCellW - 12);
+        ui_.DrawLine(title.c_str(), cx + (kCellW - ui_.MeasureLine(title.c_str())) / 2, by + kCoverH + 44);
+    }
 }
 
 bool LibraryView::HitUsbButton(int x, int y) const {
@@ -158,8 +239,20 @@ bool LibraryView::HitSettingsButton(int x, int y) const {
 
 const std::string* LibraryView::Hit(int x, int y) const {
     if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return nullptr;
-    const int row = (y - kListTop) / kRowH;
-    const int i = page_ * kRows + row;
-    if (row >= kRows || i >= static_cast<int>(entries_.size())) return nullptr;
+    int i;
+    if (Grid()) {
+        const int col = (x - kMarginX) / kCellW, row = (y - kListTop) / kCellH;
+        if (col >= kGridCols || row >= kGridRows) return nullptr;
+        i = page_ * kGridCols * kGridRows + row * kGridCols + col;
+    } else {
+        const int row = (y - kListTop) / kRowH;
+        if (row >= kRows) return nullptr;
+        i = page_ * kRows + row;
+    }
+    if (i >= static_cast<int>(entries_.size())) return nullptr;
     return &entries_[i].path;
+}
+
+bool LibraryView::HitViewButton(int x, int y) const {
+    return x >= view_x_ - 16 && x < view_x_ + view_w_ + 16 && y >= kFooterBaseline - 60;
 }

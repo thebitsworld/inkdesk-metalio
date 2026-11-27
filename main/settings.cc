@@ -52,6 +52,7 @@ constexpr const char* kFamilyTexts[] = {"Bitter", "Lexend"}; // serif, sans
 constexpr int kWarmthOf[] = {100, 0, 50}; // kColorTexts: warm, cool, both
 constexpr const char* kGoalTexts[] = {"Không", "15 phút", "30 phút", "45 phút", "60 phút"};
 constexpr int kGoalSeconds[] = {0, 15 * 60, 30 * 60, 45 * 60, 60 * 60};
+constexpr const char* kLibraryTexts[] = {"Bìa sách", "Danh sách"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -73,6 +74,7 @@ const Spec kSpecs[] = {
     SPEC("paragap", "Cách đoạn", 1, kGapTexts),
     SPEC("family", "Kiểu chữ", 0, kFamilyTexts),
     SPEC("goal", "Mục tiêu mỗi ngày", 2, kGoalTexts),
+    SPEC("libview", "Thư viện", 0, kLibraryTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");

@@ -443,6 +443,16 @@ bool ReaderView::FindCover(int* w, int* h, uint32_t* offset) const {
     return false;
 }
 
+Thumbnail ReaderView::MakeThumbnail(int max_w, int max_h) const {
+    int iw = 0, ih = 0;
+    uint32_t offset = 0;
+    if (book_ == nullptr || !FindCover(&iw, &ih, &offset)) return {};
+    const size_t bytes = static_cast<size_t>((iw + 1) / 2) * ih;
+    std::vector<uint8_t> data(bytes);
+    if (!book_->ReadImage(offset, bytes, data.data())) return {};
+    return Thumbnail::FromPicture(data.data(), iw, ih, max_w, max_h);
+}
+
 void ReaderView::ShowSleepScreen(const std::string& extra) {
     constexpr int kAreaX = 72, kAreaY = 72, kAreaW = kW - 2 * kAreaX, kAreaH = 820;
     metalio_panel_clear();

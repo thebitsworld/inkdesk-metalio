@@ -15,7 +15,8 @@
 # ";": menu, close, next, prev, mark (bookmark), "cycle N" (setting N's next
 # choice), settings (the settings screen), clock (the clock setting), stats (the stats
 # screen, from <outdir>/cache/stats.txt), "define <word>" (dictionaries
-# from <outdir>/dict), "search <words>" (the results list), or "x,y" (a touch on the open menu); the
+# from <outdir>/dict), "search <words>" (the results list), thumb (save the
+# cover thumbnail), library (the library of <outdir>/sd), or "x,y" (a touch on the open menu); the
 # screen after each step is page-rN.png.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
@@ -32,6 +33,9 @@ cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 #include <cstdint>
 #define METALIO_LOGICAL_W 684
 #define METALIO_LOGICAL_H 1216
+#ifndef METALIO_SD_MOUNT
+#define METALIO_SD_MOUNT "/sd"
+#endif
 typedef enum { METALIO_REFRESH_CLEAN, METALIO_REFRESH_FULL, METALIO_REFRESH_GRAY, METALIO_REFRESH_FAST } metalio_refresh_t;
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray);
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
@@ -90,9 +94,9 @@ S
 gcc -c "$BUILD/hyph.S" -o "$BUILD/hyph.o"
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
-  -DINKDESK_NOTES_DIR="\"$OUT/notes\"" -DINKDESK_DICT_DIR="\"$OUT/dict\"" -DINKDESK_FONT_DIR="\"$OUT/fonts\"" \
+  -DINKDESK_NOTES_DIR="\"$OUT/notes\"" -DINKDESK_DICT_DIR="\"$OUT/dict\"" -DINKDESK_FONT_DIR="\"$OUT/fonts\"" -DMETALIO_SD_MOUNT="\"$OUT/sd\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/dictionary.cc $R/main/book_search.cc $R/main/sd_fonts.cc $R/main/toc_view.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/dictionary.cc $R/main/book_search.cc $R/main/sd_fonts.cc $R/main/thumbnail.cc $R/main/library_view.cc $R/main/toc_view.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

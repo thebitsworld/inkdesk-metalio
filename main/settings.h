@@ -29,6 +29,7 @@ enum class Setting : int {
     kParagraphGap,
     kFontFamily,
     kDailyGoal, // reading goal per day (the stats screen)
+    kLibraryView, // the library as covers or a list (its footer button)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };

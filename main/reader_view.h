@@ -12,6 +12,7 @@
 #include "metalio_bsp.h"
 #include "settings.h"
 #include "text_page.h"
+#include "thumbnail.h"
 #include "txt_book.h"
 
 class ReaderView {
@@ -42,6 +43,8 @@ public:
      * under them (reading time today), may be empty.
      */
     void ShowSleepScreen(const std::string& extra);
+    /** The cover shrunk for the library grid (w == 0 if the book has none). */
+    Thumbnail MakeThumbnail(int max_w, int max_h) const;
 
     /** Start showing `book` at its saved position (the book must outlive the view). */
     void Open(const TxtBook* book);
