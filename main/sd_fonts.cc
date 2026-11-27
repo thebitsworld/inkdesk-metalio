@@ -34,19 +34,23 @@ SdFonts& SdFonts::Get() {
     return instance;
 }
 
-void SdFonts::Scan() {
-    entries_.clear();
-    families_.clear();
-    ttf_.clear();
-    DIR* d = opendir(INKDESK_FONT_DIR);
+void SdFonts::ScanDir(const std::string& dir, int depth) {
+    DIR* d = opendir(dir.c_str());
     if (d == nullptr) return;
     while (dirent* e = readdir(d)) {
         const std::string name = e->d_name;
+        if (name.empty() || name[0] == '.') continue; // ".", "..", ".cache" and hidden files
+        const std::string full = dir + "/" + name;
+        struct stat st = {};
+        if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            if (depth < 3) ScanDir(full, depth + 1);
+            continue;
+        }
         std::string ttf_family;
         int style = 0;
         if (ParseTtfName(name, &ttf_family, &style)) { // a .ttf/.otf style of a family
             TtfFamily& fam = ttf_[ttf_family];
-            if (fam.path[style].empty()) fam.path[style] = std::string(INKDESK_FONT_DIR) + "/" + name;
+            if (fam.path[style].empty()) fam.path[style] = full;
             continue;
         }
         // <Name>_<size>.cpfont
@@ -56,12 +60,19 @@ void SdFonts::Scan() {
         if (us == std::string::npos || us == 0) continue;
         const int size = atoi(stem.c_str() + us + 1);
         if (size < 6 || size > 72) continue;
-        entries_.push_back({stem.substr(0, us), size, std::string(INKDESK_FONT_DIR) + "/" + name});
+        entries_.push_back({stem.substr(0, us), size, full});
         if (std::find(families_.begin(), families_.end(), entries_.back().family) == families_.end()) {
             families_.push_back(entries_.back().family);
         }
     }
     closedir(d);
+}
+
+void SdFonts::Scan() {
+    entries_.clear();
+    families_.clear();
+    ttf_.clear();
+    ScanDir(INKDESK_FONT_DIR, 0); // the folder and its subfolders (a family per folder is fine)
     for (auto& [family, files] : ttf_) {
         if (files.path[0].empty()) { // no regular: the first style there is stands in
             for (int s = 1; s < 4 && files.path[0].empty(); ++s) files.path[0] = files.path[s];

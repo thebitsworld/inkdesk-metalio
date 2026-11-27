@@ -1,6 +1,6 @@
 #pragma once
 
-// Reading fonts from the card. TrueType/OpenType families (.ttf/.otf, one
+// Reading fonts from the card (/sd/fonts and its subfolders). TrueType/OpenType families (.ttf/.otf, one
 // file per style: "Name-Regular.ttf", "Name-Bold.ttf", "Name-Italic.ttf",
 // "Name-BoldItalic.ttf") are turned into .cpfont files for each size when
 // first used (ttf_font.h) and kept in /sd/fonts/.cache.
@@ -70,4 +70,5 @@ private:
     File body_, heading_;
     /** The cached .cpfont of a .ttf family at `size`, built if missing; empty on failure. */
     std::string TtfSize(const std::string& family, int size);
+    void ScanDir(const std::string& dir, int depth);
 };

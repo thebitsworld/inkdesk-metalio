@@ -1487,6 +1487,8 @@ private:
         usb_.Stop();
         sd_ok_ = metalio_sd_mounted();
         library_.Scan(sd_ok_); // the PC may have added or removed books
+        SdFonts::Get().Scan(); // fonts or dictionaries too
+        dict_.Scan();
         mode_ = Mode::Library;
         library_.Show();
     }
