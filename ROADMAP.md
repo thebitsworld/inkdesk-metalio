@@ -596,6 +596,30 @@ and table of contents (touch the middle of a page); USB drive mode
      backup only if a way back is wanted.
    - Left from the list: per-book overrides, library filters, MOBI/AZW3
      (sample files needed), the space-only paragraphs above.
+15. Device session, 28 November 2026 (owner testing, live serial log).
+   - Owner checked OK: reading, footer, reading settings, Wi-Fi join and
+     NTP clock, KOSync manual sync (pulled CrossInk X4 Pro's place and
+     jumped there; binary document ids match CrossInk), TTF fonts.
+   - Fixed: Wi-Fi never joined (04a3dc3): JoinNetwork took the SSID by
+     reference to wifi_password_for_ and cleared it first (empty SSID,
+     ESP_ERR_WIFI_SSID). Joining now logs driver errors and disconnect
+     reasons and shows why it failed.
+   - Fixed: KOSync "cannot reach the server" (3afccc4): the router's DNS
+     (172.29.225.96) timed out for sync.crosspointreader.com (a CNAME to
+     railway.app). Public DNS backs the router up, HTTP looks up IPv4 only,
+     each request logs its DNS time (first lookup ~9 s, then cached).
+   - KOSync: default server https://sync.crosspointreader.com (CrossPoint,
+     xteink-pokemon-game); Settings rows "Đồng bộ KOReader" and "Thư viện
+     mạng"; options (c78dada): matching binary/file name, ask or take the
+     further place, automatic sync. The owner does not want automatic sync
+     (keep it off by default).
+   - Library covers straight from the EPUB without opening it (28de604).
+   - .ttf/.otf fonts from /sd/fonts and its subfolders (ddaa163, 55c7cf7),
+     built per size into /sd/fonts/.cache with stb_truetype; no kerning.
+   - Not yet tried on the device: OPDS (Gutenberg), web installer,
+     dictionary (no StarDict files yet), sending books over Wi-Fi.
+   - tools/flash/readlog.py <port> 0 <file> streams the log to the file until
+     stopped; stop it before flashing.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
