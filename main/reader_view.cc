@@ -2,6 +2,7 @@
 
 #include "battery_icon.h"
 #include "fonts.h"
+#include "sd_fonts.h"
 #include "metalio_rtc.h"
 
 #include <algorithm>
@@ -121,7 +122,9 @@ ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
 }
 
 void ReaderView::SetLayout(const ReaderLayout& layout) {
-    const ReaderFontSet& fonts = ReaderFonts(layout.family, layout.font_size);
+    ReaderFontSet card_fonts;
+    const bool from_card = !layout.font_name.empty() && SdFonts::Get().Load(layout.font_name, layout.font_size, &card_fonts);
+    const ReaderFontSet& fonts = from_card ? card_fonts : ReaderFonts(layout.family, layout.font_size);
     body_.SetFonts(fonts.regular, fonts.heading);
     body_.SetStyleFonts(fonts.italic, fonts.bold, fonts.bold_italic);
     const int line = fonts.regular->advanceY;
@@ -395,8 +398,10 @@ void ReaderView::DrawMenu(unsigned pct) {
         const char* label = s == Setting::kAlign ? "Căn lề" : s == Setting::kIndent ? "Thụt dòng" : cfg.Label(s);
         const std::string l = EllipsizeLine(ui_, label, cell - 4);
         ui_.DrawLine(l.c_str(), x + (cell - ui_.MeasureLine(l.c_str())) / 2, kMenuToggleTop + 46);
-        const char* v = cfg.ValueText(s);
-        ui_.DrawLine(v, x + (cell - ui_.MeasureLine(v)) / 2, kMenuToggleTop + 92);
+        const std::string v = s == Setting::kFontFamily && !cfg.FontName().empty()
+                                  ? EllipsizeLine(ui_, cfg.FontName(), cell - 12)
+                                  : std::string(cfg.ValueText(s));
+        ui_.DrawLine(v.c_str(), x + (cell - ui_.MeasureLine(v.c_str())) / 2, kMenuToggleTop + 92);
     }
 }
 
@@ -593,6 +598,23 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         const Setting s = kStepRows[(y - kMenuStepTop) / kMenuRowH];
         if (x >= kPlusX - 16) changed = cfg.Step(s, +1);
         else if (x >= kMinusX - 24 && x < kMinusX + kStepBoxW + 8) changed = cfg.Step(s, -1);
+    } else if (y >= kMenuToggleTop && kToggles[col] == Setting::kFontFamily) {
+        // Bitter -> Lexend -> each family on the card -> Bitter.
+        const std::vector<std::string>& card = SdFonts::Get().Families();
+        const auto at = std::find(card.begin(), card.end(), cfg.FontName());
+        if (!cfg.FontName().empty() && at != card.end() && at + 1 != card.end()) {
+            cfg.SetFontName(*(at + 1));
+        } else if (!cfg.FontName().empty()) { // the last card family (or one gone): back to Bitter
+            cfg.SetFontName("");
+            while (cfg.Index(Setting::kFontFamily) != 0) cfg.Cycle(Setting::kFontFamily);
+        } else if (cfg.Index(Setting::kFontFamily) == 0) {
+            cfg.Cycle(Setting::kFontFamily); // Lexend
+        } else if (!card.empty()) {
+            cfg.SetFontName(card.front());
+        } else {
+            cfg.Cycle(Setting::kFontFamily); // back to Bitter
+        }
+        changed = true;
     } else if (y >= kMenuToggleTop) {
         cfg.Cycle(kToggles[col]);
         changed = true;

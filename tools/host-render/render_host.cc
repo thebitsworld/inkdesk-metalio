@@ -22,6 +22,7 @@
 #include "settings_view.h"
 #include "book_search.h"
 #include "clock_view.h"
+#include "sd_fonts.h"
 #include "toc_view.h"
 #include "dictionary.h"
 #include "reading_stats.h"
@@ -91,6 +92,7 @@ static std::string NoteTest(const std::string& quote, const char* keys, const st
 
 // --reader: ReaderView as on the device (menu, layout settings, jumps).
 static int ReaderTest(const TxtBook& book, const char* steps, const std::string& out) {
+  SdFonts::Get().Scan(); // <outdir>/fonts
   ReaderView reader;
   Bookmarks bookmarks;
   bookmarks.Load(book.Path(), &book);

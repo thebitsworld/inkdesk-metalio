@@ -26,6 +26,7 @@
 #include "bookmarks.h"
 #include "book_search.h"
 #include "clock_view.h"
+#include "sd_fonts.h"
 #include "dictionary.h"
 #include "reading_stats.h"
 #include "stats_view.h"
@@ -229,6 +230,8 @@ public:
         if (sd_ok_) {
             stats_.Load();
             dict_.Scan();
+            SdFonts::Get().Scan();
+            reader_.SetLayout(Settings::Get().Layout()); // a reading font on the card needs the card
         }
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();

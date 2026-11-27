@@ -4,6 +4,7 @@
 // into a short list of choices; tapping a row cycles to the next one.
 
 #include <cstdint>
+#include <string>
 
 #include "frontlight.h"
 
@@ -41,6 +42,7 @@ struct ReaderLayout {
     bool indent;       // first-line indent
     int paragraph_gap; // pixels after a paragraph
     int family;        // 0 Bitter (serif), 1 Lexend Deca (sans)
+    std::string font_name; // a family from the card (SdFonts); wins over `family` when set
     bool operator==(const ReaderLayout&) const = default;
 };
 
@@ -76,6 +78,9 @@ public:
     int CleanEvery() const; // 0: never
     ReaderLayout Layout() const;
     int DailyGoalSeconds() const; // 0: none
+    /** Reading font from the card ("" = the built-in `kFontFamily`), saved. */
+    const std::string& FontName() const { return font_name_; }
+    void SetFontName(const std::string& name);
 
 private:
     Settings();
@@ -84,4 +89,5 @@ private:
     int index_[static_cast<int>(Setting::kCount)];
     int light_level_ = -1;  // -1: from the kLightLevel choice
     int light_warmth_ = -1; // -1: from the kLightColor choice
+    std::string font_name_;
 };

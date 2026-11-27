@@ -102,6 +102,9 @@ void Settings::Load() {
     uint8_t v = 0;
     if (nvs_get_u8(h, "lightpct", &v) == ESP_OK && v <= 100) light_level_ = v;
     if (nvs_get_u8(h, "warmth", &v) == ESP_OK && v <= 100) light_warmth_ = v;
+    char name[64];
+    size_t len = sizeof(name);
+    if (nvs_get_str(h, "fontname", name, &len) == ESP_OK) font_name_ = name;
     nvs_close(h);
 }
 
@@ -128,6 +131,15 @@ void Settings::SetLightWarmth(int percent) {
     SaveU8("warmth", light_warmth_);
 }
 
+void Settings::SetFontName(const std::string& name) {
+    font_name_ = name.substr(0, 60);
+    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "fontname", font_name_.c_str());
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 void Settings::SaveU8(const char* key, int value) {
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
@@ -148,7 +160,7 @@ bool Settings::Step(Setting s, int delta) {
 ReaderLayout Settings::Layout() const {
     return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
             Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)],
-            Index(Setting::kFontFamily)};
+            Index(Setting::kFontFamily), font_name_};
 }
 
 int Settings::DailyGoalSeconds() const {
