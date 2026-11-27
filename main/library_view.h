@@ -26,6 +26,8 @@ public:
     bool HitUsbButton(int x, int y) const;
     /** The "Cài đặt" (settings) button in the header. */
     bool HitSettingsButton(int x, int y) const;
+    /** The "Thống kê" (reading stats) button in the header. */
+    bool HitStatsButton(int x, int y) const;
 
 private:
     struct Entry {
@@ -41,4 +43,5 @@ private:
     int page_ = 0;
     int usb_x_ = 440; // left edges of the header buttons, set by Show
     int settings_x_ = 300;
+    int stats_x_ = 160;
 };

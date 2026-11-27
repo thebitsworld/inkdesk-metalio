@@ -25,6 +25,8 @@
 
 #include "bookmarks.h"
 #include "clock_view.h"
+#include "reading_stats.h"
+#include "stats_view.h"
 #include "metalio_rtc.h"
 #include "fonts.h"
 #include "highlights.h"
@@ -67,7 +69,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock };
+enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
@@ -222,6 +224,7 @@ public:
         Apply(Setting::kCleanEvery);
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
         sd_ok_ = MountSd();
+        if (sd_ok_) stats_.Load();
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();
         if (sd_ok_ && !last.empty() && OpenBook(last)) return;
@@ -275,6 +278,9 @@ public:
         case Mode::Library:
             if (library_.HitSettingsButton(p.start_x, p.start_y)) {
                 ShowSettings();
+            } else if (library_.HitStatsButton(p.start_x, p.start_y)) {
+                mode_ = Mode::Stats;
+                stats_view_.Show(stats_);
             } else if (library_.HitUsbButton(p.start_x, p.start_y)) {
                 StartUsb();
             } else if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
@@ -295,6 +301,14 @@ public:
             break;
         case Mode::Usb:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
+            break;
+        case Mode::Stats:
+            if (stats_view_.HitBack(p.start_x, p.start_y)) {
+                ShowLibrary();
+            } else if (stats_view_.HitGoal(p.start_x, p.start_y)) {
+                Settings::Get().Cycle(Setting::kDailyGoal);
+                stats_view_.Show(stats_);
+            }
             break;
         case Mode::Clock:
             switch (clock_.Touch(p.start_x, p.start_y)) {
@@ -526,6 +540,9 @@ public:
         case Mode::Clock:
             if (k == kBoot) ShowSettings(); // without saving
             break;
+        case Mode::Stats:
+            if (k == kBoot) ShowLibrary();
+            break;
         case Mode::Toc:
             if (k == kBoot) {
                 mode_ = Mode::Reader;
@@ -578,6 +595,26 @@ public:
 
     void Poll() {
         if (mode_ == Mode::Usb) usb_.Poll();
+        TrackReading();
+    }
+
+    // Reading time: activity while a book is on screen counts (ReadingStats);
+    // leaving the book pauses and saves.
+    void TrackReading() {
+        const bool reading = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights ||
+                             mode_ == Mode::NoteEdit;
+        if (!reading) {
+            if (was_reading_) stats_.Pause();
+            was_reading_ = false;
+            return;
+        }
+        if (!was_reading_) seen_turns_ = reader_.TurnCount();
+        was_reading_ = true;
+        for (; seen_turns_ < reader_.TurnCount(); ++seen_turns_) stats_.PageTurned();
+        if (last_activity_ != tracked_activity_) {
+            tracked_activity_ = last_activity_;
+            stats_.Active(last_activity_);
+        }
     }
 
 private:
@@ -682,18 +719,30 @@ private:
         case Mode::Clock:
             clock_.Show();
             break;
+        case Mode::Stats:
+            stats_view_.Show(stats_);
+            break;
         default:
             library_.Show();
             break;
         }
     }
 
-    // One more line on the sleep screen (reading stats once they exist).
-    std::string SleepExtraLine() const { return std::string(); }
+    // One more line on the sleep screen: today's reading (and the goal).
+    std::string SleepExtraLine() const {
+        const ReadingStats::Day today = stats_.Today();
+        if (today.date == 0) return std::string();
+        std::string line = "Hôm nay đọc " + ReadingStats::Minutes(today.seconds);
+        const int goal = Settings::Get().DailyGoalSeconds();
+        if (goal > 0) line += " / " + ReadingStats::Minutes(static_cast<uint32_t>(goal));
+        return line;
+    }
 
     void Standby() {
         constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
         ESP_LOGI(TAG, "idle: standby");
+        stats_.Pause(); // the time until now is saved; standby does not count
+        was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
         if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
             reader_.ShowSleepScreen(SleepExtraLine());
@@ -779,6 +828,11 @@ private:
     size_t note_begin_ = 0; // highlight whose note is being edited
     SettingsView settings_;
     ClockView clock_;
+    ReadingStats stats_;
+    StatsView stats_view_;
+    bool was_reading_ = false;
+    int seen_turns_ = 0;
+    int64_t tracked_activity_ = 0;
     UsbView usb_;
     TextPage ui_{UiFont()};
     bool light_on_ = false;

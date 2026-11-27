@@ -91,7 +91,7 @@ void LibraryView::Page(int delta) {
 void LibraryView::Show() {
     metalio_panel_clear();
     ui_.DrawLine("Thư viện", kMarginX, kHeaderBaseline);
-    // Header buttons: settings, and hand the card to a PC over USB.
+    // Header buttons: reading stats, settings, and hand the card to a PC over USB.
     auto button = [&](const char* label, int right) {
         const int w = ui_.MeasureLine(label) + 32;
         const int x = right - w;
@@ -100,8 +100,9 @@ void LibraryView::Show() {
         ui_.DrawLine(label, x + 16, kHeaderBaseline);
         return x;
     };
-    usb_x_ = button("Chép qua USB", METALIO_LOGICAL_W - kMarginX);
+    usb_x_ = button("USB", METALIO_LOGICAL_W - kMarginX);
     settings_x_ = button("Cài đặt", usb_x_ - 16);
+    stats_x_ = button("Thống kê", settings_x_ - 16);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     const int first = page_ * kRows;
@@ -145,6 +146,10 @@ void LibraryView::Show() {
 
 bool LibraryView::HitUsbButton(int x, int y) const {
     return x >= usb_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
+}
+
+bool LibraryView::HitStatsButton(int x, int y) const {
+    return x >= stats_x_ - 20 && x < settings_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
 }
 
 bool LibraryView::HitSettingsButton(int x, int y) const {

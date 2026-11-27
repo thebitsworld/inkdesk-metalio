@@ -27,6 +27,7 @@ enum class Setting : int {
     kIndent,
     kParagraphGap,
     kFontFamily,
+    kDailyGoal, // reading goal per day (the stats screen)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
@@ -74,6 +75,7 @@ public:
     void SetLightWarmth(int percent);
     int CleanEvery() const; // 0: never
     ReaderLayout Layout() const;
+    int DailyGoalSeconds() const; // 0: none
 
 private:
     Settings();

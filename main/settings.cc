@@ -50,6 +50,8 @@ constexpr const char* kGapTexts[] = {"Không", "Nhỏ", "Vừa", "Lớn"};
 constexpr int kGaps[] = {0, 10, 20, 32};
 constexpr const char* kFamilyTexts[] = {"Bitter", "Lexend"}; // serif, sans
 constexpr int kWarmthOf[] = {100, 0, 50}; // kColorTexts: warm, cool, both
+constexpr const char* kGoalTexts[] = {"Không", "15 phút", "30 phút", "45 phút", "60 phút"};
+constexpr int kGoalSeconds[] = {0, 15 * 60, 30 * 60, 45 * 60, 60 * 60};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -70,6 +72,7 @@ const Spec kSpecs[] = {
     SPEC("indent", "Thụt đầu dòng", 0, kIndentTexts),
     SPEC("paragap", "Cách đoạn", 1, kGapTexts),
     SPEC("family", "Kiểu chữ", 0, kFamilyTexts),
+    SPEC("goal", "Mục tiêu mỗi ngày", 2, kGoalTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -146,6 +149,10 @@ ReaderLayout Settings::Layout() const {
     return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
             Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)],
             Index(Setting::kFontFamily)};
+}
+
+int Settings::DailyGoalSeconds() const {
+    return kGoalSeconds[Index(Setting::kDailyGoal)];
 }
 
 void Settings::Save(int i) {

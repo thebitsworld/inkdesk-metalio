@@ -54,6 +54,8 @@ public:
     size_t Position() const;
     /** Last TOC entry at or before the page on screen, or nullptr. */
     const TocEntry* CurrentChapter() const;
+    /** Page turns since the view was made (reading stats count them). */
+    int TurnCount() const { return turns_; }
     /** A clean (flashing) refresh every `n` page turns; 0: never. */
     void SetCleanEvery(int n) { clean_every_ = n; }
 
