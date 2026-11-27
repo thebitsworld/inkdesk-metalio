@@ -22,6 +22,7 @@ model): a smart, multi-purpose Vietnamese e-reader (see [ROADMAP.md](ROADMAP.md)
 | `tools/flash/` | Windows scripts: `backup.ps1`, `flash.ps1`, `restore.ps1` |
 | `patches/esp-idf/` | Vendor SDMMC patch for ESP-IDF v6.1 (needed once SD is ported) |
 | `docs/vendor/` | Vendor notes kept for reference (power policy, Bluetooth audio protocol) |
+| `docs/REFERENCES.md` | What inkdesk takes from other e-reader firmware (CrossInk, CrossPoint, dpReader, DuoReader) |
 
 ## Vendor code as reference
 
