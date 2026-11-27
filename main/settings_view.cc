@@ -5,6 +5,7 @@
 #include "metalio_bsp.h"
 #include "metalio_rtc.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 
@@ -14,11 +15,26 @@ constexpr int kMarginX = 40;
 constexpr int kHeaderBaseline = 84;
 constexpr int kListTop = 130;
 constexpr int kRowH = 88; // label left, value framed on the right, one line
+constexpr int kRowsPerPage = 11;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
+// Rows: every device setting, then "Ngày giờ" (a screen of its own).
+constexpr int kRowCount = static_cast<int>(Setting::kDeviceCount) + 1;
+constexpr int kClockRow = kRowCount - 1;
 
 } // namespace
 
 SettingsView::SettingsView() : ui_(UiFont()) {}
+
+int SettingsView::PageCount() const {
+    return (kRowCount + kRowsPerPage - 1) / kRowsPerPage;
+}
+
+void SettingsView::Page(int delta) {
+    const int next = std::clamp(page_ + delta, 0, PageCount() - 1);
+    if (next == page_) return;
+    page_ = next;
+    Show();
+}
 
 void SettingsView::Show() {
     metalio_panel_clear();
@@ -32,11 +48,12 @@ void SettingsView::Show() {
     ui_.DrawLine(back, bx + 16, kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
     const Settings& s = Settings::Get();
-    // One row per device setting, then "Ngày giờ" (a screen of its own).
-    for (int i = 0; i <= static_cast<int>(Setting::kDeviceCount); ++i) {
-        const bool clock_row = i == static_cast<int>(Setting::kDeviceCount);
+    const int first = page_ * kRowsPerPage;
+    const int last = std::min(kRowCount, first + kRowsPerPage);
+    for (int i = first; i < last; ++i) {
+        const bool clock_row = i == kClockRow;
         const auto setting = static_cast<Setting>(clock_row ? 0 : i);
-        const int top = kListTop + i * kRowH;
+        const int top = kListTop + (i - first) * kRowH;
         const int base = top + kRowH / 2 + ui_.Ascender() / 2;
         ui_.DrawLine(clock_row ? "Ngày giờ" : s.Label(setting), kMarginX, base);
         char value[48];
@@ -63,26 +80,48 @@ void SettingsView::Show() {
         metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
     }
     metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, METALIO_LOGICAL_W - 2 * kMarginX, 1, 8);
-    ui_.DrawLine("Chạm một dòng để đổi", kMarginX, kFooterBaseline);
-    DrawBattery(ui_, METALIO_LOGICAL_W - kMarginX - 180, kFooterBaseline);
+    char footer[64];
+    if (PageCount() > 1) {
+        snprintf(footer, sizeof(footer), "Trang %d/%d · %s", page_ + 1, PageCount(),
+                 page_ + 1 < PageCount() ? "Tiếp ›" : "Về đầu ›");
+    } else {
+        snprintf(footer, sizeof(footer), "Chạm một dòng để đổi");
+    }
+    ui_.DrawLine(footer, kMarginX, kFooterBaseline);
+    DrawBattery(ui_, METALIO_LOGICAL_W - kMarginX - 150, kFooterBaseline);
     metalio_panel_refresh(METALIO_REFRESH_FULL);
 }
 
-Setting SettingsView::Hit(int x, int y) const {
-    if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return Setting::kCount;
+int SettingsView::RowAt(int x, int y) const {
+    if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return -1;
     const int row = (y - kListTop) / kRowH;
-    if (row >= static_cast<int>(Setting::kDeviceCount)) return Setting::kCount;
-    const auto s = static_cast<Setting>(row);
+    if (row >= kRowsPerPage) return -1;
+    const int i = page_ * kRowsPerPage + row;
+    return i < kRowCount ? i : -1;
+}
+
+Setting SettingsView::Hit(int x, int y) const {
+    const int i = RowAt(x, y);
+    if (i < 0 || i == kClockRow) return Setting::kCount;
+    const auto s = static_cast<Setting>(i);
     if (s == Setting::kBlackDepth && calibrated_vcom_ > 0) return Setting::kCount;
     return s;
 }
 
 bool SettingsView::HitClock(int x, int y) const {
-    if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return false;
-    return (y - kListTop) / kRowH == static_cast<int>(Setting::kDeviceCount);
+    return RowAt(x, y) == kClockRow;
 }
 
 bool SettingsView::HitBack(int x, int y) const {
     (void)x;
     return y < kListTop - 16; // the whole header band
+}
+
+bool SettingsView::HitNextPage(int x, int y) const {
+    return PageCount() > 1 && x < METALIO_LOGICAL_W - kMarginX - 160 && y >= kFooterBaseline - 60;
+}
+
+void SettingsView::NextPageWrapping() {
+    page_ = (page_ + 1) % PageCount();
+    Show();
 }

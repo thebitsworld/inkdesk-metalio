@@ -590,17 +590,7 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
             menu_open_ = false;
             return col == 1 ? MenuResult::OpenToc : MenuResult::OpenBookmarks;
         }
-        // Previous chapter: the start of this one, or of the one before when
-        // already there; next: the first chapter after the page.
-        const size_t pos = Position();
-        const TocEntry* target = nullptr;
-        for (const TocEntry& e : book_->Toc()) {
-            if (col == 3 && e.offset > pos && (target == nullptr || e.offset < target->offset)) target = &e;
-            if (col == 0 && e.offset < pos && (target == nullptr || e.offset > target->offset)) target = &e;
-        }
-        if (target == nullptr) return MenuResult::Stay;
-        Restart(target->offset);
-        Show(METALIO_REFRESH_GRAY);
+        StepChapter(col == 3 ? 1 : -1);
         return MenuResult::Stay;
     }
     bool changed = false;
@@ -634,6 +624,21 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         Show(METALIO_REFRESH_GRAY);
     }
     return MenuResult::Stay;
+}
+
+bool ReaderView::StepChapter(int dir) {
+    // Previous: the start of this chapter, or of the one before when already
+    // there; next: the first chapter after the page.
+    const size_t pos = Position();
+    const TocEntry* target = nullptr;
+    for (const TocEntry& e : book_->Toc()) {
+        if (dir > 0 && e.offset > pos && (target == nullptr || e.offset < target->offset)) target = &e;
+        if (dir < 0 && e.offset < pos && (target == nullptr || e.offset > target->offset)) target = &e;
+    }
+    if (target == nullptr) return false;
+    Restart(target->offset);
+    Show(METALIO_REFRESH_GRAY);
+    return true;
 }
 
 void ReaderView::Turn(int delta) {

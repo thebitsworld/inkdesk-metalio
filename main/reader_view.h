@@ -51,6 +51,8 @@ public:
     void Show(metalio_refresh_t refresh);
     void Turn(int delta);
 
+    /** The start of the next (dir > 0) or this/previous chapter (dir < 0); false if none. */
+    bool StepChapter(int dir);
     /** Start a new page at a byte offset (table of contents). */
     void JumpTo(size_t offset);
     /** Start a new page at the paragraph holding `offset` (a search result). */

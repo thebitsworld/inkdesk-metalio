@@ -1,7 +1,8 @@
 #pragma once
 
-// Settings screen: one row per setting (label, current choice). Touch a row
-// to switch to its next choice; touch the header ("Quay lại") or press BOOT
+// Settings screen: one row per setting (label, current choice), eleven a
+// page, then "Ngày giờ". Touch a row to switch to its next choice; Vol+/Vol-
+// or the footer page through; touch the header ("Quay lại") or press BOOT
 // to go back.
 
 #include "settings.h"
@@ -12,15 +13,23 @@ public:
     SettingsView();
 
     void Show();
+    void Page(int delta);
     /** Row under a logical touch point, or Setting::kCount if none. */
     Setting Hit(int x, int y) const;
     bool HitBack(int x, int y) const;
-    /** The last row, "Ngày giờ" (opens the clock setting). */
+    /** The "Ngày giờ" row (opens the clock setting). */
     bool HitClock(int x, int y) const;
+    /** The footer's page link; NextPageWrapping goes on (back to the first after the last). */
+    bool HitNextPage(int x, int y) const;
+    void NextPageWrapping();
     /** VCOM read from the unit (mV) or 0: the black depth row is then fixed. */
     void SetCalibratedVcom(int mv) { calibrated_vcom_ = mv; }
 
 private:
+    int PageCount() const;
+    int RowAt(int x, int y) const; // index over all rows, -1 outside
+
     TextPage ui_;
     int calibrated_vcom_ = 0;
+    int page_ = 0;
 };

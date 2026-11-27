@@ -19,6 +19,10 @@ enum class Setting : int {
     kFooterRight,   // reading footer: right end
     kFooterBar,     // reading footer: progress line of the book or the chapter
     kSleepScreen,   // what standby shows: the book's cover or the page
+    kKeyDirection,  // which volume key turns forward in a book
+    kKeyHold,       // holding a volume key in a book: next/previous chapter, or nothing
+    kLightOnAt,     // frontlight on at this hour (needs the clock)
+    kLightOffAt,    // frontlight off at this hour
     // Reading layout (the reader menu; not on the settings screen). Global,
     // as in dpReader 1.4.4+: every book uses the same.
     kFontSize,
@@ -79,6 +83,9 @@ public:
     int CleanEvery() const; // 0: never
     ReaderLayout Layout() const;
     int DailyGoalSeconds() const; // 0: none
+    /** Hour the light goes on / off by itself, or -1. */
+    int LightOnHour() const;
+    int LightOffHour() const;
     /** Reading font from the card ("" = the built-in `kFontFamily`), saved. */
     const std::string& FontName() const { return font_name_; }
     void SetFontName(const std::string& name);

@@ -306,6 +306,8 @@ public:
         case Mode::Settings:
             if (settings_.HitBack(p.start_x, p.start_y)) {
                 ShowLibrary();
+            } else if (settings_.HitNextPage(p.start_x, p.start_y)) {
+                settings_.NextPageWrapping();
             } else if (settings_.HitClock(p.start_x, p.start_y)) {
                 mode_ = Mode::Clock;
                 clock_.Open();
@@ -593,6 +595,46 @@ public:
         metalio_panel_refresh_area(METALIO_REFRESH_FAST, p.x - r, p.y - r, 2 * r, 2 * r);
     }
 
+    // +1 forward / -1 back for a volume key in a book ("Phím âm lượng").
+    static int KeyDirection(int k) {
+        const int forward = k == kVolDown ? 1 : -1;
+        return Settings::Get().Index(Setting::kKeyDirection) == 0 ? forward : -forward;
+    }
+
+    /** Volume keys in a book act on release, so that holding them can step chapters. */
+    bool WantsKeyHold() const {
+        return mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen() &&
+               Settings::Get().Index(Setting::kKeyHold) == 0;
+    }
+
+    /** A volume key held in a book: the next or previous chapter. */
+    void OnKeyLong(int k) {
+        if (mode_ != Mode::Reader) return;
+        MetalioVibe_Pulse();
+        reader_.StepChapter(KeyDirection(k));
+    }
+
+    // The light schedule ("Tự bật/tắt đèn lúc"): checked once a minute, acts
+    // at the hour only, so a light switched by hand stays until the next one.
+    void CheckLightSchedule() {
+        if (!MetalioRtc_TimeValid()) return;
+        const time_t now = time(nullptr);
+        struct tm local = {};
+        localtime_r(&now, &local);
+        const int minute = local.tm_hour * 60 + local.tm_min;
+        if (minute == last_schedule_minute_) return;
+        last_schedule_minute_ = minute;
+        if (local.tm_min != 0) return;
+        const Settings& cfg = Settings::Get();
+        if (local.tm_hour == cfg.LightOnHour() && !light_on_) {
+            ESP_LOGI(TAG, "light schedule: on");
+            ToggleLight();
+        } else if (local.tm_hour == cfg.LightOffHour() && light_on_) {
+            ESP_LOGI(TAG, "light schedule: off");
+            ToggleLight();
+        }
+    }
+
     void OnKey(int k) {
         switch (mode_) {
         case Mode::Library:
@@ -614,7 +656,7 @@ public:
             } else if (k == kBoot) {
                 ShowLibrary();
             } else {
-                reader_.Turn(k == kVolDown ? 1 : -1);
+                reader_.Turn(KeyDirection(k));
             }
             break;
         case Mode::Usb:
@@ -622,6 +664,7 @@ public:
             break;
         case Mode::Settings:
             if (k == kBoot) ShowLibrary();
+            else settings_.Page(k == kVolDown ? 1 : -1);
             break;
         case Mode::Clock:
             if (k == kBoot) ShowSettings(); // without saving
@@ -682,6 +725,7 @@ public:
     void Poll() {
         if (mode_ == Mode::Usb) usb_.Poll();
         TrackReading();
+        CheckLightSchedule();
     }
 
     // Reading time: activity while a book is on screen counts (ReadingStats);
@@ -928,6 +972,7 @@ private:
     bool was_reading_ = false;
     int seen_turns_ = 0;
     int64_t tracked_activity_ = 0;
+    int last_schedule_minute_ = -1;
     UsbView usb_;
     TextPage ui_{UiFont()};
     bool light_on_ = false;
@@ -963,6 +1008,9 @@ extern "C" void app_main(void) {
     app.Start();
 
     bool was_down[4] = {};
+    bool held_keys[4] = {}, key_long_fired[4] = {}; // volume keys acting on release (App::WantsKeyHold)
+    int64_t key_down_at[4] = {};
+    constexpr int64_t kKeyLongUs = 500 * 1000; // dpReader: long press 500 ms
     int64_t last_status = 0;
     while (true) {
         metalio_touch_point_t p;
@@ -1009,9 +1057,22 @@ extern "C" void app_main(void) {
         MetalioKeys_TakeEdge();
         for (int k = 0; k < 3; ++k) { // the power key is handled through its click latch below
             const bool down = MetalioKeys_IsDown(k);
+            const int64_t now = esp_timer_get_time();
             if (down && !was_down[k]) {
                 app.NoteActivity();
-                app.OnKey(k);
+                // In a book the volume keys act on release (a hold steps a
+                // chapter, dpReader-style); elsewhere at once.
+                held_keys[k] = k != kBoot && app.WantsKeyHold();
+                key_down_at[k] = now;
+                key_long_fired[k] = false;
+                if (!held_keys[k]) app.OnKey(k);
+            } else if (down && held_keys[k] && !key_long_fired[k] && now - key_down_at[k] >= kKeyLongUs) {
+                key_long_fired[k] = true;
+                app.NoteActivity();
+                app.OnKeyLong(k);
+            } else if (!down && was_down[k] && held_keys[k]) {
+                held_keys[k] = false;
+                if (!key_long_fired[k]) app.OnKey(k);
             }
             was_down[k] = down;
         }

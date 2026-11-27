@@ -36,6 +36,15 @@ constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin",
 constexpr const char* kFooterRightTexts[] = {"Tên chương", "Tên sách", "Trang còn lại", "Không"};
 constexpr const char* kFooterBarTexts[] = {"Cả sách", "Chương", "Không"};
 constexpr const char* kSleepTexts[] = {"Bìa sách", "Trang đang đọc"};
+// Keys (dpReader lets each key have a short and a long action; here the
+// two volume keys turn pages and, held, chapters).
+constexpr const char* kKeyDirTexts[] = {"Xuống: trang sau", "Lên: trang sau"};
+constexpr const char* kKeyHoldTexts[] = {"Giữ: sang chương", "Giữ: không làm gì"};
+// Light schedule (dpReader has one per channel; one on and one off hour here).
+constexpr const char* kLightOnTexts[] = {"Không", "17:00", "18:00", "19:00", "20:00"};
+constexpr int kLightOnHours[] = {-1, 17, 18, 19, 20};
+constexpr const char* kLightOffTexts[] = {"Không", "21:00", "22:00", "23:00", "0:00"};
+constexpr int kLightOffHours[] = {-1, 21, 22, 23, 0};
 // Reading layout. Defaults keep the look before these settings existed
 // (Bitter 14, 40 px margins, justified, indented).
 constexpr const char* kSizeTexts[] = {"12", "14", "16", "18", "20"};
@@ -66,6 +75,10 @@ const Spec kSpecs[] = {
     SPEC("footright", "Chân trang bên phải", 0, kFooterRightTexts),
     SPEC("footbar", "Vạch tiến độ", 0, kFooterBarTexts),
     SPEC("sleep", "Khi nghỉ hiện", 0, kSleepTexts),
+    SPEC("keydir", "Phím âm lượng", 0, kKeyDirTexts),
+    SPEC("keyhold", "Giữ phím âm lượng", 0, kKeyHoldTexts),
+    SPEC("lighton", "Tự bật đèn lúc", 0, kLightOnTexts),
+    SPEC("lightoff", "Tự tắt đèn lúc", 0, kLightOffTexts),
     SPEC("fontsize", "Cỡ chữ", 1, kSizeTexts),
     SPEC("spacing", "Giãn dòng", 2, kSpacingTexts),
     SPEC("margin", "Lề", 2, kMarginTexts),
@@ -163,6 +176,14 @@ ReaderLayout Settings::Layout() const {
     return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
             Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)],
             Index(Setting::kFontFamily), font_name_};
+}
+
+int Settings::LightOnHour() const {
+    return kLightOnHours[Index(Setting::kLightOnAt)];
+}
+
+int Settings::LightOffHour() const {
+    return kLightOffHours[Index(Setting::kLightOffAt)];
 }
 
 int Settings::DailyGoalSeconds() const {
