@@ -27,9 +27,6 @@ constexpr int kBarTop = kKbTop - 12 - kBarH;
 constexpr int kTextBottom = kBarTop - 12;
 constexpr TextBox kTextBox = {kMarginX + 16, kTextTop + 20, kW - 2 * kMarginX - 32, kTextBottom - kTextTop - 40};
 constexpr int kGrayEvery = 20; // fast updates of the text box before a gray one clears the ghosts
-// Keyboard touch x correction (see ApplyTouch), per mille.
-constexpr int kTouchScaleXPermille = 975;
-
 // Special keys (characters are typed as their code point).
 constexpr uint32_t kKeyShift = 1, kKeyBack = 2, kKeyLayer = 3, kKeyMore = 5;
 
@@ -212,7 +209,7 @@ void NoteEditor::NextLayerKeyCenter(int* x, int* y) const {
 
 std::string NoteEditor::SuggestionAt(int slot, int* x, int* y) const {
     const int cell = kW / kSuggestions;
-    *x = (slot * cell + cell / 2) * 1000 / kTouchScaleXPermille; // ApplyTouch scales x back
+    *x = slot * cell + cell / 2;
     *y = kBarTop + kBarH / 2;
     return slot < suggestion_count_ ? suggestions_[slot] : std::string();
 }
@@ -309,11 +306,9 @@ NoteEditor::Result NoteEditor::Touch(int x, int y) {
 NoteEditor::Result NoteEditor::ApplyTouch(int x, int y) {
     if (y < kHeaderBottom + 8) return x < kW / 2 ? Result::Cancel : Result::Save;
     if (y < kBarTop) return Result::None;
-    // Typing tests on the owner's unit: touches land right of the key aimed
-    // at by about 5 % of x (a: -2 px, h: +20, m: +30), so near the right edge
-    // one key too far ("m" typed "Xoá"). Scaling x by 0.95 felt too much to
-    // the owner once suggestions fixed the slips: now half of it (2.5 %).
-    x = x * kTouchScaleXPermille / 1000;
+    // No x correction: scaling x by 0.95, then 0.975 (from a typing test
+    // where touches landed right of the key, m +30 px) turned x into z on
+    // the owner's unit; the suggestion bar fixes slips instead.
     if (y < kKbTop - 4) { // the suggestion bar: the word as shown there replaces the one typed
         const int slot = std::min(kSuggestions - 1, std::max(0, x * kSuggestions / kW));
         ESP_LOGD(TAG, "press %d,%d -> suggestion %d", x, y, slot);
