@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <sys/stat.h>
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -36,11 +37,19 @@ SdFonts& SdFonts::Get() {
 void SdFonts::Scan() {
     entries_.clear();
     families_.clear();
+    ttf_.clear();
     DIR* d = opendir(INKDESK_FONT_DIR);
     if (d == nullptr) return;
     while (dirent* e = readdir(d)) {
-        // <Name>_<size>.cpfont
         const std::string name = e->d_name;
+        std::string ttf_family;
+        int style = 0;
+        if (ParseTtfName(name, &ttf_family, &style)) { // a .ttf/.otf style of a family
+            TtfFamily& fam = ttf_[ttf_family];
+            if (fam.path[style].empty()) fam.path[style] = std::string(INKDESK_FONT_DIR) + "/" + name;
+            continue;
+        }
+        // <Name>_<size>.cpfont
         if (name.size() < 10 || name.compare(name.size() - 7, 7, ".cpfont") != 0) continue;
         const std::string stem = name.substr(0, name.size() - 7);
         const size_t us = stem.rfind('_');
@@ -53,6 +62,12 @@ void SdFonts::Scan() {
         }
     }
     closedir(d);
+    for (auto& [family, files] : ttf_) {
+        if (files.path[0].empty()) { // no regular: the first style there is stands in
+            for (int s = 1; s < 4 && files.path[0].empty(); ++s) files.path[0] = files.path[s];
+        }
+        if (std::find(families_.begin(), families_.end(), family) == families_.end()) families_.push_back(family);
+    }
     std::sort(families_.begin(), families_.end());
     std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) {
         return a.family != b.family ? a.family < b.family : a.size < b.size;
@@ -170,7 +185,51 @@ const EpdFontData* SdFonts::File::Style(int id) const {
     return nullptr;
 }
 
+std::string SdFonts::TtfSize(const std::string& family, int size) {
+    const auto it = ttf_.find(family);
+    if (it == ttf_.end()) return {};
+    // The cache name changes with the files' sizes (a replaced font is built again).
+    unsigned long stamp = 0;
+    for (const std::string& p : it->second.path) {
+        struct stat st = {};
+        if (!p.empty() && stat(p.c_str(), &st) == 0) stamp = stamp * 31 + static_cast<unsigned long>(st.st_size);
+    }
+    const std::string dir = std::string(INKDESK_FONT_DIR) + "/.cache";
+    mkdir(dir.c_str(), 0775);
+    char name[64];
+    snprintf(name, sizeof(name), "_%d-%08lx.cpfont", size, stamp & 0xFFFFFFFFul);
+    const std::string path = dir + "/" + family + name;
+    struct stat st = {};
+    if (stat(path.c_str(), &st) == 0 && st.st_size > 0) return path;
+    if (busy_) busy_("Đang dựng phông " + family + " cỡ " + std::to_string(size) + "…");
+    std::string error;
+    if (!TtfToCpfont(it->second, size, path, &error)) {
+        ESP_LOGW(TAG, "%s %d: %s", family.c_str(), size, error.c_str());
+        return {};
+    }
+    return path;
+}
+
 bool SdFonts::Load(const std::string& family, int size, ReaderFontSet* out) {
+    if (ttf_.count(family) != 0 &&
+        std::none_of(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.family == family; })) {
+        // A .ttf family: this size, and the next size up (two points) for headings.
+        const int64_t t0 = esp_timer_get_time();
+        const std::string body = TtfSize(family, size);
+        if (body.empty() || !body_.Open(body)) return false;
+        const std::string head = TtfSize(family, size + 2);
+        const bool own_heading = !head.empty() && heading_.Open(head);
+        if (!own_heading) heading_.Close();
+        out->size = size;
+        out->regular = body_.Style(0);
+        out->bold = body_.Style(1);
+        out->italic = body_.Style(2);
+        out->bold_italic = body_.Style(3);
+        out->heading = own_heading ? heading_.Style(1) : out->bold;
+        ESP_LOGI(TAG, "%s %d pt (.ttf) in %lld ms", family.c_str(), size,
+                 static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+        return out->regular != nullptr;
+    }
     // The nearest size of the family, and the next one up for headings.
     const Entry* best = nullptr;
     const Entry* up = nullptr;

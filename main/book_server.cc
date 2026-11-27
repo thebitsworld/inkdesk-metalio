@@ -55,8 +55,8 @@ bool IsBookName(const std::string& name) {
         const size_t n = strlen(e);
         return lower.size() > n && lower.compare(lower.size() - n, n, e) == 0;
     };
-    return ends(".epub") || ends(".txt") || ends(".cpfont") || ends(".ifo") || ends(".idx") || ends(".dict") ||
-           ends(".dz");
+    return ends(".epub") || ends(".txt") || ends(".cpfont") || ends(".ttf") || ends(".otf") || ends(".ifo") ||
+           ends(".idx") || ends(".dict") || ends(".dz");
 }
 
 // Fonts and dictionaries go to their own folders; books to /sd/books.
@@ -64,6 +64,9 @@ std::string FolderFor(const std::string& name) {
     std::string lower = name;
     for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     if (lower.size() > 7 && lower.compare(lower.size() - 7, 7, ".cpfont") == 0) return std::string(METALIO_SD_MOUNT) + "/fonts";
+    if (lower.size() > 4 && (lower.compare(lower.size() - 4, 4, ".ttf") == 0 || lower.compare(lower.size() - 4, 4, ".otf") == 0)) {
+        return std::string(METALIO_SD_MOUNT) + "/fonts";
+    }
     for (const char* e : {".ifo", ".idx", ".dict", ".dz"}) {
         const size_t n = strlen(e);
         if (lower.size() > n && lower.compare(lower.size() - n, n, e) == 0) return std::string(METALIO_SD_MOUNT) + "/dict";
@@ -78,7 +81,7 @@ h1{font-size:22px}.box{border:2px dashed #888;border-radius:8px;padding:24px;tex
 button{font-size:16px;padding:8px 16px;margin-top:12px}li{margin:6px 0}
 .del{margin-left:8px;font-size:13px;padding:2px 8px}#log{white-space:pre-line;color:#333}</style></head>
 <body><h1>Gửi sách vào inkdesk</h1>
-<div class="box"><input type="file" id="f" multiple accept=".epub,.txt,.cpfont,.ifo,.idx,.dict,.dz">
+<div class="box"><input type="file" id="f" multiple accept=".epub,.txt,.cpfont,.ttf,.otf,.ifo,.idx,.dict,.dz">
 <br><button onclick="send()">Gửi</button><p id="log"></p></div>
 <p>Sách .epub, .txt vào thư mục books; phông .cpfont vào fonts; từ điển StarDict vào dict.</p>
 <h2>Sách trên máy</h2><ul id="books"></ul>

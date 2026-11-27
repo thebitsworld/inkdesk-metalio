@@ -242,6 +242,8 @@ public:
     void Start() {
         Settings::Get().Load();
         KoSync::Get().Load();
+        // Building a .ttf font size takes seconds: say so.
+        SdFonts::Get().SetBusyCallback([this](const std::string& m) { DrawBanner(m.c_str()); });
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read

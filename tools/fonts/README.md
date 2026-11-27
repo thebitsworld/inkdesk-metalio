@@ -1,5 +1,24 @@
 # Fonts
 
+## TrueType / OpenType from the card (easiest)
+
+Copy the font's files to `/sd/fonts` (over USB, or "Gửi sách" on the Wi-Fi
+screen), one file per style:
+
+    /sd/fonts/Literata-Regular.ttf
+    /sd/fonts/Literata-Bold.ttf
+    /sd/fonts/Literata-Italic.ttf
+    /sd/fonts/Literata-BoldItalic.ttf
+
+Only the regular file is needed; missing styles fall back to it. The family
+appears in the reader menu's "Kiểu chữ" (cycle past Bitter and Lexend). The
+first time a size is used the reader builds it (a few seconds, "Đang dựng
+phông …") into `/sd/fonts/.cache/<Family>_<size>-<stamp>.cpfont`; later it
+loads at once. Fonts up to 8 MB per file; Latin, Vietnamese and common
+punctuation are built, without kerning (main/ttf_font.cc).
+
+# Fonts
+
 ## Built-in fonts
 
 `make-reader-fonts.sh` regenerates the fonts compiled into the firmware
