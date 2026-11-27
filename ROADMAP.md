@@ -450,9 +450,7 @@ and table of contents (touch the middle of a page); USB drive mode
      bookmarks, a sans font (Lexend) for reading, per-book overrides
      (CrossInk), word/letter spacing, refresh-every setting in the menu.
 12. Edge light, bookmarks, sans font: done, owner checked on the device
-   (28 November 2026). **Next: the ideas at the end of item 11 (status bar
-   choices, per-book overrides, word/letter spacing, refresh setting in the
-   menu) or the open Phase 1 items; ask the owner.**
+   (28 November 2026).
    - Partitions (owner's choice): LittleFS 1.44 MB (0x170000, unused so
      far), the rest split over the two OTA slots, 0x730000 (7.2 MB) each:
      app 2.7 MB, 64 % free. The -Full flash erased NVS (settings, reading
@@ -476,6 +474,30 @@ and table of contents (touch the middle of a page); USB drive mode
      cycle button in the menu. `make-reader-fonts.sh` takes FAMILY/PREFIX.
      App 2.7 MB (35 % of the old 4 MB slot; see the partitions below).
    - Host: `--reader` steps also take `mark`.
+13. Working alone through docs/REFERENCES.md "Worth taking next", in order
+   (owner's request, 28 November 2026: do them one by one, the owner tests
+   everything on the device afterwards; not flashed, not pushed). **Start
+   here next time: continue the list from the first item not marked done;
+   then flash (-Full not needed) and hand the owner a test list.**
+   - Done (built, host-rendered, committed, NOT tested on the device):
+     1. Footer choices (c447304): settings rows "Chân trang bên trái/phải",
+        "Vạch tiến độ"; pages left in the chapter are estimated from this
+        page's bytes.
+     2. Sleep screen with the cover (3f78257): "Khi nghỉ hiện". EPUB cache
+        v8 (the package's cover decoded into the image file, "cover" index
+        line; text unchanged): every EPUB is converted again on first open.
+     3. Clock set by hand (0658b1f): Settings › Ngày giờ, TZ ICT-7, RTC
+        written (BSP `MetalioRtc_SetSystemTime`); footer "Giờ và pin".
+     4. Reading stats + daily goal (ed54631): library "Thống kê", stats in
+        `<cache>/stats.txt`, sleep screen line. Needs the clock set.
+   - Next in the list: dictionary on a word hold (StarDict on the card),
+     fonts from the SD card, search in the book, MOBI/AZW3, library covers
+     and filters, Wi-Fi (send books, KOSync, OPDS), key mapping, light
+     schedule, web installer, per-book overrides, word/letter spacing.
+   - Device checks to hand the owner: the footer choices, the sleep screen
+     (cover, title frame for TXT), setting the clock and that it survives a
+     reset (RTC), the stats after some reading, the goal cycle, that EPUBs
+     re-convert once (cache v8) and keep their positions and bookmarks.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
