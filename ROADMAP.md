@@ -173,30 +173,64 @@ mean "read the vendor code, write our own".
    start?
 3. AI backend: xiaozhi.me (free, fast) or a self-hosted server?
 
-## Handover notes (state on 27 November 2026)
+## Handover notes (state on 27 November 2026, end of session)
 
-- Repo: `thebitsworld/inkdesk-metalio` (private). WSL clone
-  `~/inkdesk-metalio` in Ubuntu-26.04; remotes `origin` (ours) and
-  `upstream` (CloudZao, push disabled). Run git inside WSL.
-- The driver-only rewrite is on branch `rewrite/bsp`; tags
-  `vendor/v2.0.83` and `fork/vendor-tree-2.0.83` keep the vendor tree (local
-  until pushed).
-- Toolchain: ESP-IDF v6.1 at `~/esp/v6.1` with the vendor SDMMC patch.
-  `idf.py --preview set-target esp32s31` once, then `idf.py build`.
-- Device: runs dpReader 1.6.8 (flashed by the seller); no stock image. Its
-  partition table (app at `0x10000`, NVS at `0xfb0000`) differs from ours, so
-  the first inkdesk flash is `tools/flash/flash.ps1 -Full`, after
-  `backup.ps1`. Backed up and flashed on 27 November 2026 (see phase 0);
-  the device shows on Windows as COM7 (USB Serial/JTAG). Serial log:
-  `python -m serial.tools.miniterm COM7 115200`.
-- The panel runs at the default VCOM 1200 mV until reading it from the
-  Bluetooth chip is ported.
-- Reading spike: on boot the device shows a Vietnamese sample text; the same
-  pages render on the PC with `bash tools/host-render/render.sh`. EPDiy and
-  CrossInk both define `EpdGlyph`/`EpdFont`: keep `epdiy.h` out of app code
-  (`metalio_bsp.h` does not include it).
-- Research notes (FreeInk/CrossPoint status, kiikoread/dpReader, WeeOS binary
-  analysis): xteink-pokemon-game `docs/development/metalio-e-ink4-plus.md`
-  on branch `docs/metalio-plus-research-2026-11` (local, not pushed).
-- Downloaded third-party binaries for analysis only (do not commit):
-  `~/analysis/dpreader-1.6.8`, `~/analysis/weeos/`.
+**Where things are**
+- Code: WSL Ubuntu-26.04, `~/inkdesk-metalio` (Windows path
+  `\\wsl.localhost\Ubuntu-26.04\home\ubuntu\inkdesk-metalio`). Branch
+  `rewrite/bsp`, pushed to `origin` (github.com/thebitsworld/inkdesk-metalio,
+  private). `main` is still the old full vendor fork: merge `rewrite/bsp`
+  into `main` when the owner agrees. Run git inside WSL.
+- Tags `vendor/v2.0.83`, `fork/vendor-tree-2.0.83` (pushed) keep the vendor
+  tree for reference. Remote `upstream` = CloudZao (push disabled).
+- Build: `. ~/esp/v6.1/export.sh`, then `idf.py --preview set-target esp32s31`
+  once (only when `sdkconfig` is missing; delete it after changing
+  `sdkconfig.defaults`), then `idf.py build`.
+- Flash (Windows, device on **COM7**): `tools\flash\flash.ps1 -Port COM7`
+  (app only; `-Full` only when `partitions.csv` changes). Serial log: open
+  COM7 at 115200 without toggling DTR/RTS.
+- PC preview without the device: `bash tools/host-render/render.sh <book.txt|book.epub> [outdir] [toc-index]`.
+- Backup of the original flash (dpReader 1.6.8):
+  `C:\Users\VuTQ\metalio-backups\20261127-1125-dpreader.backup.bin`
+  (restore with `tools\flash\restore.ps1`). eFuses clean.
+
+**Working on the device** (owner checked): panel, touch, keys, frontlight
+(power key), gauge/charger, RTC (time not set: VL flag), accelerometer; SD
+at `/sd`; library of `.txt`/`.epub` in `/sd/books`; reader (Bitter 14,
+headings Bitter 16 bold, justified, position saved in NVS, last book
+reopened on boot, no ghosting); EPUB as text with cache in `/sd/.inkdesk/`
+and table of contents (touch the middle of a page); USB drive mode
+("Chép qua USB" in the library). Page turn: layout 75-150 ms + GL16 refresh
+~0.73 s; clean refresh every 8 turns ~1.55 s.
+
+**Known problems, in priority order**
+1. **Large EPUBs are cut short.** The whole book is held in PSRAM as one
+   string; a book needing more than about 11.5 MB of text is truncated (the
+   owner's "Trùng Sinh Chi Tặc Hành Thiên Hạ": 66 of 77 chapters, 0 TOC
+   entries, 23 s first conversion) and the truncated text is cached in
+   `/sd/.inkdesk/`. Fix: convert chapter by chapter straight to the cache
+   file on the SD card and let the reader load a window of text around the
+   position (positions stay byte offsets into the cache file); then bump
+   `kCacheVersion` in `main/txt_book.cc` so old caches are rebuilt. TXT
+   files are limited to 8 MB for the same reason.
+2. No standby/light sleep: the device never sleeps (battery). Vendor
+   sequence: `docs/vendor/power-policy.en.md`, `power_policy/*` and
+   `power_hw.cc` in tag `vendor/v2.0.83`; `s31_sleep` is already linked.
+3. VCOM is the default 1200 mV (per-unit value lives in the Bluetooth chip;
+   vendor `panel_vcom.cc` + `metalio_audio.cc` mode 1). Text looks fine.
+4. EPUB: no italics/bold runs, images, footnotes. No hyphenation.
+5. Battery level is polled by the app every 10 s (vendor monitor task not
+   ported). Diagnostic line still shown on the USB screen.
+
+**Gotchas learned this session**
+- EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not
+  include `epdiy.h` (`metalio_bsp.h` keeps it out).
+- Stale `gpio_hold` from another firmware can pin outputs (GPIO36 USB
+  switch was stuck high after dpReader): release holds before driving pins.
+- `FontDecompressor::prewarmCache` scans to the string's end and its 4 page
+  slots are never reused: pass one page window and `clearCache()` per page.
+- Exceptions are off: a failed `std::string` growth aborts; reserve large
+  buffers once and check `heap_caps_get_largest_free_block` first.
+- `wsl -- bash -lc '...'` from PowerShell eats `$var`: put loops in script files.
+- After USB drive mode the COM port can stay "not functioning" until the
+  owner taps Xong (and sometimes replugs).
