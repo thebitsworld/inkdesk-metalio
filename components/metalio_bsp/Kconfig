@@ -1,0 +1,18 @@
+menu "Metalio E-INK4 Plus BSP"
+
+config METALIO_BSP_TOUCH_UPGRADE
+    bool "Update the FT6336U touch firmware to V04 on boot"
+    default n
+    help
+        Vendor feature for the LT0470GF0430M 684x1216 FT6336U panel: checks
+        the chip and bootloader IDs and flashes the embedded supplier image
+        (display/firmware/ft6336u_v04_app.bin) unless the chip already runs
+        V04. Keep power connected during the update. Off by default in
+        inkdesk; enable only if touch misbehaves on an older touch firmware.
+
+# Name used by the vendor touch-upgrade source.
+config METALIO_TOUCH_UPGRADE_ON_BOOT
+    bool
+    default METALIO_BSP_TOUCH_UPGRADE
+
+endmenu

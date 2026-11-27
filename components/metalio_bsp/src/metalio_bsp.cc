@@ -1,0 +1,238 @@
+// inkdesk: board bring-up and panel refresh on top of the vendor drivers.
+// Sequence and refresh guards follow CloudZao v2.0.83
+// (metalio_e_ink4_plus_board.cc, display/epd_refresh.cc); the LVGL, cloud,
+// audio and standby parts are left out.
+
+#include "metalio_bsp.h"
+
+#include "bq27220_gauge.h"
+#include "config.h"
+#include "epd_board_metalio_eink4_plus.h"
+#include "epd_flash_guard.h"
+#include "frontlight.h"
+extern "C" {
+#include "lcd_driver.h" // vendor C header without extern "C" guards
+}
+#include "metalio_accel.h"
+#include "metalio_epd.h"
+#include "metalio_keys.h"
+#include "metalio_power.h"
+#include "metalio_rtc.h"
+#include "metalio_touch.h"
+#include "metalio_vibe.h"
+#include "my_waveform.h"
+#if CONFIG_METALIO_TOUCH_UPGRADE_ON_BOOT
+#include "metalio_touch_upgrade.h"
+#endif
+
+#include <algorithm>
+#include <mutex>
+
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#if CONFIG_PM_ENABLE
+#include <esp_pm.h>
+#endif
+
+#define TAG "MetalioBsp"
+
+namespace {
+
+constexpr int kTemperatureC = 25; // vendor passes a fixed 25 °C to every waveform
+
+metalio_bsp_status_t s_status = {};
+int s_vcom_mv = EPD_VCOM_MV;
+bool s_first_frame = true;
+std::mutex s_panel_mutex; // one waveform at a time
+#if CONFIG_PM_ENABLE
+esp_pm_lock_handle_t s_pm_cpu = nullptr;
+esp_pm_lock_handle_t s_pm_sleep = nullptr;
+#endif
+
+// Keep the CPU at full speed and out of light sleep while the LCD peripheral
+// streams a waveform (the vendor's PowerHwCpuFreqHold).
+class PanelPowerHold {
+public:
+    PanelPowerHold() {
+#if CONFIG_PM_ENABLE
+        if (s_pm_cpu) esp_pm_lock_acquire(s_pm_cpu);
+        if (s_pm_sleep) esp_pm_lock_acquire(s_pm_sleep);
+#endif
+    }
+    ~PanelPowerHold() {
+#if CONFIG_PM_ENABLE
+        if (s_pm_sleep) esp_pm_lock_release(s_pm_sleep);
+        if (s_pm_cpu) esp_pm_lock_release(s_pm_cpu);
+#endif
+    }
+};
+
+EpdRect LogicalToPhysical(int x, int y, int w, int h) {
+    // Same mapping as the vendor's epd_logical_to_physical: xP = yL, yP = W-1-xL.
+    EpdRect r;
+    r.x = y;
+    r.y = METALIO_LOGICAL_W - x - w;
+    r.width = h;
+    r.height = w;
+    return r;
+}
+
+bool ClipLogical(int& x, int& y, int& w, int& h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    w = std::min(w, METALIO_LOGICAL_W - x);
+    h = std::min(h, METALIO_LOGICAL_H - y);
+    return w > 0 && h > 0;
+}
+
+EpdDrawMode ModeFor(metalio_refresh_t kind) {
+    switch (kind) {
+    case METALIO_REFRESH_GRAY: return MODE_GL16;
+    case METALIO_REFRESH_FAST: return MODE_DU;
+    default: return MODE_GC16;
+    }
+}
+
+esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
+    if (!s_status.epd) return ESP_ERR_INVALID_STATE;
+    std::lock_guard<std::mutex> panel_lock(s_panel_mutex);
+    EpdiyHighlevelState* hl = MetalioEpd_Hl();
+    const EpdDrawMode mode = ModeFor(kind);
+
+    // Flash writes stall the cache and starve the LCD bounce buffers: hold
+    // off NVS (wrapped in epd_nvs_guard.cc) for the whole waveform.
+    EpdFlashGuard flash_guard;
+    PanelPowerHold power_hold;
+    const int64_t start = esp_timer_get_time();
+
+    metalio_touch_set_feed_paused(true); // TPS power-up shares the I2C bus with touch
+    epd_poweron();
+    if (s_first_frame) epd_lcd_prime_white_border(true);
+    metalio_touch_set_feed_paused(false);
+
+    EpdDrawError result = EPD_DRAW_SUCCESS;
+    if (!epd_board_metalio_eink4_plus_tps_ok()) {
+        result = EPD_DRAW_EMPTY_LINE_QUEUE;
+    } else if (kind == METALIO_REFRESH_CLEAN || s_first_frame) {
+        // The panel state is unknown at boot: clear it before trusting the back buffer.
+        result = epd_clear_checked();
+        if (result == EPD_DRAW_SUCCESS) result = epd_hl_update_screen_from_white(hl, MODE_GC16, kTemperatureC);
+    } else if (area != nullptr) {
+        result = epd_hl_update_area(hl, mode, kTemperatureC, *area);
+    } else if (kind == METALIO_REFRESH_FULL) {
+        result = epd_hl_update_screen_full(hl, mode, kTemperatureC);
+    } else {
+        result = epd_hl_update_screen(hl, mode, kTemperatureC);
+    }
+
+    if ((result & EPD_DRAW_EMPTY_LINE_QUEUE) && epd_board_metalio_eink4_plus_tps_ok()) {
+        // An interrupted waveform leaves the optical state unknown: recover once.
+        ESP_LOGW(TAG, "scan underrun; recover with clear and full GC16");
+        result = epd_clear_checked();
+        if (result != EPD_DRAW_SUCCESS) {
+            epd_poweroff();
+            vTaskDelay(pdMS_TO_TICKS(20));
+            epd_poweron();
+            result = epd_clear_checked();
+        }
+        if (result == EPD_DRAW_SUCCESS) result = epd_hl_update_screen_from_white(hl, MODE_GC16, kTemperatureC);
+    }
+    if (s_first_frame) {
+        epd_lcd_prime_white_border(false);
+        if (result == EPD_DRAW_SUCCESS) s_first_frame = false;
+    }
+    epd_poweroff();
+
+    ESP_LOGI(TAG, "refresh kind=%d mode=0x%x %s in %lld ms -> 0x%x", static_cast<int>(kind),
+             static_cast<unsigned>(mode), area ? "area" : "screen",
+             static_cast<long long>((esp_timer_get_time() - start) / 1000), static_cast<unsigned>(result));
+    return result == EPD_DRAW_SUCCESS ? ESP_OK : ESP_FAIL;
+}
+
+} // namespace
+
+extern "C" esp_err_t metalio_bsp_init(void) {
+#if CONFIG_PM_ENABLE
+    esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "panel_cpu", &s_pm_cpu);
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "panel_awake", &s_pm_sleep);
+#endif
+    s_status.epd = MetalioEpd_Init();
+    if (!s_status.epd) {
+        ESP_LOGE(TAG, "panel init failed");
+        return ESP_FAIL;
+    }
+    metalio_panel_set_vcom(s_vcom_mv);
+#if CONFIG_METALIO_TOUCH_UPGRADE_ON_BOOT
+    if (!MetalioTouch_UpgradeOnBoot()) ESP_LOGE(TAG, "touch upgrade failed; continuing with touch probe");
+#endif
+    MetalioPower_Init();
+
+    // The vendor defers frontlight output until the Bluetooth chip's shared
+    // power reset ends; inkdesk does not reset that rail at boot yet.
+    auto& fl = Frontlight::GetInstance();
+    fl.Init(FL_COOL_PIN, FL_WARM_PIN);
+    fl.SetOutputDeferred(false);
+
+    MetalioRtc_Init();
+    MetalioAccel_Init();
+    s_status.touch = metalio_touch_init();
+    MetalioVibe_Init();
+    MetalioKeys_Init();
+
+    s_status.keys = MetalioKeys_IsReady();
+    s_status.gauge = Bq27220Gauge::GetInstance().IsReady();
+    s_status.rtc = MetalioRtc_Ok();
+    s_status.accel = MetalioAccel_Ok();
+    ESP_LOGI(TAG, "ready epd=%d touch=%d keys=%d gauge=%d rtc=%d accel=%d vcom=%d mV", s_status.epd,
+             s_status.touch, s_status.keys, s_status.gauge, s_status.rtc, s_status.accel, s_vcom_mv);
+    return ESP_OK;
+}
+
+extern "C" metalio_bsp_status_t metalio_bsp_status(void) {
+    return s_status;
+}
+
+extern "C" uint8_t* metalio_panel_framebuffer(void) {
+    return s_status.epd ? epd_hl_get_framebuffer(MetalioEpd_Hl()) : nullptr;
+}
+
+extern "C" void metalio_panel_clear(void) {
+    if (s_status.epd) epd_hl_set_all_white(MetalioEpd_Hl());
+}
+
+extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
+    if (!s_status.epd || x < 0 || y < 0 || x >= METALIO_LOGICAL_W || y >= METALIO_LOGICAL_H) return;
+    epd_draw_pixel(y, METALIO_LOGICAL_W - 1 - x, static_cast<uint8_t>((gray & 0x0F) << 4),
+                   metalio_panel_framebuffer());
+}
+
+extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {
+    if (!s_status.epd || !ClipLogical(x, y, w, h)) return;
+    epd_fill_rect(LogicalToPhysical(x, y, w, h), static_cast<uint8_t>((gray & 0x0F) << 4),
+                  metalio_panel_framebuffer());
+}
+
+extern "C" esp_err_t metalio_panel_refresh(metalio_refresh_t kind) {
+    return Refresh(kind, nullptr);
+}
+
+extern "C" esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h) {
+    if (!ClipLogical(x, y, w, h)) return ESP_ERR_INVALID_ARG;
+    const EpdRect area = LogicalToPhysical(x, y, w, h);
+    return Refresh(kind, &area);
+}
+
+extern "C" void metalio_panel_set_vcom(int mv) {
+    s_vcom_mv = std::clamp(mv, EPD_VCOM_MIN_MV, EPD_VCOM_MAX_MV);
+    if (s_status.epd) epd_set_vcom(static_cast<uint16_t>(s_vcom_mv));
+}
+
+extern "C" int metalio_panel_vcom(void) {
+    return s_vcom_mv;
+}
+
+extern "C" void metalio_bsp_power_off_pulse(void) {
+    epd_board_metalio_eink4_plus_pwr_key_pulse_train();
+}

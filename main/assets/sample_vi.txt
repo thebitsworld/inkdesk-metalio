@@ -1,0 +1,19 @@
+Trang thử chữ tiếng Việt
+Đây là trang sách đầu tiên của inkdesk trên Metalio E-INK4 Plus. Chữ được vẽ bằng thư viện EpdFont mang sang từ xteink-pokemon-game, mỗi điểm ảnh có bốn mức xám, rồi đổ vào khung hình mười sáu mức xám của màn hình 4,7 inch.
+Hãy nhìn kỹ các dấu thanh và dấu phụ: à á ả ã ạ, ă ằ ắ ẳ ẵ ặ, â ầ ấ ẩ ẫ ậ, è é ẻ ẽ ẹ, ê ề ế ể ễ ệ, ì í ỉ ĩ ị, ò ó ỏ õ ọ, ô ồ ố ổ ỗ ộ, ơ ờ ớ ở ỡ ợ, ù ú ủ ũ ụ, ư ừ ứ ử ữ ự, ỳ ý ỷ ỹ ỵ, đ Đ. Chữ hoa: À Á Ả Ã Ạ Ă Ằ Ắ Ẳ Ẵ Ặ Â Ầ Ấ Ẩ Ẫ Ậ Ơ Ờ Ớ Ở Ỡ Ợ Ư Ừ Ứ Ử Ữ Ự Ỳ Ý Ỷ Ỹ Ỵ.
+Đoạn này được viết dài một chút để thử chuyện xuống dòng và căn đều hai bên. Mỗi dòng được lấp đầy bằng các từ cho tới khi không còn chỗ, khoảng trống còn thừa được chia đều cho các khoảng cách giữa các từ, trừ dòng cuối của đoạn văn thì để căn trái như bình thường. Nếu trang đã đầy, phần còn lại sẽ sang trang sau.
+Trăm năm trong cõi người ta,
+Chữ tài chữ mệnh khéo là ghét nhau.
+Trải qua một cuộc bể dâu,
+Những điều trông thấy mà đau đớn lòng.
+Lạ gì bỉ sắc tư phong,
+Trời xanh quen thói má hồng đánh ghen.
+Cảo thơm lần giở trước đèn,
+Phong tình cổ lục còn truyền sử xanh.
+(Nguyễn Du, Truyện Kiều)
+Một buổi sáng mùa đông, gió bấc thổi qua những hàng cây ven hồ. Người đọc sách ngồi bên cửa sổ, tay cầm chiếc máy đọc nhỏ, màn hình giấy điện tử không hề chói mắt dù ánh nắng chiếu thẳng vào. Mỗi lần lật trang, màn hình chớp nhẹ rồi hiện ra những dòng chữ mới, sắc nét như được in trên giấy.
+Máy đọc sách tốt không cần nhiều tính năng phô trương. Nó cần chữ rõ, lật trang nhanh, pin bền và không làm phiền người đọc. Những thứ khác như từ điển, ghi chú hay đồng bộ tiến độ chỉ nên xuất hiện khi người đọc cần đến.
+English check with ligatures and kerning: The first fluffy office file. AVATAR, Tomorrow, WAVE, Yoyo. Numbers 0123456789, punctuation “quotes”, ‘single’, dash – and — em dash… ellipsis.
+Trang này cũng giúp đo thời gian vẽ một trang chữ và thời gian làm tươi màn hình. Nhật ký qua cổng nối tiếp sẽ ghi số mili giây cho từng bước, để biết nên tối ưu ở đâu trước khi làm trình đọc EPUB thật sự.
+Khi đã ổn, bước tiếp theo là đọc tệp TXT và EPUB từ thẻ nhớ, chọn phông chữ có chân dễ đọc hơn cho văn bản dài, thêm ngắt từ, mục lục và đánh dấu trang. Phần giao diện hệ thống như màn hình chính và cài đặt sẽ dùng LVGL, còn trang đọc vẫn vẽ trực tiếp như thế này.
+Chạm nửa phải màn hình hoặc bấm nút giảm âm lượng để sang trang. Chạm nửa trái hoặc bấm nút tăng âm lượng để quay lại. Bấm nút nguồn một lần để bật hoặc tắt đèn nền. Nút BOOT chuyển sang màn hình thử phần cứng.

@@ -1,0 +1,70 @@
+# metalio_bsp
+
+Board support for the **Metalio E-INK4 Plus** (4.7", ESP32-S31), extracted from
+CloudZao's firmware **v2.0.83** (upstream commit `7cfae83`, tag `vendor/v2.0.83`
+in this repo). Only the hardware layer was taken; the vendor application (LVGL
+UI, reader, AI, cloud, 4G, WorkBuddy, App Store) is not part of inkdesk.
+
+The full vendor tree is kept for reference in git, not in the working tree:
+
+```bash
+git worktree add ../metalio-vendor vendor/v2.0.83   # read-only reference copy
+git diff vendor/v2.0.83 upstream/main -- main/boards/metalio-e-ink4-plus   # driver changes in newer releases
+```
+
+## What is here
+
+| Directory | Vendor source (`main/...` at v2.0.83) | Notes |
+| --- | --- | --- |
+| `board/config.h` | `boards/metalio-e-ink4-plus/config.h` | Pins, I2C addresses, VCOM limits (hardware V1.4) |
+| `bus/` | `boards/metalio-e-ink4-plus/bus/` | I2C1 bus lock, TCA9555 expander, TPS65185 PMIC |
+| `display/` | `boards/metalio-e-ink4-plus/display/` | EPDiy S31 port, waveforms, board glue, FT6336U touch, touch firmware updater |
+| `display/epd_flash_guard.h`, `display/epd_nvs_guard.cc` | `display/` | NVS/flash held off during waveforms |
+| `input/` | `boards/metalio-e-ink4-plus/input/` | BOOT/volume/power keys, vibration motor |
+| `periph/` | `boards/metalio-e-ink4-plus/periph/` | Frontlight, charger setup, RTC, accelerometer |
+| `power/` | `boards/common/power/` | BQ27220 gauge, CX25601N charger |
+| `sensor/` | `boards/common/sensor/` | PCF8563 RTC, SC7A20H accelerometer |
+| `sleep/` | `boards/common/power_policy/s31_sleep/` | ESP32-S31 light-sleep SDK fixes (linker wraps, PMU backport) |
+| `util/settings.*` | `settings.*` | Small NVS wrapper used by the drivers |
+| `src/`, `include/`, `util/metalio_bsp_hooks.c` | new | inkdesk API: init order, panel refresh, hooks |
+
+Not ported (left out of the copy): `metalio_display_setup.cc` (LVGL),
+`epd_img1.h` (7.6 MB boot image), `periph/metalio_audio.cc`, `periph/panel_vcom.cc`,
+`periph/metalio_sd.cc`, `periph/metalio_sys_mon.cc`, `power_policy/*` except
+`s31_sleep`, Bluetooth page turners, camera, 4G.
+
+## Changes to vendor files
+
+Kept minimal so newer vendor releases can be compared file by file. Each edit
+is marked with `inkdesk:` in the source.
+
+- `display/epd_board_metalio_eink4_plus.c`: releases the SD pin holds inline
+  instead of calling `MetalioSd_ReleaseHold()`.
+- `display/metalio_touch.c`: defines `EPD_LOGICAL_W/H` instead of including
+  `epd_font24.h`.
+- `power/cx25601n.cc`: battery-protection shutdown calls
+  `metalio_bsp_show_low_battery_notice()` / `metalio_bsp_request_power_off()`
+  (weak hooks) instead of the LVGL adapter and `PowerPolicy`.
+- `sensor/pcf8563.cc`: the RTC always holds UTC and the system clock is real
+  UTC (use `TZ` for local time); the vendor kept a local-time offset in NVS.
+- Touch firmware update on boot is off by default (`CONFIG_METALIO_BSP_TOUCH_UPGRADE`).
+
+## Still to port (next milestones)
+
+1. **VCOM from the Bluetooth chip.** Each panel has its own VCOM stored in
+   the Bluetooth audio chip (`panel_vcom.cc` over the chip's UART, which
+   needs `metalio_audio.cc`'s mode-1 setup). Until then the panel runs at
+   `EPD_VCOM_MV` (1200 mV); call `metalio_panel_set_vcom()` with the unit's
+   value. A wrong VCOM only costs contrast, it does not damage the panel.
+2. **SD card** (`metalio_sd.cc`, `SdCardManager`, `sd_access` drain on standby).
+3. **Standby / light sleep** (`power_policy`, `power_hw.cc`): rail order,
+   TCA9555 masking, wake on power key and RTC. `s31_sleep` is already linked.
+4. **Audio** (Bluetooth chip I2S + AT mode) for voice features.
+5. USB mass storage, BLE page turners.
+
+## Licences
+
+Vendor code: MIT (see the repo `LICENSE`). The EPDiy port under `display/`
+(`epdiy.c`, `render.c`, `highlevel.c`, `output_*`, `waveforms/epdiy_*`) derives
+from [EPDiy](https://github.com/vroland/epdiy), LGPL-3.0. `waveforms/LICENSE.gray8`
+covers the gray-8 waveform tables.

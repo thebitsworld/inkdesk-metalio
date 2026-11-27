@@ -1,0 +1,91 @@
+#pragma once
+
+// Public entry points of the Metalio E-INK4 Plus BSP.
+//
+// The panel is an ED047TC2-class 4.7" EPD, native 1216x684 landscape, driven by
+// the vendor's EPDiy port. inkdesk uses it in logical portrait (684x1216,
+// USB at the bottom), the same orientation the touch driver reports.
+// Lower-level vendor APIs (metalio_touch.h, metalio_keys.h, frontlight.h,
+// bq27220_gauge.h, ...) stay available for code that needs them.
+//
+// This header deliberately does not include epdiy.h: EPDiy's EpdGlyph/EpdFont
+// types clash with CrossInk's EpdFont library, which the reader uses.
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <esp_err.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define METALIO_LOGICAL_W 684
+#define METALIO_LOGICAL_H 1216
+
+typedef struct {
+    bool epd;     // TPS65185 powered up and the panel driver is ready
+    bool touch;   // FT6336U answered
+    bool keys;    // TCA9555 key scan running
+    bool gauge;   // BQ27220 fuel gauge answered
+    bool rtc;     // PCF8563 answered
+    bool accel;   // SC7A20H answered
+} metalio_bsp_status_t;
+
+/**
+ * Bring up the board in the vendor's order: panel, (touch firmware check),
+ * charger and gauge, frontlight, RTC, accelerometer, touch, vibration, keys.
+ * Needs NVS initialised first (frontlight and charger settings live there).
+ * Not included yet: SD card, Bluetooth-chip audio, VCOM read from the
+ * Bluetooth chip, standby (see components/metalio_bsp/README.md).
+ */
+esp_err_t metalio_bsp_init(void);
+
+metalio_bsp_status_t metalio_bsp_status(void);
+
+// ---- Panel -----------------------------------------------------------------
+
+typedef enum {
+    METALIO_REFRESH_CLEAN, // flash the panel clear, then draw with GC16: removes ghosting (slow)
+    METALIO_REFRESH_FULL,  // full GC16 update of every pixel
+    METALIO_REFRESH_GRAY,  // GL16 update of changed pixels (text pages)
+    METALIO_REFRESH_FAST,  // DU black/white update of changed pixels (touch feedback)
+} metalio_refresh_t;
+
+/** Front framebuffer: native landscape, 4 bits per pixel (0x0 black .. 0xF white). */
+uint8_t* metalio_panel_framebuffer(void);
+
+/** Fill the front framebuffer with white (does not refresh). */
+void metalio_panel_clear(void);
+
+/** Set one pixel in logical portrait coordinates; gray 0 (black) .. 15 (white). */
+void metalio_panel_pixel(int x, int y, uint8_t gray);
+
+/** Fill a rectangle in logical portrait coordinates. */
+void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
+
+/**
+ * Push the framebuffer to the panel. Blocks for the waveform, holds off NVS and
+ * flash writes meanwhile, and recovers once with a clean GC16 after a scan
+ * underrun (vendor behaviour).
+ */
+esp_err_t metalio_panel_refresh(metalio_refresh_t kind);
+
+/** Like metalio_panel_refresh, limited to a logical portrait rectangle. */
+esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+
+/**
+ * Panel VCOM in millivolts (absolute value). Defaults to EPD_VCOM_MV; each unit
+ * has its own value stored in the Bluetooth chip (Settings > Screen > Black
+ * depth on the stock firmware). Clamped to EPD_VCOM_MIN_MV..EPD_VCOM_MAX_MV.
+ */
+void metalio_panel_set_vcom(int mv);
+int metalio_panel_vcom(void);
+
+// ---- Power -------------------------------------------------------------------
+
+/** Ask the power IC to cut power (vendor pulse train on TCA9555 P1.3). */
+void metalio_bsp_power_off_pulse(void);
+
+#ifdef __cplusplus
+}
+#endif

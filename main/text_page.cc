@@ -1,0 +1,208 @@
+#include "text_page.h"
+
+#include "EpdFont.h"
+#include "FontDecompressor.h"
+#include "Utf8.h"
+#include "metalio_bsp.h"
+
+#include <vector>
+
+namespace {
+
+// 2-bit coverage (0 white .. 3 black) to the panel's 16 levels (15 white .. 0 black).
+constexpr uint8_t kCoverageToGray[4] = {15, 10, 5, 0};
+
+uint32_t NextCp(const char*& p) {
+    return utf8NextCodepoint(reinterpret_cast<const unsigned char**>(&p));
+}
+
+} // namespace
+
+struct TextPage::Word {
+    const char* begin;
+    const char* end;
+    int width;
+};
+
+TextPage::TextPage(const EpdFontData* font) : font_(font), decompressor_(new FontDecompressor()) {
+    decompressor_->init();
+}
+
+TextPage::~TextPage() {
+    decompressor_->deinit();
+    delete decompressor_;
+}
+
+int TextPage::LineHeight() const {
+    return font_->advanceY;
+}
+
+int TextPage::Ascender() const {
+    return font_->ascender;
+}
+
+int TextPage::SpaceWidth() const {
+    EpdFont font(font_);
+    const EpdGlyph* space = font.findGlyph(' ');
+    if (space && space->advanceX > 0) return fp4::toPixel(space->advanceX);
+    const EpdGlyph* em = font.findGlyph('M');
+    return fp4::toPixel(syntheticGlyph::spaceAdvanceX(' ', em ? em->advanceX : 0, 0));
+}
+
+int TextPage::MeasureWord(const char* begin, const char* end) const {
+    EpdFont font(font_);
+    int32_t pen = 0;
+    uint32_t prev = 0;
+    const char* p = begin;
+    while (p < end && *p) {
+        uint32_t cp = NextCp(p);
+        if (p < end) cp = font.applyLigatures(cp, p);
+        if (utf8IsCombiningMark(cp)) continue; // placed over the previous glyph, no advance
+        if (prev) pen += font.getKerning(prev, cp);
+        if (const EpdGlyph* g = font.getGlyph(cp)) pen += g->advanceX;
+        prev = cp;
+    }
+    return fp4::toPixel(pen);
+}
+
+int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
+    if (g == nullptr || g->width == 0 || g->height == 0) return 0;
+    const uint8_t* bitmap =
+        decompressor_->getBitmap(font_, g, static_cast<uint32_t>(g - font_->glyph));
+    if (bitmap == nullptr) return 0;
+    const int left = x + g->left;
+    const int top = baseline - g->top;
+    for (int sy = 0; sy < g->height; ++sy) {
+        for (int sx = 0; sx < g->width; ++sx) {
+            const int pos = sy * g->width + sx;
+            int v;
+            if (font_->is2Bit) {
+                v = (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
+            } else {
+                v = ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
+            }
+            if (v) metalio_panel_pixel(left + sx, top + sy, kCoverageToGray[v]);
+        }
+    }
+    return g->width;
+}
+
+int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline) {
+    EpdFont font(font_);
+    int32_t pen = 0;
+    uint32_t prev = 0;
+    const EpdGlyph* base = nullptr;
+    int base_x = x;
+    const char* p = begin;
+    while (p < end && *p) {
+        uint32_t cp = NextCp(p);
+        if (p < end) cp = font.applyLigatures(cp, p);
+        const EpdGlyph* g = font.getGlyph(cp);
+        if (utf8IsCombiningMark(cp)) {
+            // Text is NFC-composed first, so this only happens for marks with no precomposed form.
+            if (g && base) {
+                const auto anchor = combiningMark::anchorFor(cp);
+                const int mx = combiningMark::anchorOver(anchor, base_x, base->left, base->width, g->left, g->width);
+                const int raise = combiningMark::raiseAboveBase(anchor, g->top, g->height, base->top);
+                DrawGlyph(g, mx, baseline - raise);
+            }
+            continue;
+        }
+        if (prev) pen += font.getKerning(prev, cp);
+        base_x = x + fp4::toPixel(pen);
+        DrawGlyph(g, base_x, baseline);
+        base = g;
+        if (g) pen += g->advanceX;
+        prev = cp;
+    }
+    return fp4::toPixel(pen);
+}
+
+int TextPage::DrawLine(const char* utf8, int x, int baseline) {
+    const char* end = utf8;
+    while (*end) ++end;
+    return DrawWord(utf8, end, x, baseline);
+}
+
+size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style) {
+    const char* const base = text.data();
+    const char* const text_end = base + text.size();
+    const int space_w = SpaceWidth();
+    const int line_step = font_->advanceY + style.line_gap;
+    const int descent = -font_->descender;
+    int baseline = box.y + font_->ascender;
+
+    decompressor_->prewarmCache(font_, base + start); // decompress the page's glyph groups once
+
+    const char* p = base + start;
+    bool paragraph_start = start == 0 || text[start - 1] == '\n';
+    std::vector<Word> line;
+
+    while (p < text_end) {
+        // One paragraph: [p, para_end)
+        const char* para_end = p;
+        while (para_end < text_end && *para_end != '\n') ++para_end;
+
+        const char* w = p;
+        bool first_line = paragraph_start;
+        while (true) {
+            if (baseline + descent > box.y + box.h) return static_cast<size_t>(w - base); // page full
+
+            // Fill one line with words.
+            const int indent = first_line ? style.first_line_indent : 0;
+            const int avail = box.w - indent;
+            line.clear();
+            int used = 0;
+            const char* q = w;
+            while (q < para_end) {
+                while (q < para_end && *q == ' ') ++q;
+                if (q >= para_end) break;
+                const char* we = q;
+                while (we < para_end && *we != ' ') ++we;
+                const int ww = MeasureWord(q, we);
+                const int need = line.empty() ? ww : used + space_w + ww;
+                if (need > avail && !line.empty()) break;
+                line.push_back({q, we, ww});
+                used = need;
+                q = we;
+            }
+            const bool last_line = q >= para_end || [&] {
+                const char* r = q;
+                while (r < para_end && *r == ' ') ++r;
+                return r >= para_end;
+            }();
+
+            // Draw it, justified unless it ends the paragraph.
+            int x = box.x + indent;
+            int words_w = 0;
+            for (const Word& wd : line) words_w += wd.width;
+            const int gaps = static_cast<int>(line.size()) - 1;
+            const int slack = avail - words_w;
+            // Without hyphenation a long next word can leave huge gaps: past
+            // kMaxStretch spaces per gap, fall back to a left-aligned line.
+            constexpr int kMaxStretch = 3;
+            const bool justify = style.justify && !last_line && gaps > 0 && slack <= gaps * space_w * kMaxStretch;
+            if (justify) {
+                for (int i = 0; i < static_cast<int>(line.size()); ++i) {
+                    DrawWord(line[i].begin, line[i].end, x, baseline);
+                    x += line[i].width + (i < gaps ? slack / gaps + (i < slack % gaps ? 1 : 0) : 0);
+                }
+            } else {
+                for (const Word& wd : line) {
+                    DrawWord(wd.begin, wd.end, x, baseline);
+                    x += wd.width + space_w;
+                }
+            }
+
+            baseline += line_step;
+            first_line = false;
+            w = q;
+            if (last_line) break;
+        }
+
+        baseline += style.paragraph_gap;
+        p = para_end < text_end ? para_end + 1 : para_end; // skip '\n'
+        paragraph_start = true;
+    }
+    return text.size();
+}

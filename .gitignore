@@ -1,59 +1,15 @@
-tmp/
-components/*
-!components/esp-ml307/
-!components/esp-ml307/**
-!components/esp-wifi-connect/
-!components/esp-wifi-connect/**
-!components/esp_lvgl_port/
-!components/esp_lvgl_port/**
-!components/epdiy/
-!components/epdiy/**
-managed_components/
 build/
-.vscode/
-.cursor/
-.devcontainer/
+managed_components/
 dependencies.lock
-.env
-releases/
-local-changes-summary.md
-/AGENTS.md
-
-main/assets/lang_config.h
-main/mmap_generate_emoji.h
-.DS_Store
-.cache
-*.pyc
-!wakeword/
-!wakeword/*.bin
-mmap_generate_*.h
+sdkconfig
+sdkconfig.old
+.vscode/
+.cache/
 .clangd
-tools/epdfont/.venv/
-tools/fontpack/.venv/
-tools/ebook/.venv/
-
-
-# Cellular transport dependencies.
-!components/78__uart-uhci/
-!components/78__uart-uhci/**
-!components/espressif__iot_eth/
-!components/espressif__iot_eth/**
-
-# ELF application runtime.
-!components/elf_loader/
-!components/elf_loader/**
-
-# Generated sample app packages and reading pages.
-tools/elf_app/*/*.elf
-tools/elf_app/*/manifest.json
-tools/elf_app/english_reader/content.h
-
-tools/elf_app/*/assets.bin
-
-# Distributed separately: exceeds the Git hosting file limit.
-/tools/fontpack/fonts/Extended-Fonts/metalio/e-ink/fonts/extended-fonts.fontpack
-
-# inkdesk-metalio: merge_firmware.sh outputs
+*.pyc
+.DS_Store
+.env
 /firmware/
-/daily-builds/
-/metalio-e-ink4.bin
+# Flash backups never go into git
+*.backup.bin
+backups/

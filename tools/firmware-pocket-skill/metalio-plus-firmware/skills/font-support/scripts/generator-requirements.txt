@@ -1,3 +1,0 @@
-# Optional rasterizer only. Offline prepare_font.py requires no packages.
-Pillow==13.0.0
-fonttools==4.61.1
