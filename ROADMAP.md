@@ -179,9 +179,10 @@ mean "read the vendor code, write our own".
 **Where things are**
 - Code: WSL Ubuntu-26.04, `~/inkdesk-metalio` (Windows path
   `\\wsl.localhost\Ubuntu-26.04\home\ubuntu\inkdesk-metalio`). Branch
-  `rewrite/bsp`, pushed to `origin` (github.com/thebitsworld/inkdesk-metalio,
-  private). `main` is still the old full vendor fork: merge `rewrite/bsp`
-  into `main` when the owner agrees. Run git inside WSL.
+  `main`, pushed to `origin` (github.com/thebitsworld/inkdesk-metalio,
+  private). `rewrite/bsp` was fast-forwarded into `main` on 27 November
+  2026 with the owner's agreement; work on `main` from now on. The old
+  vendor tree stays in the tags below. Run git inside WSL.
 - Tags `vendor/v2.0.83`, `fork/vendor-tree-2.0.83` (pushed) keep the vendor
   tree for reference. Remote `upstream` = CloudZao (push disabled).
 - Build: `. ~/esp/v6.1/export.sh`, then `idf.py --preview set-target esp32s31`
