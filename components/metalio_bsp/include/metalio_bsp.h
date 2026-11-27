@@ -82,6 +82,17 @@ esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w
 void metalio_panel_set_vcom(int mv);
 int metalio_panel_vcom(void);
 
+/**
+ * Read this unit's VCOM from the Bluetooth chip (data slot 470, written at
+ * the factory) in a background task and apply it; takes about 2 s after
+ * boot. Without a valid record the panel keeps EPD_VCOM_MV. Called by
+ * metalio_bsp_init.
+ */
+void metalio_panel_load_vcom_async(void);
+
+/** VCOM loaded from the Bluetooth chip in mV, or 0 if none (yet). */
+int metalio_panel_loaded_vcom(void);
+
 // ---- microSD -------------------------------------------------------------------
 
 #define METALIO_SD_MOUNT "/sd"

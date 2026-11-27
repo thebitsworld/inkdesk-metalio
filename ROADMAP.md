@@ -188,8 +188,9 @@ mean "read the vendor code, write our own".
   once (only when `sdkconfig` is missing; delete it after changing
   `sdkconfig.defaults`), then `idf.py build`.
 - Flash (Windows, device on **COM7**): `tools\flash\flash.ps1 -Port COM7`
-  (app only; `-Full` only when `partitions.csv` changes). Serial log: open
-  COM7 at 115200 without toggling DTR/RTS.
+  (app only; `-Full` only when `partitions.csv` changes). Serial log:
+  `python tools\flash\readlog.py COM7 20` right after flashing (boot log).
+  Wake the device first if it shows "Đang nghỉ" (USB is gone in standby).
 - PC preview without the device: `bash tools/host-render/render.sh <book.txt|book.epub> [outdir] [toc-index] [--check]`
   (`--check` pages through the whole book through the text window). Test
   books copied from the owner's Downloads: `~/testbooks/` in WSL.
@@ -231,8 +232,11 @@ and table of contents (touch the middle of a page); USB drive mode
    and keys after wake; RTC trace `previous_sleep ... phase=9` = clean exit.
    Not yet checked: standby current (needs a meter), the 30 min power-off
    on battery and on USB power.
-3. VCOM is the default 1200 mV (per-unit value lives in the Bluetooth chip;
-   vendor `panel_vcom.cc` + `metalio_audio.cc` mode 1). Text looks fine.
+3. VCOM: read at boot (`src/metalio_vcom.cc`: UART1 to the Bluetooth chip,
+   `AT+RX=2`, `AT+MODE=1`, `AT+RDATA=470` -> `V1|-mV|panel`). The owner's
+   unit answers `AT ERROR` (no record), so it keeps 1200 mV, the same as
+   the vendor's default "black depth" level (1200/1600/2000 mV). A
+   black-depth setting could be offered once there is a settings screen.
 4. EPUB: no italics/bold runs, images, footnotes. No hyphenation.
 5. Battery level is polled by the app every 10 s (vendor monitor task not
    ported). Diagnostic line still shown on the USB screen.
@@ -251,7 +255,10 @@ and table of contents (touch the middle of a page); USB drive mode
   books in `~/testbooks`, not `/tmp`.
 - Running git from Windows on the `\\wsl.localhost` path shows every file as
   changed (mode bits, CRLF): run git inside WSL.
-- Opening COM7 resets the chip (USB-serial reset, `rst:0x17`). During
+- Read the serial log with `python tools\flash\readlog.py COM7 <seconds>`
+  (pyserial), not .NET `System.IO.Ports`: the latter resets the chip on
+  open and its stream stalls after ~5 KB, which looked like a boot hang.
+- Opening COM7 with .NET resets the chip (USB-serial reset, `rst:0x17`). During
   standby the port disappears; reopening it in a loop rebooted the device
   and looked like a wake. Test standby without the port open, then read the
   boot line `previous_sleep: cycle=N phase=P` (phase 9 = left standby

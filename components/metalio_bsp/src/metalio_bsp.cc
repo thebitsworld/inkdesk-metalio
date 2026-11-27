@@ -189,6 +189,8 @@ extern "C" esp_err_t metalio_bsp_init(void) {
     MetalioVibe_Init();
     MetalioKeys_Init();
 
+    metalio_panel_load_vcom_async();
+
     s_status.keys = MetalioKeys_IsReady();
     s_status.gauge = Bq27220Gauge::GetInstance().IsReady();
     s_status.rtc = MetalioRtc_Ok();
@@ -233,6 +235,7 @@ extern "C" esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, i
 }
 
 extern "C" void metalio_panel_set_vcom(int mv) {
+    std::lock_guard<std::mutex> lock(s_panel_mutex); // never during a waveform (called from the VCOM task)
     s_vcom_mv = std::clamp(mv, EPD_VCOM_MIN_MV, EPD_VCOM_MAX_MV);
     if (s_status.epd) epd_set_vcom(static_cast<uint16_t>(s_vcom_mv));
 }
