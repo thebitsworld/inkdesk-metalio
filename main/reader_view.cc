@@ -16,6 +16,7 @@ constexpr TextBox kPageBox = {40, 48, METALIO_LOGICAL_W - 80, METALIO_LOGICAL_H 
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr int kCleanEvery = 8;
 constexpr size_t kBackStep = 6000; // bytes to back up when paging before the resume point
+constexpr size_t kAhead = 16 * 1024; // text needed after a page start (a page is a few KB)
 
 // Cut a UTF-8 string to fit `max_w` pixels, adding an ellipsis.
 std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
@@ -41,22 +42,26 @@ void ReaderView::Open(const TxtBook* book) {
     index_ = 0;
     at_end_ = false;
     ESP_LOGI(TAG, "open \"%s\" at byte %u of %u", book->Title().c_str(), static_cast<unsigned>(starts_[0]),
-             static_cast<unsigned>(book->Text().size()));
+             static_cast<unsigned>(book->Size()));
 }
 
 bool ReaderView::AddPagesBefore() {
-    const std::string& text = book_->Text();
     const size_t first = starts_.front();
     if (first == 0) return false;
     // Start at a paragraph boundary some way back and lay pages out forward
     // until the known start; the page breaks may differ slightly from the
-    // first reading, as in most reflowing readers.
-    size_t from = first > kBackStep ? first - kBackStep : 0;
+    // first reading, as in most reflowing readers. Offsets into `text` are
+    // relative to the window `base`; page starts are book offsets.
+    const size_t back = first > kBackStep ? first - kBackStep : 0;
+    size_t base = 0;
+    const std::string& text = book_->Window(back, first + kAhead, &base);
+    if (back < base || first > base + text.size()) return false; // card unreadable
+    size_t from = back - base;
     while (from > 0 && text[from - 1] != '\n') --from;
     std::vector<size_t> before;
     size_t s = from;
-    while (s < first) {
-        before.push_back(s);
+    while (s < first - base) {
+        before.push_back(base + s);
         const size_t next = body_.MeasurePage(text, s, kPageBox, style_);
         if (next <= s) break;
         s = next;
@@ -68,15 +73,27 @@ bool ReaderView::AddPagesBefore() {
 }
 
 void ReaderView::Show(metalio_refresh_t refresh) {
-    const std::string& text = book_->Text();
     const int64_t t0 = esp_timer_get_time();
+    const size_t total = book_->Size();
+    const size_t start = starts_[index_];
+    size_t base = 0;
+    const std::string& text = book_->Window(start, start + kAhead, &base);
+    const int64_t t_read = esp_timer_get_time();
     metalio_panel_clear();
-    const size_t next = body_.DrawPage(text, starts_[index_], kPageBox, style_);
-    if (index_ + 1 == starts_.size() && next < text.size()) starts_.push_back(next);
-    at_end_ = next >= text.size();
+    const bool readable =
+        start >= base && start - base <= text.size() && (start < base + text.size() || base + text.size() >= total);
+    size_t next = start;
+    if (readable) {
+        next = base + body_.DrawPage(text, start - base, kPageBox, style_);
+        if (index_ + 1 == starts_.size() && next < total) starts_.push_back(next);
+        at_end_ = next >= total;
+    } else {
+        ui_.DrawLine("Không đọc được sách trên thẻ nhớ.", kPageBox.x, kPageBox.y + ui_.Ascender());
+        at_end_ = true; // no next page to go to
+    }
 
     // Footer: percentage read, then the current chapter (or the title).
-    const unsigned pct = text.empty() ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / text.size());
+    const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
     char left[24];
     snprintf(left, sizeof(left), "%u%%", pct);
     const int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
@@ -90,8 +107,9 @@ void ReaderView::Show(metalio_refresh_t refresh) {
 
     metalio_panel_refresh(refresh);
     book_->SavePosition(starts_[index_]);
-    ESP_LOGI(TAG, "page at byte %u (%u%%): layout+draw %lld ms, refresh %lld ms", static_cast<unsigned>(starts_[index_]),
-             pct, static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
+    ESP_LOGI(TAG, "page at byte %u (%u%%): read %lld ms, layout+draw %lld ms, refresh %lld ms",
+             static_cast<unsigned>(starts_[index_]), pct, static_cast<long long>((t_read - t0) / 1000),
+             static_cast<long long>((t1 - t_read) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
 }
 
 void ReaderView::Turn(int delta) {

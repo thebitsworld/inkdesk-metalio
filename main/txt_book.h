@@ -1,9 +1,14 @@
 #pragma once
 
-// A book loaded from the SD card into PSRAM as plain text, normalised for the
-// page layout: UTF-8 (UTF-16 with BOM is converted), NFC-composed, LF line
-// ends. EPUB files are converted to text (epub_text.h) and the result is
-// cached in /sd/.inkdesk. Reading position is kept in NVS per file path.
+// A book from the SD card, normalised for the page layout: UTF-8 (UTF-16
+// with BOM is converted), NFC-composed, LF line ends. EPUB files are
+// converted to text (epub_text.h).
+//
+// The normalised text is written once to a cache file in /sd/.inkdesk and
+// read from there through a window of a few hundred KB around the page on
+// screen, so books of any size fit in memory. Offsets (reading position,
+// table of contents) are byte offsets into that text. Reading position is
+// kept in NVS per file path.
 
 #include <cstddef>
 #include <string>
@@ -13,15 +18,26 @@
 
 class TxtBook {
 public:
-    static constexpr size_t kMaxBytes = 8 * 1024 * 1024;
+    /** Bytes of text kept in memory at a time. */
+    static constexpr size_t kWindowBytes = 512 * 1024;
 
-    /** Load a file; false (with a log line) if it is missing, empty or too large. */
+    /** Load a file; false (with a log line) if it is missing, empty or unreadable. */
     bool Open(const std::string& path);
 
     /** Use embedded text instead of a file (no position saving). */
     void OpenText(std::string text, std::string title);
 
-    const std::string& Text() const { return text_; }
+    /** Total bytes of text. */
+    size_t Size() const { return size_; }
+    /**
+     * Text covering [from, to) (clamped to the book), reading from the card
+     * if needed. `*base` receives the book offset of the returned string's
+     * first byte. The window starts and ends on paragraph boundaries (or at
+     * the ends of the book). If the card cannot be read the window is
+     * empty and does not cover the range: callers check.
+     */
+    const std::string& Window(size_t from, size_t to, size_t* base) const;
+
     const std::string& Title() const { return title_; }
     const std::string& Path() const { return path_; }
     /** Table of contents (EPUB only; empty for TXT). */
@@ -32,12 +48,15 @@ public:
 
 private:
     void Release();
-    bool OpenEpub(const std::string& path);
+    bool LoadWindow(size_t from, size_t to) const;
 
     std::string path_;
     std::string title_;
-    std::string text_;
+    std::string text_path_; // cache file; empty for embedded text
+    size_t size_ = 0;
     std::vector<TocEntry> toc_;
+    mutable std::string window_;
+    mutable size_t window_base_ = 0;
 };
 
 /** True for "*.epub" (any case); TxtBook::Open converts those to text. */

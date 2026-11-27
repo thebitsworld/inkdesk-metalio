@@ -4,13 +4,18 @@
 // OPF spine and each XHTML chapter, and keeps paragraphs, headings and line
 // breaks. Images, SVG, styles and table layout are dropped.
 //
-// Output is UTF-8, NFC-composed, with '\n' between paragraphs; headings
-// (h1-h4) start with kHeadingMark (text_page.h); chapters are separated by a
-// blank line. The table of contents comes from the EPUB 3 nav document or
-// the EPUB 2 NCX, falling back to the headings; its offsets are byte
-// offsets into `text`.
+// The text is written to a file chapter by chapter, so a book of any size
+// needs only about one chapter of memory. It is UTF-8, NFC-composed, with
+// '\n' between paragraphs; headings (h1-h4) start with kHeadingMark
+// (text_page.h); chapters are separated by a blank line.
+//
+// The table of contents comes from the EPUB 3 nav document or the EPUB 2
+// NCX. When those give fewer than two usable entries it falls back to the
+// headings, then to short paragraphs that look like chapter titles
+// ("Chương 12: ...", "Chapter 3"). Offsets are byte offsets into the text.
 
 #include <cstddef>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -22,10 +27,13 @@ struct TocEntry {
 
 struct EpubText {
     std::string title;
-    std::string text;
+    size_t text_size = 0; // bytes written to the text file
     std::vector<TocEntry> toc;
     int chapters = 0;
 };
 
-/** Convert an .epub file; false (with a log line) if it cannot be read. */
-bool EpubToText(const std::string& path, EpubText& out);
+/** Convert an .epub file, writing its text to `text_out`; false (with a log line) on failure. */
+bool EpubToText(const std::string& path, FILE* text_out, EpubText& out);
+
+/** True for a short paragraph that reads like a chapter title ("Chương 12: ..."). */
+bool LooksLikeChapterTitle(const std::string& paragraph);

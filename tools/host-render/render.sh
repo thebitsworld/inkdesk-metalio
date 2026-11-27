@@ -1,16 +1,20 @@
 #!/bin/bash
 # Render reader pages on the PC (no device needed): writes PNGs to the given
 # directory (default /tmp/inkdesk-pages). Run from WSL in the repo.
-#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index]
-# For an EPUB the converted text is also written to <outdir>/text.txt.
+#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index] [--check]
+# The book goes through TxtBook as on the device; its cache files are kept in
+# <outdir>/cache and the whole text is written to <outdir>/text.txt.
+# --check also pages through the whole book and compares every page break
+# made through the text window with a layout of the full text.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$T/../.." && pwd)
 CT=$R/components/crossink_text
 TEXT=${1:-$R/main/assets/sample_vi.txt}
 OUT=${2:-/tmp/inkdesk-pages}
+shift 2 2>/dev/null || shift $#
 BUILD=$(mktemp -d)
-mkdir -p "$BUILD/inc" "$OUT"
+mkdir -p "$BUILD/inc" "$OUT/cache"
 for n in esp_heap_caps esp_memory_utils esp_timer esp_log; do echo "#include \"$T/host_stubs.h\"" > "$BUILD/inc/$n.h"; done
 cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 #pragma once
@@ -18,13 +22,29 @@ cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray);
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
 H
+cat > "$BUILD/inc/nvs.h" <<'H'
+#pragma once
+#include <cstddef>
+#include <cstdint>
+typedef int esp_err_t;
+typedef uint32_t nvs_handle_t;
+enum { ESP_OK = 0, ESP_FAIL = -1 };
+enum nvs_open_mode_t { NVS_READONLY, NVS_READWRITE };
+inline esp_err_t nvs_open(const char*, nvs_open_mode_t, nvs_handle_t*) { return ESP_FAIL; } // no saved positions
+inline esp_err_t nvs_get_u32(nvs_handle_t, const char*, uint32_t*) { return ESP_FAIL; }
+inline esp_err_t nvs_set_u32(nvs_handle_t, const char*, uint32_t) { return ESP_FAIL; }
+inline esp_err_t nvs_get_str(nvs_handle_t, const char*, char*, size_t*) { return ESP_FAIL; }
+inline esp_err_t nvs_set_str(nvs_handle_t, const char*, const char*) { return ESP_FAIL; }
+inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
+inline void nvs_close(nvs_handle_t) {}
+H
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
-  -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main \
-  "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $CT/Epub/htmlEntities.cpp \
-  $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp $CT/InflateReader/InflateReader.cpp \
-  -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -o "$BUILD/render_host"
+  -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
+  "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
+  $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
+  $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png
-"$BUILD/render_host" "$TEXT" "$OUT" ${3:+"$3"}
+"$BUILD/render_host" "$TEXT" "$OUT" "$@"
 PY=$(ls ~/.espressif/python_env/*/bin/python 2>/dev/null | head -1)
 "${PY:-python3}" - "$OUT" <<'PYEOF'
 import glob, sys

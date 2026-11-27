@@ -91,8 +91,9 @@ mean "read the vendor code, write our own".
       glyph); now one page window per page. Opening a second large EPUB ran
       out of PSRAM (string doubling while the previous book was still
       loaded): the old book is released first and the text reserved once.
-- [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI) and files
-      larger than 8 MB (stream instead of loading into PSRAM).
+- [x] Books of any size: text cached on the SD card and read through a
+      512 KB window (TXT and EPUB); chapter-title TOC fallback.
+- [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI).
 - [ ] Long-press a word: offline English-Vietnamese dictionary on SD;
       save the word to a word list with its sentence.
 - [ ] Highlights and notes, exported as Markdown / `My Clippings.txt`.
@@ -189,7 +190,9 @@ mean "read the vendor code, write our own".
 - Flash (Windows, device on **COM7**): `tools\flash\flash.ps1 -Port COM7`
   (app only; `-Full` only when `partitions.csv` changes). Serial log: open
   COM7 at 115200 without toggling DTR/RTS.
-- PC preview without the device: `bash tools/host-render/render.sh <book.txt|book.epub> [outdir] [toc-index]`.
+- PC preview without the device: `bash tools/host-render/render.sh <book.txt|book.epub> [outdir] [toc-index] [--check]`
+  (`--check` pages through the whole book through the text window). Test
+  books copied from the owner's Downloads: `~/testbooks/` in WSL.
 - Backup of the original flash (dpReader 1.6.8):
   `C:\Users\VuTQ\metalio-backups\20261127-1125-dpreader.backup.bin`
   (restore with `tools\flash\restore.ps1`). eFuses clean.
@@ -204,15 +207,19 @@ and table of contents (touch the middle of a page); USB drive mode
 ~0.73 s; clean refresh every 8 turns ~1.55 s.
 
 **Known problems, in priority order**
-1. **Large EPUBs are cut short.** The whole book is held in PSRAM as one
-   string; a book needing more than about 11.5 MB of text is truncated (the
-   owner's "Trùng Sinh Chi Tặc Hành Thiên Hạ": 66 of 77 chapters, 0 TOC
-   entries, 23 s first conversion) and the truncated text is cached in
-   `/sd/.inkdesk/`. Fix: convert chapter by chapter straight to the cache
-   file on the SD card and let the reader load a window of text around the
-   position (positions stay byte offsets into the cache file); then bump
-   `kCacheVersion` in `main/txt_book.cc` so old caches are rebuilt. TXT
-   files are limited to 8 MB for the same reason.
+1. **Large books: fixed, owner checked on the device (27 November 2026):**
+   "Trùng Sinh" converted in 23.8 s, window load 97 ms, paging and TOC
+   jumps fine, PSRAM free 14.4 MB while reading. Books are
+   now converted once to `/sd/.inkdesk/<hash>-<size>-v3.txt` (EPUB chapter
+   by chapter, TXT streamed, so the 8 MB TXT limit is gone) plus a `.toc`
+   index written last; the reader keeps a 512 KB window of that text
+   (`TxtBook::Window`), positions stay byte offsets into it, and old caches
+   of the same book are deleted. "Trùng Sinh": full 13.7 MB, 998 TOC entries
+   from "Chương N:" paragraphs (its NCX has only "Start", no h1-h4). Host
+   check `render.sh <book> <out> --check` pages through the whole book and
+   compares every break with a full-text layout (passes for it and for 20 MB
+   UTF-8/UTF-16 TXT). Still missing: a "please wait" screen during the
+   first conversion.
 2. No standby/light sleep: the device never sleeps (battery). Vendor
    sequence: `docs/vendor/power-policy.en.md`, `power_policy/*` and
    `power_hw.cc` in tag `vendor/v2.0.83`; `s31_sleep` is already linked.
@@ -232,5 +239,9 @@ and table of contents (touch the middle of a page); USB drive mode
 - Exceptions are off: a failed `std::string` growth aborts; reserve large
   buffers once and check `heap_caps_get_largest_free_block` first.
 - `wsl -- bash -lc '...'` from PowerShell eats `$var`: put loops in script files.
+- WSL can shut down between commands and `/tmp` is then empty: keep test
+  books in `~/testbooks`, not `/tmp`.
+- Running git from Windows on the `\\wsl.localhost` path shows every file as
+  changed (mode bits, CRLF): run git inside WSL.
 - After USB drive mode the COM port can stay "not functioning" until the
   owner taps Xong (and sometimes replugs).

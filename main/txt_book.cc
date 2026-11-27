@@ -3,9 +3,11 @@
 #include "Utf8.h"
 #include "epub_text.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <sys/stat.h>
 
 #include <esp_log.h>
@@ -14,10 +16,18 @@
 
 #define TAG "TxtBook"
 
+#ifndef INKDESK_CACHE_DIR
+#define INKDESK_CACHE_DIR "/sd/.inkdesk"
+#endif
+
 namespace {
 
 constexpr const char* kNvsNamespace = "reader";
-constexpr const char* kCacheDir = "/sd/.inkdesk"; // converted EPUB text
+constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each book
+// Bump whenever the conversion changes the text: saved positions and TOC
+// offsets are byte offsets into it, and old caches must be rebuilt.
+// v3: whole books (no PSRAM limit), TXT cached too, chapter-title TOC fallback.
+constexpr int kCacheVersion = 3;
 
 // NVS keys are at most 15 characters: "p" + 8 hex digits of FNV-1a(path).
 std::string PositionKey(const std::string& path) {
@@ -29,27 +39,6 @@ std::string PositionKey(const std::string& path) {
     char key[16];
     snprintf(key, sizeof(key), "p%08lx", static_cast<unsigned long>(h));
     return key;
-}
-
-std::string Utf16ToUtf8(const std::string& in, bool big_endian) {
-    std::string out;
-    out.reserve(in.size() * 3 / 2);
-    for (size_t i = 0; i + 1 < in.size(); i += 2) {
-        auto unit = [&](size_t at) -> uint32_t {
-            const auto a = static_cast<uint8_t>(in[at]), b = static_cast<uint8_t>(in[at + 1]);
-            return big_endian ? (a << 8 | b) : (b << 8 | a);
-        };
-        uint32_t cp = unit(i);
-        if (cp >= 0xD800 && cp <= 0xDBFF && i + 3 < in.size()) {
-            const uint32_t lo = unit(i + 2);
-            if (lo >= 0xDC00 && lo <= 0xDFFF) {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                i += 2;
-            }
-        }
-        utf8AppendCodepoint(cp, out);
-    }
-    return out;
 }
 
 // CRLF / CR to LF, tabs to spaces, other control characters dropped.
@@ -78,59 +67,295 @@ std::string TitleFromPath(const std::string& path) {
     return name;
 }
 
+std::string OneLine(std::string s) {
+    for (char& c : s) {
+        if (c == '\n' || c == '\t') c = ' ';
+    }
+    return s;
+}
+
+// Streams a TXT file into normalised text: UTF-16 (with BOM) to UTF-8,
+// NormaliseLineEnds, NFC. Works paragraph by paragraph, so the file size
+// is not limited by memory.
+bool ConvertTxt(FILE* in, FILE* out, size_t* written) {
+    constexpr size_t kChunk = 64 * 1024;
+    enum class Enc { Utf8, Utf16Le, Utf16Be };
+    Enc enc = Enc::Utf8;
+    std::string raw(kChunk, '\0');
+    std::string units;  // UTF-16 bytes not decoded yet
+    uint32_t high = 0;  // pending high surrogate
+    std::string text;   // decoded, not yet normalised
+    std::string ready;  // normalised, waiting for the end of a paragraph
+    std::string seg;
+    *written = 0;
+    // NFC-compose ready[0, n) (it only shrinks) and write it.
+    auto flush = [&](size_t n) {
+        seg.assign(ready, 0, n);
+        utf8ComposeNfcInPlace(seg.data());
+        const size_t len = strlen(seg.c_str());
+        ready.erase(0, n);
+        *written += len;
+        return fwrite(seg.data(), 1, len, out) == len;
+    };
+    for (bool first = true;; first = false) {
+        const size_t got = fread(raw.data(), 1, kChunk, in);
+        const bool eof = got < kChunk;
+        size_t p = 0;
+        if (first) {
+            const auto b = [&](size_t i) { return i < got ? static_cast<uint8_t>(raw[i]) : 0; };
+            if (b(0) == 0xFF && b(1) == 0xFE) {
+                enc = Enc::Utf16Le;
+                p = 2;
+            } else if (b(0) == 0xFE && b(1) == 0xFF) {
+                enc = Enc::Utf16Be;
+                p = 2;
+            } else if (b(0) == 0xEF && b(1) == 0xBB && b(2) == 0xBF) {
+                p = 3;
+            }
+        }
+        if (enc == Enc::Utf8) {
+            text.append(raw, p, got - p);
+        } else {
+            units.append(raw, p, got - p);
+            size_t i = 0;
+            for (; i + 1 < units.size(); i += 2) {
+                const auto a = static_cast<uint8_t>(units[i]), c = static_cast<uint8_t>(units[i + 1]);
+                const uint32_t u = enc == Enc::Utf16Be ? (a << 8 | c) : (c << 8 | a);
+                if (u >= 0xDC00 && u <= 0xDFFF) {
+                    if (high) utf8AppendCodepoint(0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00), text);
+                    high = 0; // a lone low surrogate is dropped
+                    continue;
+                }
+                high = 0; // a lone high surrogate is dropped
+                if (u >= 0xD800 && u <= 0xDBFF) {
+                    high = u;
+                    continue;
+                }
+                utf8AppendCodepoint(u, text);
+            }
+            units.erase(0, i);
+        }
+        // Hold back a trailing CR: it may be the first half of a CRLF.
+        const bool held_cr = !eof && !text.empty() && text.back() == '\r';
+        if (held_cr) text.pop_back();
+        NormaliseLineEnds(text);
+        ready += text;
+        text.assign(held_cr ? "\r" : "");
+        if (eof) break;
+        const size_t nl = ready.rfind('\n');
+        if (nl != std::string::npos) {
+            if (!flush(nl + 1)) return false;
+        } else if (ready.size() > 4 * kChunk) {
+            // A huge paragraph: cut it after an ASCII byte (never inside a character).
+            size_t cut = ready.size();
+            while (cut > 0 && (static_cast<uint8_t>(ready[cut - 1]) & 0x80)) --cut;
+            if (cut > 0 && !flush(cut)) return false;
+        }
+    }
+    return ready.empty() || flush(ready.size());
+}
+
+// Index file: title '\n' text-size '\n' toc-count '\n' {offset '\t' depth '\t' label '\n'}
+bool WriteIndex(const std::string& index_path, const std::string& title, size_t size,
+                const std::vector<TocEntry>& toc) {
+    FILE* f = fopen(index_path.c_str(), "wb");
+    if (f == nullptr) return false;
+    bool ok = fprintf(f, "%s\n%u\n%u\n", OneLine(title).c_str(), static_cast<unsigned>(size),
+                      static_cast<unsigned>(toc.size())) > 0;
+    for (const TocEntry& e : toc) {
+        ok = ok && fprintf(f, "%u\t%d\t%s\n", static_cast<unsigned>(e.offset), e.depth, OneLine(e.label).c_str()) > 0;
+    }
+    return fclose(f) == 0 && ok;
+}
+
+bool ReadIndex(const std::string& index_path, const std::string& text_path, std::string* title, size_t* size,
+               std::vector<TocEntry>* toc) {
+    FILE* f = fopen(index_path.c_str(), "rb");
+    if (f == nullptr) return false;
+    fseek(f, 0, SEEK_END);
+    const long bytes = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (bytes <= 0 || bytes > 4 * 1024 * 1024) {
+        fclose(f);
+        return false;
+    }
+    std::string all(static_cast<size_t>(bytes), '\0');
+    const bool read_ok = fread(all.data(), 1, all.size(), f) == all.size();
+    fclose(f);
+    size_t pos = 0;
+    auto next_line = [&](std::string& line) {
+        const size_t nl = all.find('\n', pos);
+        if (nl == std::string::npos) return false;
+        line.assign(all, pos, nl - pos);
+        pos = nl + 1;
+        return true;
+    };
+    std::string size_line, count_line, entry;
+    if (!read_ok || !next_line(*title) || !next_line(size_line) || !next_line(count_line)) return false;
+    *size = strtoul(size_line.c_str(), nullptr, 10);
+    struct stat st = {};
+    if (*size == 0 || stat(text_path.c_str(), &st) != 0 || static_cast<size_t>(st.st_size) != *size) return false;
+    const long count = strtol(count_line.c_str(), nullptr, 10);
+    toc->clear();
+    toc->reserve(count > 0 ? static_cast<size_t>(count) : 0);
+    for (long i = 0; i < count; ++i) {
+        if (!next_line(entry)) return false;
+        const size_t t1 = entry.find('\t');
+        const size_t t2 = t1 == std::string::npos ? t1 : entry.find('\t', t1 + 1);
+        if (t2 == std::string::npos) return false;
+        toc->push_back({static_cast<size_t>(strtoul(entry.c_str(), nullptr, 10)),
+                        static_cast<int>(strtol(entry.c_str() + t1 + 1, nullptr, 10)), entry.substr(t2 + 1)});
+    }
+    return true;
+}
+
+// Delete this book's caches from other versions or older copies of the file.
+void RemoveStaleCaches(const std::string& key, const std::string& stem) {
+    DIR* d = opendir(kCacheDir);
+    if (d == nullptr) return;
+    std::vector<std::string> stale;
+    const std::string prefix = key + "-";
+    while (const dirent* e = readdir(d)) {
+        const std::string full = std::string(kCacheDir) + "/" + e->d_name;
+        if (strncmp(e->d_name, prefix.c_str(), prefix.size()) == 0 && full.compare(0, stem.size(), stem) != 0) {
+            stale.push_back(full);
+        }
+    }
+    closedir(d);
+    for (const std::string& f : stale) {
+        ESP_LOGI(TAG, "removing old cache %s", f.c_str());
+        remove(f.c_str());
+    }
+}
+
 } // namespace
 
 void TxtBook::Release() {
-    // Free the previous book before loading the next one: two multi-megabyte
-    // texts at once can exhaust PSRAM.
-    std::string().swap(text_);
+    std::string().swap(window_);
+    window_base_ = 0;
+    size_ = 0;
     std::vector<TocEntry>().swap(toc_);
     path_.clear();
     title_.clear();
+    text_path_.clear();
 }
 
 bool TxtBook::Open(const std::string& path) {
     Release();
-    if (IsEpubPath(path)) return OpenEpub(path);
-    const int64_t t0 = esp_timer_get_time();
-    FILE* f = fopen(path.c_str(), "rb");
-    if (f == nullptr) {
-        ESP_LOGW(TAG, "cannot open %s", path.c_str());
+    struct stat st = {};
+    if (stat(path.c_str(), &st) != 0 || st.st_size <= 0) {
+        ESP_LOGW(TAG, "cannot open %s (or empty)", path.c_str());
         return false;
     }
-    fseek(f, 0, SEEK_END);
-    const long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size <= 0 || static_cast<size_t>(size) > kMaxBytes) {
-        ESP_LOGW(TAG, "%s: size %ld not supported (max %u)", path.c_str(), size, static_cast<unsigned>(kMaxBytes));
-        fclose(f);
-        return false;
-    }
-    std::string raw;
-    raw.resize(static_cast<size_t>(size));
-    const size_t got = fread(raw.data(), 1, raw.size(), f);
-    fclose(f);
-    raw.resize(got);
-    const int64_t t1 = esp_timer_get_time();
+    mkdir(kCacheDir, 0775);
+    const std::string key = PositionKey(path).substr(1);
+    char stem[96];
+    snprintf(stem, sizeof(stem), "%s/%s-%lx-v%d", kCacheDir, key.c_str(), static_cast<unsigned long>(st.st_size),
+             kCacheVersion);
+    const std::string text_path = std::string(stem) + ".txt";
+    const std::string index_path = std::string(stem) + ".toc";
 
-    if (raw.size() >= 2 && static_cast<uint8_t>(raw[0]) == 0xFF && static_cast<uint8_t>(raw[1]) == 0xFE) {
-        raw = Utf16ToUtf8(raw.substr(2), false);
-    } else if (raw.size() >= 2 && static_cast<uint8_t>(raw[0]) == 0xFE && static_cast<uint8_t>(raw[1]) == 0xFF) {
-        raw = Utf16ToUtf8(raw.substr(2), true);
-    } else if (raw.size() >= 3 && memcmp(raw.data(), "\xEF\xBB\xBF", 3) == 0) {
-        raw.erase(0, 3);
+    const int64_t t0 = esp_timer_get_time();
+    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_)) {
+        ESP_LOGI(TAG, "%s: cached text %u bytes, %u TOC entries in %lld ms", title_.c_str(),
+                 static_cast<unsigned>(size_), static_cast<unsigned>(toc_.size()),
+                 static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    } else {
+        // Convert once to the card. The index is written last: it marks a
+        // complete cache, so an interrupted conversion is redone next time.
+        remove(index_path.c_str());
+        FILE* out = fopen(text_path.c_str(), "wb");
+        if (out == nullptr) {
+            ESP_LOGW(TAG, "cannot create %s", text_path.c_str());
+            return false;
+        }
+        setvbuf(out, nullptr, _IOFBF, 16 * 1024);
+        bool ok = false;
+        toc_.clear();
+        if (IsEpubPath(path)) {
+            EpubText epub;
+            ok = EpubToText(path, out, epub);
+            size_ = epub.text_size;
+            toc_ = std::move(epub.toc);
+            title_ = epub.title.empty() ? TitleFromPath(path) : OneLine(utf8ComposeNfc(epub.title));
+        } else if (FILE* in = fopen(path.c_str(), "rb")) {
+            ok = ConvertTxt(in, out, &size_);
+            fclose(in);
+            title_ = TitleFromPath(path);
+        }
+        ok = fclose(out) == 0 && ok && size_ > 0;
+        ok = ok && WriteIndex(index_path, title_, size_, toc_);
+        if (!ok) {
+            ESP_LOGW(TAG, "%s: conversion failed", path.c_str());
+            remove(text_path.c_str());
+            remove(index_path.c_str());
+            Release();
+            return false;
+        }
+        RemoveStaleCaches(key, stem);
+        ESP_LOGI(TAG, "%s: converted to %u bytes of text in %lld ms", title_.c_str(), static_cast<unsigned>(size_),
+                 static_cast<long long>((esp_timer_get_time() - t0) / 1000));
     }
-    NormaliseLineEnds(raw); // also drops NUL and other control characters
-    // NFC in place (it only shrinks): decomposed Vietnamese is common from
-    // macOS and some converters. Avoids a second copy of a large book.
-    utf8ComposeNfcInPlace(raw.data());
-    raw.resize(strlen(raw.c_str()));
-    text_ = std::move(raw);
     path_ = path;
-    title_ = TitleFromPath(path);
-    ESP_LOGI(TAG, "%s: %u bytes read in %lld ms, prepared in %lld ms", title_.c_str(), static_cast<unsigned>(got),
-             static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
+    text_path_ = text_path;
+    window_.reserve(kWindowBytes); // once: the window is refilled in place
+    window_base_ = 0;
     return true;
+}
+
+bool TxtBook::LoadWindow(size_t from, size_t to) const {
+    if (to - from > kWindowBytes / 2) to = from + kWindowBytes / 2;
+    // A quarter of the window behind `from` for paging back, the rest ahead.
+    const size_t start = from > kWindowBytes / 4 ? from - kWindowBytes / 4 : 0;
+    const size_t len = std::min(kWindowBytes, size_ - start);
+    const int64_t t0 = esp_timer_get_time();
+    FILE* f = fopen(text_path_.c_str(), "rb");
+    bool ok = f != nullptr && fseek(f, static_cast<long>(start), SEEK_SET) == 0;
+    window_.resize(len); // within the reserved capacity: no reallocation
+    ok = ok && fread(window_.data(), 1, len, f) == len;
+    if (f) fclose(f);
+    if (!ok) {
+        ESP_LOGW(TAG, "cannot read %s at %u", text_path_.c_str(), static_cast<unsigned>(start));
+        window_.clear();
+        window_base_ = from;
+        return false;
+    }
+    // Start and end on paragraph boundaries, keeping [from, to).
+    size_t head = 0;
+    if (start > 0) {
+        const size_t limit = from - start;
+        if (const void* nl = memchr(window_.data(), '\n', limit)) {
+            head = static_cast<const char*>(nl) - window_.data() + 1;
+        } else { // a huge paragraph: at least never start inside a character
+            while (head < limit && (static_cast<uint8_t>(window_[head]) & 0xC0) == 0x80) ++head;
+        }
+    }
+    size_t tail = len;
+    if (start + len < size_) {
+        const size_t need = std::min(to, start + len) - start;
+        const size_t nl = window_.rfind('\n');
+        if (nl != std::string::npos && nl + 1 >= need && nl + 1 > head) {
+            tail = nl + 1;
+        } else {
+            while (tail > need && (static_cast<uint8_t>(window_[tail - 1]) & 0x80)) --tail;
+        }
+    }
+    window_.resize(tail);
+    window_.erase(0, head);
+    window_base_ = start + head;
+    ESP_LOGI(TAG, "window %u..%u loaded in %lld ms", static_cast<unsigned>(window_base_),
+             static_cast<unsigned>(window_base_ + window_.size()),
+             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    return true;
+}
+
+const std::string& TxtBook::Window(size_t from, size_t to, size_t* base) const {
+    if (to > size_) to = size_;
+    if (from > to) from = to;
+    const bool covered = from >= window_base_ && to <= window_base_ + window_.size();
+    if (!covered && !text_path_.empty()) LoadWindow(from, to);
+    *base = window_base_;
+    return window_;
 }
 
 bool IsEpubPath(const std::string& path) {
@@ -140,99 +365,12 @@ bool IsEpubPath(const std::string& path) {
     return ext == ".epub";
 }
 
-bool TxtBook::OpenEpub(const std::string& path) {
-    // The converted text is cached on the card: converting a large book takes
-    // seconds, reopening the cache does not. Bump kCacheVersion whenever the
-    // conversion changes (saved positions are byte offsets into this text).
-    // Cache layout: title '\n' toc-count '\n' {offset '\t' depth '\t' label '\n'} text
-    constexpr int kCacheVersion = 2;
-    struct stat st = {};
-    if (stat(path.c_str(), &st) != 0) {
-        ESP_LOGW(TAG, "cannot open %s", path.c_str());
-        return false;
-    }
-    mkdir(kCacheDir, 0775);
-    char cache[96];
-    snprintf(cache, sizeof(cache), "%s/%s-%lx-v%d.txt", kCacheDir, PositionKey(path).c_str() + 1,
-             static_cast<unsigned long>(st.st_size), kCacheVersion);
-    toc_.clear();
-
-    const int64_t t0 = esp_timer_get_time();
-    if (FILE* f = fopen(cache, "rb")) {
-        fseek(f, 0, SEEK_END);
-        const long size = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        std::string all(static_cast<size_t>(size > 0 ? size : 0), '\0');
-        const size_t got = fread(all.data(), 1, all.size(), f);
-        fclose(f);
-        size_t pos = 0;
-        auto next_line = [&](std::string& line) {
-            const size_t nl = all.find('\n', pos);
-            if (nl == std::string::npos) return false;
-            line = all.substr(pos, nl - pos);
-            pos = nl + 1;
-            return true;
-        };
-        std::string title, count_line, entry;
-        bool ok = got == all.size() && next_line(title) && next_line(count_line);
-        const long count = ok ? strtol(count_line.c_str(), nullptr, 10) : 0;
-        for (long i = 0; ok && i < count; ++i) {
-            ok = next_line(entry);
-            const size_t t1 = entry.find('\t'), t2 = entry.find('\t', t1 + 1);
-            if (!ok || t1 == std::string::npos || t2 == std::string::npos) {
-                ok = false;
-                break;
-            }
-            toc_.push_back({static_cast<size_t>(strtoul(entry.c_str(), nullptr, 10)),
-                            static_cast<int>(strtol(entry.c_str() + t1 + 1, nullptr, 10)), entry.substr(t2 + 1)});
-        }
-        if (ok) {
-            title_ = title;
-            all.erase(0, pos); // in place: no second copy of the book
-            text_ = std::move(all);
-            path_ = path;
-            ESP_LOGI(TAG, "%s: cached text %u bytes, %u TOC entries in %lld ms", title_.c_str(),
-                     static_cast<unsigned>(text_.size()), static_cast<unsigned>(toc_.size()),
-                     static_cast<long long>((esp_timer_get_time() - t0) / 1000));
-            return true;
-        }
-        toc_.clear();
-    }
-
-    EpubText epub;
-    if (!EpubToText(path, epub)) return false;
-    // epub_text already NFC-composes and normalises: TOC offsets depend on it.
-    text_ = std::move(epub.text);
-    toc_ = std::move(epub.toc);
-    title_ = epub.title.empty() ? TitleFromPath(path) : utf8ComposeNfc(epub.title);
-    for (char& c : title_) {
-        if (c == '\n') c = ' ';
-    }
-    path_ = path;
-    if (FILE* f = fopen(cache, "wb")) {
-        bool ok = fprintf(f, "%s\n%u\n", title_.c_str(), static_cast<unsigned>(toc_.size())) > 0;
-        for (const TocEntry& e : toc_) {
-            std::string label = e.label;
-            for (char& c : label) {
-                if (c == '\n' || c == '\t') c = ' ';
-            }
-            ok = ok && fprintf(f, "%u\t%d\t%s\n", static_cast<unsigned>(e.offset), e.depth, label.c_str()) > 0;
-        }
-        ok = ok && fwrite(text_.data(), 1, text_.size(), f) == text_.size();
-        fclose(f);
-        if (!ok) remove(cache); // never keep a truncated cache
-    }
-    ESP_LOGI(TAG, "%s: EPUB converted in %lld ms", title_.c_str(),
-             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
-    return true;
-}
-
 void TxtBook::OpenText(std::string text, std::string title) {
-    toc_.clear();
+    Release();
     NormaliseLineEnds(text);
-    text_ = utf8ComposeNfc(text);
+    window_ = utf8ComposeNfc(text);
+    size_ = window_.size();
     title_ = std::move(title);
-    path_.clear();
 }
 
 size_t TxtBook::LoadPosition() const {
@@ -242,9 +380,11 @@ size_t TxtBook::LoadPosition() const {
     uint32_t pos = 0;
     nvs_get_u32(h, PositionKey(path_).c_str(), &pos);
     nvs_close(h);
-    if (pos >= text_.size()) return 0;
+    if (pos >= size_) return 0;
     // Never resume in the middle of a UTF-8 sequence.
-    while (pos > 0 && (static_cast<uint8_t>(text_[pos]) & 0xC0) == 0x80) --pos;
+    size_t base = 0;
+    const std::string& w = Window(pos, pos + 1, &base);
+    while (pos > base && pos - base < w.size() && (static_cast<uint8_t>(w[pos - base]) & 0xC0) == 0x80) --pos;
     return pos;
 }
 
