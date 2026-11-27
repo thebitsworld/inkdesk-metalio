@@ -15,6 +15,7 @@
 #include "fonts.h"
 #include "highlights.h"
 #include "metalio_bsp.h"
+#include "Utf8.h"
 #include "note_editor.h"
 #include "text_page.h"
 #include "txt_book.h"
@@ -56,17 +57,22 @@ static std::string NoteTest(const std::string& quote, const char* keys, const st
       continue;
     }
     // Codes of the editor's special keys (note_editor.cc): 1 capital, 2 backspace.
-    uint32_t code = *k == '^' ? 1 : *k == '<' ? 2 : static_cast<unsigned char>(*k);
+    const auto* u = reinterpret_cast<const unsigned char*>(k);
+    uint32_t code = utf8NextCodepoint(&u);
+    k = reinterpret_cast<const char*>(u) - 1;
+    if (code == '^') code = 1;
+    else if (code == '<') code = 2;
     if (capital && code >= 'a' && code <= 'z') code -= 0x20;
-    capital = *k == '^';
+    capital = code == 1;
     int x = 0, y = 0;
-    if (!editor.KeyCenter(code, &x, &y)) { // on the other layer
-      editor.LayerKeyCenter(&x, &y);
+    int tries = 0; // letters -> ?123 -> =\< -> letters
+    while (!editor.KeyCenter(code, &x, &y) && tries++ < 3) {
+      editor.NextLayerKeyCenter(&x, &y);
       editor.Touch(x, y);
-      if (!editor.KeyCenter(code, &x, &y)) {
-        fprintf(stderr, "NOTE: no key for '%c'\n", *k);
-        continue;
-      }
+    }
+    if (tries > 3) {
+      fprintf(stderr, "NOTE: no key for U+%04X\n", code);
+      continue;
     }
     editor.Touch(x, y);
   }

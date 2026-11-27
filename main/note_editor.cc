@@ -3,6 +3,7 @@
 #include "fonts.h"
 #include "metalio_bsp.h"
 #include "suggest.h"
+#include "Utf8.h"
 
 #include <algorithm>
 
@@ -26,26 +27,92 @@ constexpr int kBarTop = kKbTop - 12 - kBarH;
 constexpr int kTextBottom = kBarTop - 12;
 constexpr TextBox kTextBox = {kMarginX + 16, kTextTop + 20, kW - 2 * kMarginX - 32, kTextBottom - kTextTop - 40};
 constexpr int kGrayEvery = 20; // fast updates of the text box before a gray one clears the ghosts
-constexpr int kTouchScaleXPercent = 95; // keyboard touch x correction (see ApplyTouch)
+// Keyboard touch x correction (see ApplyTouch), per mille.
+constexpr int kTouchScaleXPermille = 975;
 
-// Special keys (characters are typed as their code).
-constexpr uint32_t kKeyShift = 1, kKeyBack = 2, kKeyLayer = 3, kKeyNone = 4;
+// Special keys (characters are typed as their code point).
+constexpr uint32_t kKeyShift = 1, kKeyBack = 2, kKeyLayer = 3, kKeyMore = 5;
 
+// Layers as on Gboard: letters, "?123" (digits, common symbols), "=\<" (more).
 const char* const kRow0[] = {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p"};
 const char* const kRow0Up[] = {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"};
 const char* const kRow1[] = {"a", "s", "d", "f", "g", "h", "j", "k", "l"};
 const char* const kRow1Up[] = {"A", "S", "D", "F", "G", "H", "J", "K", "L"};
 const char* const kRow2[] = {"z", "x", "c", "v", "b", "n", "m"};
 const char* const kRow2Up[] = {"Z", "X", "C", "V", "B", "N", "M"};
-const char* const kSym0[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
-const char* const kSym1[] = {"-", "/", ":", ";", "(", ")", "\"", "'", "!"};
-const char* const kSym2[] = {"?", "@", "&", "%", "+", "=", "*"};
+const char* const kSymA0[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+const char* const kSymA1[] = {"@", "#", "₫", "_", "&", "-", "+", "(", ")", "/"};
+const char* const kSymA2[] = {"*", "\"", "'", ":", ";", "!", "?"};
+// The UI font has no π ™ ✓ (Gboard's): … “ ” – take their places.
+const char* const kSymB0[] = {"~", "`", "|", "•", "√", "…", "÷", "×", "§", "∆"};
+const char* const kSymB1[] = {"$", "€", "£", "¥", "^", "°", "=", "{", "}", "\\"};
+const char* const kSymB2[] = {"%", "“", "”", "–", "©", "[", "]"};
+
+uint32_t CodeOf(const char* label) {
+    const auto* s = reinterpret_cast<const unsigned char*>(label);
+    return utf8NextCodepoint(&s);
+}
 
 void Frame(int x, int y, int w, int h, uint8_t gray) {
     metalio_panel_fill_rect(x, y, w, 1, gray);
     metalio_panel_fill_rect(x, y + h - 1, w, 1, gray);
     metalio_panel_fill_rect(x, y, 1, h, gray);
     metalio_panel_fill_rect(x + w - 1, y, 1, h, gray);
+}
+
+// Icons drawn with lines (the UI font has no arrows), centred on cx, cy.
+constexpr int kStroke = 3;
+
+void Dot(int x, int y) { metalio_panel_fill_rect(x, y, kStroke, kStroke, 0); }
+
+// Shift: an arrow up; filled while the next letter is a capital, with a bar
+// under it while caps lock is on.
+void DrawShiftIcon(int cx, int cy, bool filled, bool lock) {
+    constexpr int kHead = 14, kStem = 7, kStemH = 13;
+    const int top = cy - 17;
+    for (int r = 0; r <= kHead; ++r) {
+        if (filled) metalio_panel_fill_rect(cx - r, top + r, 2 * r + 1, 1, 0);
+        else {
+            Dot(cx - r - 1, top + r);
+            Dot(cx + r - 1, top + r);
+        }
+    }
+    const int base = top + kHead;
+    if (filled) {
+        metalio_panel_fill_rect(cx - kStem, base, 2 * kStem + 1, kStemH, 0);
+    } else {
+        metalio_panel_fill_rect(cx - kHead - 1, base, kHead - kStem + 1, kStroke, 0);
+        metalio_panel_fill_rect(cx + kStem, base, kHead - kStem + 2, kStroke, 0);
+        metalio_panel_fill_rect(cx - kStem, base, kStroke, kStemH, 0);
+        metalio_panel_fill_rect(cx + kStem - 1, base, kStroke, kStemH, 0);
+        metalio_panel_fill_rect(cx - kStem, base + kStemH - kStroke, 2 * kStem + 2, kStroke, 0);
+    }
+    if (lock) metalio_panel_fill_rect(cx - kStem - 2, base + kStemH + 5, 2 * kStem + 5, kStroke, 0);
+}
+
+// Backspace: a key cap pointing left with an x in it.
+void DrawBackIcon(int cx, int cy) {
+    constexpr int kHalf = 13;
+    const int left = cx - 22, body = cx - 22 + kHalf, right = cx + 20;
+    for (int r = 0; r <= kHalf; ++r) {
+        Dot(left + r, cy - r);
+        Dot(left + r, cy + r - 1);
+    }
+    metalio_panel_fill_rect(body, cy - kHalf, right - body, kStroke, 0);
+    metalio_panel_fill_rect(body, cy + kHalf - 1, right - body, kStroke, 0);
+    metalio_panel_fill_rect(right - kStroke, cy - kHalf, kStroke, 2 * kHalf + 2, 0);
+    for (int r = -5; r <= 5; ++r) {
+        Dot(cx + 3 + r - 1, cy + r - 1);
+        Dot(cx + 3 + r - 1, cy - r - 1);
+    }
+}
+
+// Enter: a line down on the right turning into an arrow to the left.
+void DrawEnterIcon(int cx, int cy) {
+    const int right = cx + 16, y = cy + 6;
+    metalio_panel_fill_rect(right - kStroke, cy - 14, kStroke, 20 + kStroke, 0);
+    metalio_panel_fill_rect(cx - 10, y, right - (cx - 10), kStroke, 0);
+    for (int c = 0; c <= 10; ++c) metalio_panel_fill_rect(cx - 20 + c, y + 1 - c, 1, 2 * c + 1, 0);
 }
 
 } // namespace
@@ -59,7 +126,8 @@ void NoteEditor::Open(const std::string& quote, const std::string& note) {
     }
     telex_.Reset(note);
     shift_ = false;
-    symbols_ = false;
+    caps_ = false;
+    layer_ = 0;
     fast_updates_ = 0;
     pending_keys_ = 0;
     keyboard_dirty_ = false;
@@ -92,26 +160,36 @@ void NoteEditor::DrawBar() {
 int NoteEditor::Keys(Key* out) const {
     int n = 0;
     const int y0 = kKbTop, y1 = kKbTop + kKeyH, y2 = kKbTop + 2 * kKeyH, y3 = kKbTop + 3 * kKeyH;
-    const bool up = shift_;
+    const bool up = shift_ || caps_;
+    const bool letters = layer_ == 0;
     for (int i = 0; i < 10; ++i) {
-        const char* l = symbols_ ? kSym0[i] : up ? kRow0Up[i] : kRow0[i];
-        out[n++] = {2 + i * 68, y0, 68, kKeyH, l, static_cast<uint32_t>(l[0])};
+        const char* l = layer_ == 1 ? kSymA0[i] : layer_ == 2 ? kSymB0[i] : up ? kRow0Up[i] : kRow0[i];
+        out[n++] = {2 + i * 68, y0, 68, kKeyH, l, CodeOf(l)};
     }
-    for (int i = 0; i < 9; ++i) {
-        const char* l = symbols_ ? kSym1[i] : up ? kRow1Up[i] : kRow1[i];
-        out[n++] = {36 + i * 68, y1, 68, kKeyH, l, static_cast<uint32_t>(l[0])};
+    if (letters) { // nine keys, half a key in
+        for (int i = 0; i < 9; ++i) {
+            const char* l = up ? kRow1Up[i] : kRow1[i];
+            out[n++] = {36 + i * 68, y1, 68, kKeyH, l, CodeOf(l)};
+        }
+    } else { // ten symbols
+        for (int i = 0; i < 10; ++i) {
+            const char* l = layer_ == 1 ? kSymA1[i] : kSymB1[i];
+            out[n++] = {2 + i * 68, y1, 68, kKeyH, l, CodeOf(l)};
+        }
     }
-    out[n++] = {0, y2, 102, kKeyH, symbols_ ? "" : "Hoa", symbols_ ? kKeyNone : kKeyShift};
+    // Shift on letters; on symbols the key to the other symbol page.
+    if (letters) out[n++] = {0, y2, 102, kKeyH, "Shift", kKeyShift};
+    else out[n++] = {0, y2, 102, kKeyH, layer_ == 1 ? "=\\<" : "?123", kKeyMore};
     for (int i = 0; i < 7; ++i) {
-        const char* l = symbols_ ? kSym2[i] : up ? kRow2Up[i] : kRow2[i];
-        out[n++] = {102 + i * 68, y2, 68, kKeyH, l, static_cast<uint32_t>(l[0])};
+        const char* l = layer_ == 1 ? kSymA2[i] : layer_ == 2 ? kSymB2[i] : up ? kRow2Up[i] : kRow2[i];
+        out[n++] = {102 + i * 68, y2, 68, kKeyH, l, CodeOf(l)};
     }
-    out[n++] = {578, y2, 106, kKeyH, "Xoá", kKeyBack};
-    out[n++] = {0, y3, 120, kKeyH, symbols_ ? "ABC" : "?123", kKeyLayer};
-    out[n++] = {120, y3, 68, kKeyH, ",", ','};
+    out[n++] = {578, y2, 106, kKeyH, "Back", kKeyBack};
+    out[n++] = {0, y3, 120, kKeyH, letters ? "?123" : "ABC", kKeyLayer};
+    out[n++] = {120, y3, 68, kKeyH, layer_ == 2 ? "<" : ",", layer_ == 2 ? '<' : ','};
     out[n++] = {188, y3, 320, kKeyH, "Telex", ' '};
-    out[n++] = {508, y3, 68, kKeyH, ".", '.'};
-    out[n++] = {576, y3, 108, kKeyH, "Dòng", '\n'};
+    out[n++] = {508, y3, 68, kKeyH, layer_ == 2 ? ">" : ".", layer_ == 2 ? '>' : '.'};
+    out[n++] = {576, y3, 108, kKeyH, "Enter", '\n'};
     return n;
 }
 
@@ -128,11 +206,13 @@ bool NoteEditor::KeyCenter(uint32_t code, int* x, int* y) const {
     return false;
 }
 
-void NoteEditor::LayerKeyCenter(int* x, int* y) const { KeyCenter(kKeyLayer, x, y); }
+void NoteEditor::NextLayerKeyCenter(int* x, int* y) const {
+    KeyCenter(layer_ == 1 ? kKeyMore : kKeyLayer, x, y); // letters -> ?123 -> =\< -> letters
+}
 
 std::string NoteEditor::SuggestionAt(int slot, int* x, int* y) const {
     const int cell = kW / kSuggestions;
-    *x = (slot * cell + cell / 2) * 100 / kTouchScaleXPercent; // ApplyTouch scales x back
+    *x = (slot * cell + cell / 2) * 1000 / kTouchScaleXPermille; // ApplyTouch scales x back
     *y = kBarTop + kBarH / 2;
     return slot < suggestion_count_ ? suggestions_[slot] : std::string();
 }
@@ -143,8 +223,20 @@ void NoteEditor::DrawKeyboard() {
     const int n = Keys(keys);
     for (int i = 0; i < n; ++i) {
         const Key& k = keys[i];
-        if (k.code == kKeyShift && shift_) metalio_panel_fill_rect(k.x + 4, k.y + 4, k.w - 8, k.h - 8, 11);
         Frame(k.x + 3, k.y + 3, k.w - 6, k.h - 6, 6);
+        const int cx = k.x + k.w / 2, cy = k.y + k.h / 2;
+        if (k.code == kKeyShift) {
+            DrawShiftIcon(cx, cy, shift_ || caps_, caps_);
+            continue;
+        }
+        if (k.code == kKeyBack) {
+            DrawBackIcon(cx, cy);
+            continue;
+        }
+        if (k.code == '\n') {
+            DrawEnterIcon(cx, cy);
+            continue;
+        }
         const int w = ui_.MeasureLine(k.label);
         ui_.DrawLine(k.label, k.x + (k.w - w) / 2, k.y + k.h / 2 + ui_.Ascender() / 2);
     }
@@ -219,8 +311,9 @@ NoteEditor::Result NoteEditor::ApplyTouch(int x, int y) {
     if (y < kBarTop) return Result::None;
     // Typing tests on the owner's unit: touches land right of the key aimed
     // at by about 5 % of x (a: -2 px, h: +20, m: +30), so near the right edge
-    // one key too far ("m" typed "Xoá"). Scale x back.
-    x = x * kTouchScaleXPercent / 100;
+    // one key too far ("m" typed "Xoá"). Scaling x by 0.95 felt too much to
+    // the owner once suggestions fixed the slips: now half of it (2.5 %).
+    x = x * kTouchScaleXPermille / 1000;
     if (y < kKbTop - 4) { // the suggestion bar: the word as shown there replaces the one typed
         const int slot = std::min(kSuggestions - 1, std::max(0, x * kSuggestions / kW));
         ESP_LOGD(TAG, "press %d,%d -> suggestion %d", x, y, slot);
@@ -248,12 +341,19 @@ NoteEditor::Result NoteEditor::ApplyTouch(int x, int y) {
     // Where the finger landed against the key's centre (to tune the correction).
     ESP_LOGD(TAG, "press %d,%d -> %s (%+d,%+d from centre)", x, y, hit ? hit->label : "-",
              hit ? x - (hit->x + hit->w / 2) : 0, hit ? y - (hit->y + hit->h / 2) : 0);
-    if (hit == nullptr || hit->code == kKeyNone) return Result::None;
-    if (hit->code == kKeyShift) {
-        shift_ = !shift_;
+    if (hit == nullptr) return Result::None;
+    if (hit->code == kKeyShift) { // off -> one capital -> caps lock -> off
+        if (caps_) {
+            caps_ = false;
+        } else if (shift_) {
+            shift_ = false;
+            caps_ = true;
+        } else {
+            shift_ = true;
+        }
         keyboard_dirty_ = true;
-    } else if (hit->code == kKeyLayer) {
-        symbols_ = !symbols_;
+    } else if (hit->code == kKeyLayer || hit->code == kKeyMore) {
+        layer_ = hit->code == kKeyMore ? (layer_ == 1 ? 2 : 1) : (layer_ == 0 ? 1 : 0);
         shift_ = false;
         keyboard_dirty_ = true;
     } else {

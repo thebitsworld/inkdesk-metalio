@@ -38,8 +38,8 @@ public:
 
     /** Centre of the key typing `code` on the current layer (host tests); false if absent. */
     bool KeyCenter(uint32_t code, int* x, int* y) const;
-    /** Centre of the key switching layers ("?123" / "ABC"). */
-    void LayerKeyCenter(int* x, int* y) const;
+    /** Centre of the key to the next layer: letters -> "?123" -> "=\<" -> letters. */
+    void NextLayerKeyCenter(int* x, int* y) const;
     /** A touch point on suggestion `slot` (0..2) and its word, "" if empty (host tests). */
     std::string SuggestionAt(int slot, int* x, int* y) const;
 
@@ -61,8 +61,9 @@ private:
     TextPage ui_;
     TelexComposer telex_;
     std::string quote_;
-    bool shift_ = false;   // next letter in capitals
-    bool symbols_ = false; // digits and punctuation layer
+    bool shift_ = false; // next letter in capitals
+    bool caps_ = false;  // every letter in capitals (shift touched twice)
+    int layer_ = 0;      // 0 letters, 1 "?123" (digits, common symbols), 2 "=\<" (more symbols)
     int fast_updates_ = 0; // since the last gray update of the text box
     size_t shown_start_ = 0;          // first byte of the text shown in the box
     int cursor_top_ = 0, cursor_bottom_ = 0; // rows of the cursor's line as last drawn

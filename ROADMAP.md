@@ -402,6 +402,15 @@ and table of contents (touch the middle of a page); USB drive mode
    - Host tests: `bash tools/host-render/test_suggest.sh [-v]` (19 cases),
      `test_telex.sh` (+ WordKeys/ReplaceWord cases); `render.sh ... --note`
      takes '#1'..'#3' to touch a suggestion.
+   - Same day, owner's asks: touch x scale halved (0.95 -> 0.975,
+     `kTouchScaleXPermille`; 0.95 felt too strong once suggestions fix
+     slips). Layout as Gboard: letters / "?123" (1-0; @ # ₫ _ & - + ( ) /;
+     "=\<" * " ' : ; ! ? backspace) / "=\<" (~ ` | • √ … ÷ × § ∆; $ € £ ¥ ^ °
+     = { } \; "?123" % “ ” – © [ ] backspace; < > by the space). Shift,
+     backspace and enter are drawn icons (the UI font has no arrows, nor
+     π ™ ✓, hence … “ ” – in their places). Shift: one capital, touched
+     twice caps lock (bar under the arrow), third time off. Host render:
+     `--note` takes UTF-8 symbols and walks the three layers.
    - To check on the device: is the bar easy to hit (y 724-796, x split in
      3 after the 0.95 x scale), does an update stay one refresh, are the
      words the right ones while typing without marks.
