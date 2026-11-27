@@ -100,7 +100,14 @@ mean "read the vendor code, write our own".
       any) and decoded to NFC UTF-8 (`main/vn_legacy.cc`). TXT cache v8.
 - [ ] Long-press a word: offline English-Vietnamese dictionary on SD;
       save the word to a word list with its sentence.
-- [ ] Highlights and notes, exported as Markdown / `My Clippings.txt`.
+- [x] Highlights (27 November 2026, owner checked on the device): hold a
+      word 0.6 s (buzz), optionally slide to another word, let go; bar
+      "Tô sáng / Xoá tô sáng / Huỷ". Light gray background on the page; list
+      from the contents ("Tô sáng ›"); saved per book in
+      `/sd/.inkdesk/<key>.hl`, exported to `/sd/notes/<title>.md` on every
+      change (`main/highlights.cc`, `main/highlights_view.cc`).
+- [ ] Notes on highlights: needs an on-screen Vietnamese keyboard (Telex);
+      `Highlight::note` is already saved and exported. Then `My Clippings.txt`.
 - [ ] Reading stats: minutes per day, streak, daily goal.
 - [ ] KOSync progress sync, OPDS catalogues, Wi-Fi/USB book transfer (vendor
       has USB MSC and AP/Wi-Fi transfer).
@@ -302,6 +309,20 @@ and table of contents (touch the middle of a page); USB drive mode
    byte-identical to before; UTF-8 with stray bytes stays UTF-8; a Latin-1
    French line reads right. TXT caches are now v8 (`kTxtCacheVersion`);
    EPUB caches stay v7.
+8. Highlights: done, owner checked on the device (27 November 2026).
+   `TextPage` records a box per drawn word (`WordHits`) and draws `Mark`
+   ranges as a gray background behind words (gap to the next word filled
+   when the mark goes on); pages without marks are pixel-identical to
+   before (host check). The main loop times each touch: held >= 0.6 s is a
+   long press (`App::WantsLongPress`, buzz when it starts to count);
+   `ReaderView::WordRangeAt` picks the words nearest the press and release
+   points (40 px slop). `Highlights` merges overlapping ranges, stores
+   begin/end/time/quote/note (tab-separated, escaped) and, when a cache
+   version moves the text, finds each quote again within 32 KB (searching
+   the text without marks). Host test: `render.sh <book> <out> --hl` (add,
+   merge, reload, moved text, remove; draws the result). Not done: notes
+   (keyboard), `My Clippings.txt`; highlights of the built-in sample are
+   not kept.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

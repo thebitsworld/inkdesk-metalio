@@ -76,6 +76,11 @@ private:
     mutable size_t window_base_ = 0;
 };
 
+/** 8 hex digits naming a book's files in the cache folder (FNV-1a of its path). */
+std::string BookKey(const std::string& path);
+/** Folder of the books' caches and other per-book files. */
+const char* BookCacheDir();
+
 /** True for "*.epub" (any case); TxtBook::Open converts those to text. */
 bool IsEpubPath(const std::string& path);
 

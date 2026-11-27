@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+
 #include "epub_text.h"
 #include "fonts.h"
+#include "highlights.h"
 #include "text_page.h"
 #include "txt_book.h"
 
@@ -28,6 +31,8 @@ extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray
 static const TextBox kBox = {40, 48, 684 - 80, 1216 - 48 - 90};
 static constexpr size_t kAhead = 16 * 1024; // as in reader_view.cc
 
+static const Highlights* g_highlights = nullptr; // drawn like ReaderView does (--hl)
+
 // One page through the window, as ReaderView::Show does; returns the next start.
 static size_t WindowPage(const TxtBook& book, TextPage& page, size_t start, bool draw) {
   size_t base = 0;
@@ -35,6 +40,14 @@ static size_t WindowPage(const TxtBook& book, TextPage& page, size_t start, bool
   if (start < base || start - base > text.size()) {
     fprintf(stderr, "window %zu+%zu does not cover %zu\n", base, text.size(), start);
     exit(2);
+  }
+  if (g_highlights) {
+    std::vector<TextPage::Mark> marks;
+    for (const Highlight& h : g_highlights->Items()) {
+      if (h.found && h.end > base && h.begin < base + text.size())
+        marks.push_back({std::max(h.begin, base) - base, std::min(h.end, base + text.size()) - base, 13});
+    }
+    page.SetMarks(std::move(marks));
   }
   PageStyle style;
   return base + (draw ? page.DrawPage(text, start - base, kBox, style) : page.MeasurePage(text, start - base, kBox, style));
@@ -51,16 +64,104 @@ static std::string AllText(const TxtBook& book) {
   return all;
 }
 
+// --hl: highlight words of the first page through Highlights, as a long
+// press would, then check saving, merging, reloading, finding a moved quote
+// again and removing. Leaves the highlights in `out` for drawing.
+static bool HighlightTest(const std::string& path, const TxtBook& book, TextPage& page, size_t start, Highlights* out) {
+  // The first page with enough words (EPUBs often start with a cover).
+  size_t base = 0;
+  for (int i = 0; i < 10 && start < book.Size(); ++i) {
+    for (auto& row : g_fb) for (auto& p : row) p = 15;
+    book.Window(start, start + kAhead, &base);
+    const size_t next = WindowPage(book, page, start, true); // fills the word boxes
+    if (page.WordHits().size() >= 30 || next <= start) break;
+    start = next;
+  }
+  const auto words = page.WordHits();
+  if (words.size() < 30) {
+    fprintf(stderr, "HL: first page too short (%zu words)\n", words.size());
+    return false;
+  }
+  auto fail = [](const char* what) {
+    fprintf(stderr, "HL FAIL: %s\n", what);
+    return false;
+  };
+  Highlights h;
+  h.Load(path, &book);
+  while (!h.Items().empty()) h.RemoveOverlapping(0, book.Size()); // from an earlier run
+  if (!h.Add(base + words[3].begin, base + words[9].end)) return fail("add 1");
+  if (!h.Add(base + words[20].begin, base + words[22].end)) return fail("add 2");
+  if (!h.Add(base + words[8].begin, base + words[12].end)) return fail("add 3 (merge)");
+  if (h.Items().size() != 2) return fail("overlapping highlights were not merged");
+  if (h.Items()[0].begin != base + words[3].begin || h.Items()[0].end != base + words[12].end)
+    return fail("merged range");
+  for (const Highlight& x : h.Items()) fprintf(stderr, "HL %zu..%zu \"%s\"\n", x.begin, x.end, x.quote.c_str());
+
+  Highlights again;
+  again.Load(path, &book);
+  if (again.Items().size() != 2) return fail("reload count");
+  for (size_t i = 0; i < 2; ++i) {
+    const Highlight &a = h.Items()[i], &b = again.Items()[i];
+    if (a.begin != b.begin || a.end != b.end || a.quote != b.quote || !b.found) return fail("reload differs");
+  }
+
+  // A moved text: shift the saved offsets and let Load find the quotes again.
+  const std::string file = std::string(BookCacheDir()) + "/" + BookKey(path) + ".hl";
+  {
+    FILE* f = fopen(file.c_str(), "rb");
+    std::string all;
+    char buf[4096];
+    for (size_t n; f && (n = fread(buf, 1, sizeof buf, f)) > 0;) all.append(buf, n);
+    if (f) fclose(f);
+    std::string shifted;
+    size_t pos = 0;
+    for (int line = 0; pos < all.size(); ++line) {
+      size_t nl = all.find('\n', pos);
+      std::string l = all.substr(pos, nl - pos);
+      pos = nl + 1;
+      if (line > 0) {
+        unsigned b, e;
+        char* rest = nullptr;
+        b = strtoul(l.c_str(), &rest, 10);
+        e = strtoul(rest + 1, &rest, 10);
+        l = std::to_string(b + 7) + "\t" + std::to_string(e + 7) + rest;
+      }
+      shifted += l + "\n";
+    }
+    f = fopen(file.c_str(), "wb");
+    fwrite(shifted.data(), 1, shifted.size(), f);
+    fclose(f);
+  }
+  Highlights moved;
+  moved.Load(path, &book);
+  for (size_t i = 0; i < 2; ++i) {
+    // Found again at the same text; a style mark right before the quote may be left out.
+    const Highlight &a = h.Items()[i], &b = moved.Items()[i];
+    if (b.begin < a.begin || b.begin > a.begin + 6 || a.end != b.end || !b.found || a.quote != b.quote) {
+      fprintf(stderr, "HL want %zu..%zu got %zu..%zu found=%d\n", a.begin, a.end, b.begin, b.end, b.found);
+      return fail("moved quote not found again");
+    }
+  }
+
+  if (moved.RemoveOverlapping(base + words[21].begin, base + words[21].end) != 1 || moved.Items().size() != 1)
+    return fail("remove");
+  if (!moved.Add(base + words[20].begin, base + words[22].end)) return fail("add again");
+  fprintf(stderr, "HL OK: add, merge, reload, moved text, remove; export %s\n", moved.ExportPath().c_str());
+  out->Load(path, &book);
+  return out->Items().size() == 2;
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) {
     fprintf(stderr, "usage: %s <book> <outdir> [toc-index] [--check]\n", argv[0]);
     return 1;
   }
   const std::string path = argv[1], out = argv[2];
-  bool check = false;
+  bool check = false, hl = false;
   int toc_index = -1;
   for (int i = 3; i < argc; ++i) {
     if (strcmp(argv[i], "--check") == 0) check = true;
+    else if (strcmp(argv[i], "--hl") == 0) hl = true;
     else toc_index = atoi(argv[i]);
   }
   TxtBook book;
@@ -84,6 +185,9 @@ int main(int argc, char** argv) {
   page.SetHyphenate(book.Hyphenate());
   fprintf(stderr, "hyphenation %s\n", book.Hyphenate() ? "on" : "off");
   size_t start = toc_index >= 0 ? book.Toc().at(toc_index).offset : 0;
+  Highlights highlights;
+  if (hl && !HighlightTest(path, book, page, start, &highlights)) return 4;
+  if (hl) g_highlights = &highlights;
   for (int n = 1; n <= 6 && start < book.Size(); ++n) {
     for (auto& row : g_fb) for (auto& p : row) p = 15;
     const size_t next = WindowPage(book, page, start, true);

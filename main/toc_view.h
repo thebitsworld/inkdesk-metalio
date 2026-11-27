@@ -2,7 +2,8 @@
 
 // Table of contents of the open book: one row per entry, indented by depth,
 // the current chapter marked. Touch an entry to jump there; Vol+/Vol- page
-// the list; BOOT (or touching the header) goes back to the page.
+// the list; BOOT (or the left of the header) goes back to the page; the
+// right of the header ("Tô sáng") lists the highlights.
 
 #include <cstddef>
 #include <vector>
@@ -21,8 +22,10 @@ public:
 
     /** Entry under a logical touch point, or nullptr. */
     const TocEntry* Hit(int x, int y) const;
-    /** The header row (back to the book). */
+    /** The left of the header row (back to the book). */
     bool HitBack(int x, int y) const;
+    /** The right of the header row ("Tô sáng": the book's highlights). */
+    bool HitHighlights(int x, int y) const;
 
 private:
     int PageCount() const;

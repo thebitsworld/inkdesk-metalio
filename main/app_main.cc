@@ -6,9 +6,12 @@
 //   hardware test.
 // Reader: touch right half / Vol- next page, left half / Vol+ previous page,
 //   middle of the page: table of contents; BOOT returns to the library.
-//   Every 8th turn is a clean refresh.
+//   Every 8th turn is a clean refresh. Hold a word (0.6 s, it buzzes) and
+//   let go, or slide to another word first: the words between are selected
+//   and a bar offers Tô sáng (highlight) / Xoá tô sáng / Huỷ.
 // Contents: touch a chapter to jump there, the header or BOOT to go back;
-//   Vol+/Vol- page the list.
+//   "Tô sáng" (top right) lists the book's highlights; Vol+/Vol- page the list.
+// Highlights: touch one to go to it; the header or BOOT goes back.
 // Hardware test: frame, 16-level gray ramp, orientation marker; touch draws
 //   dots (fast DU); Vol+ redraws, Vol- vibrates; BOOT returns to the library.
 // Everywhere: short power press toggles the frontlight; long press (3 s)
@@ -19,6 +22,8 @@
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
 #include "fonts.h"
+#include "highlights.h"
+#include "highlights_view.h"
 #include "metalio_bsp_hooks.h"
 #include "frontlight.h"
 #include "library_view.h"
@@ -53,7 +58,9 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, HardwareTest, Usb, Settings };
+enum class Mode { Library, Reader, Toc, Highlights, HardwareTest, Usb, Settings };
+
+constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
 bool MountSd() {
     if (metalio_sd_mount() != ESP_OK) return false;
@@ -140,7 +147,24 @@ public:
         ShowLibrary();
     }
 
-    void OnTouchRelease(const metalio_touch_point_t& p) {
+    /** A long press means something here (selecting words in the reader). */
+    bool WantsLongPress() const {
+        return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen();
+    }
+
+    // `long_press`: held at least kLongPressUs; p.x/p.y is where it was let go.
+    void OnTouchRelease(const metalio_touch_point_t& p, bool long_press) {
+        if (mode_ == Mode::Reader && reader_.Selecting()) {
+            OnSelectionTouch(p);
+            return;
+        }
+        if (mode_ == Mode::Reader && long_press && WantsLongPress()) {
+            size_t begin = 0, end = 0;
+            if (reader_.WordRangeAt(p.start_x, p.start_y, p.x, p.y, &begin, &end)) {
+                reader_.ShowSelection(begin, end, highlights_.Overlaps(begin, end));
+            }
+            return;
+        }
         switch (mode_) {
         case Mode::Library:
             if (library_.HitSettingsButton(p.start_x, p.start_y)) {
@@ -180,14 +204,42 @@ public:
             if (const TocEntry* e = toc_.Hit(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
                 reader_.JumpTo(e->offset);
+            } else if (toc_.HitHighlights(p.start_x, p.start_y)) {
+                mode_ = Mode::Highlights;
+                highlights_view_.Open(&highlights_, &book_, reader_.Position());
             } else if (toc_.HitBack(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
                 reader_.Show(METALIO_REFRESH_FULL);
             }
             break;
+        case Mode::Highlights:
+            if (const Highlight* h = highlights_view_.Hit(p.start_x, p.start_y)) {
+                mode_ = Mode::Reader;
+                reader_.JumpTo(h->begin);
+            } else if (highlights_view_.HitBack(p.start_x, p.start_y)) {
+                mode_ = Mode::Toc;
+                toc_.Show();
+            }
+            break;
         case Mode::HardwareTest:
             break;
         }
+    }
+
+    // A touch while words are selected: a bar button, or anywhere else to cancel.
+    void OnSelectionTouch(const metalio_touch_point_t& p) {
+        const size_t begin = reader_.SelectionBegin(), end = reader_.SelectionEnd();
+        switch (reader_.SelectionHit(p.start_x, p.start_y)) {
+        case ReaderView::SelectionAction::Highlight:
+            if (!highlights_.Add(begin, end)) ESP_LOGW(TAG, "highlight not saved");
+            break;
+        case ReaderView::SelectionAction::Remove:
+            highlights_.RemoveOverlapping(begin, end);
+            break;
+        default:
+            break;
+        }
+        reader_.EndSelection();
     }
 
     void OnTouchDown(const metalio_touch_point_t& p) {
@@ -209,7 +261,9 @@ public:
             }
             break;
         case Mode::Reader:
-            if (reader_.NoteOpen()) {
+            if (reader_.Selecting()) {
+                reader_.EndSelection(); // any key cancels the selection
+            } else if (reader_.NoteOpen()) {
                 reader_.CloseNote();
             } else if (k == kBoot) {
                 ShowLibrary();
@@ -229,6 +283,14 @@ public:
                 reader_.Show(METALIO_REFRESH_FULL);
             } else {
                 toc_.Page(k == kVolDown ? 1 : -1);
+            }
+            break;
+        case Mode::Highlights:
+            if (k == kBoot) {
+                mode_ = Mode::Toc;
+                toc_.Show();
+            } else {
+                highlights_view_.Page(k == kVolDown ? 1 : -1);
             }
             break;
         case Mode::HardwareTest:
@@ -315,7 +377,9 @@ private:
             return false;
         }
         if (!path.empty()) SaveLastBookPath(path);
+        highlights_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
         mode_ = Mode::Reader;
+        reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
         return true;
@@ -346,6 +410,9 @@ private:
             break;
         case Mode::Toc:
             toc_.Show();
+            break;
+        case Mode::Highlights:
+            highlights_view_.Show();
             break;
         case Mode::Settings:
             settings_.Show();
@@ -430,9 +497,11 @@ private:
     Mode mode_ = Mode::Library;
     bool sd_ok_ = false;
     TxtBook book_;
+    Highlights highlights_;
     LibraryView library_;
     ReaderView reader_;
     TocView toc_;
+    HighlightsView highlights_view_;
     SettingsView settings_;
     UsbView usb_;
     TextPage ui_{UiFont()};
@@ -463,8 +532,17 @@ extern "C" void app_main(void) {
             if (app.InHardwareTest()) {
                 app.OnTouchDown(p);
             } else {
-                while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10)); // act on release
-                app.OnTouchRelease(p);
+                // Act on release; a long hold buzzes once when it starts to count.
+                const int64_t down_at = esp_timer_get_time();
+                bool buzzed = false;
+                while (metalio_touch_read(&p)) {
+                    if (!buzzed && app.WantsLongPress() && esp_timer_get_time() - down_at >= kLongPressUs) {
+                        MetalioVibe_Pulse();
+                        buzzed = true;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                app.OnTouchRelease(p, esp_timer_get_time() - down_at >= kLongPressUs);
             }
         }
 

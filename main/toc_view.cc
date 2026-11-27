@@ -17,18 +17,6 @@ constexpr int kRows = 10;
 constexpr int kIndent = 28;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 
-std::string Ellipsize(TextPage& font, std::string s, int max_w) {
-    if (font.MeasureLine(s.c_str()) <= max_w) return s;
-    while (!s.empty()) {
-        do {
-            s.pop_back();
-        } while (!s.empty() && (static_cast<uint8_t>(s.back()) & 0xC0) == 0x80);
-        if (!s.empty()) s.pop_back();
-        if (font.MeasureLine((s + "…").c_str()) <= max_w) return s + "…";
-    }
-    return s;
-}
-
 } // namespace
 
 TocView::TocView() : ui_(UiFont()) {}
@@ -58,6 +46,8 @@ void TocView::Page(int delta) {
 void TocView::Show() {
     metalio_panel_clear();
     ui_.DrawLine("‹ Mục lục", kMarginX, kHeaderBaseline);
+    constexpr const char* kHighlights = "Tô sáng ›";
+    ui_.DrawLine(kHighlights, METALIO_LOGICAL_W - kMarginX - ui_.MeasureLine(kHighlights), kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     const int n = static_cast<int>(toc_->size());
@@ -71,7 +61,7 @@ void TocView::Show() {
         const int top = kListTop + (i - first) * kRowH;
         const int baseline = top + kRowH / 2 + ui_.Ascender() / 2 - 4;
         const int x = kMarginX + 20 + std::min(e.depth, 4) * kIndent;
-        const std::string label = Ellipsize(ui_, e.label, METALIO_LOGICAL_W - kMarginX - x);
+        const std::string label = EllipsizeLine(ui_, e.label, METALIO_LOGICAL_W - kMarginX - x);
         if (i == current_) metalio_panel_fill_rect(kMarginX, top + 18, 6, kRowH - 36, 0); // current chapter
         ui_.DrawLine(label.c_str(), x, baseline);
         metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
@@ -93,6 +83,9 @@ const TocEntry* TocView::Hit(int x, int y) const {
 }
 
 bool TocView::HitBack(int x, int y) const {
-    (void)x;
-    return y < kListTop - 16;
+    return y < kListTop - 16 && x < METALIO_LOGICAL_W / 2;
+}
+
+bool TocView::HitHighlights(int x, int y) const {
+    return y < kListTop - 16 && x >= METALIO_LOGICAL_W / 2;
 }

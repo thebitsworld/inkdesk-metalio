@@ -52,6 +52,10 @@ inline bool NoteMarkAt(const char* p, const char* end) {
 /** The text without style and note marks (labels, titles). */
 std::string StripStyleMarks(const std::string& s);
 
+class TextPage;
+/** `s` cut to fit `max_w` pixels on one line of `font`, with "…" when cut. */
+std::string EllipsizeLine(const TextPage& font, std::string s, int max_w);
+
 /**
  * A paragraph "U+E005 <w>x<h>@<offset>" is a picture: w x h pixels, packed
  * 4-bit gray (image_gray.h PackGray4) at `offset` in the book's image file.
@@ -100,6 +104,24 @@ public:
     };
     const std::vector<NoteHit>& NoteHits() const { return note_hits_; }
 
+    /** A word drawn by the last DrawPage: its box and text range [begin, end). */
+    struct WordHit {
+        int x, y, w, h;
+        size_t begin, end;
+    };
+    const std::vector<WordHit>& WordHits() const { return word_hits_; }
+
+    /**
+     * Text ranges [begin, end) (offsets into the text of the next DrawPage)
+     * drawn on a gray background: highlights and the selection. A later
+     * range wins where they overlap. Kept until changed.
+     */
+    struct Mark {
+        size_t begin, end;
+        uint8_t gray; // 0 black .. 15 white
+    };
+    void SetMarks(std::vector<Mark> marks) { marks_ = std::move(marks); }
+
     /**
      * Lay out text starting at byte offset `start` into `box` and draw it.
      * Returns the byte offset of the first character that did not fit
@@ -129,8 +151,12 @@ private:
     void DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset);
     // The longest hyphenated start of [begin, end) that fits `room`; false if none.
     bool Hyphenate(const char* begin, const char* end, int style, int room, Word* out) const;
-    // Draw a laid-out word (and its hyphen); records note references.
+    // Draw a laid-out word (and its hyphen); records note references and the word's box.
     void DrawLaidOutWord(const Word& w, int x, int baseline, const char* text_base);
+    // Gray of the last mark covering [begin, end), or -1.
+    int MarkGray(size_t begin, size_t end) const;
+    // Draw a line's words at `xs`, with mark backgrounds first.
+    void DrawLineWords(const std::vector<Word>& line, const std::vector<int>& xs, int baseline, const char* text_base);
     int SpaceWidth() const;
     const EpdFontData* FontFor(int style) const { return heading_para_ ? heading_ : styles_[style]; }
 
@@ -143,4 +169,6 @@ private:
     ImageReader image_reader_;
     bool hyphenate_ = false;
     std::vector<NoteHit> note_hits_;
+    std::vector<WordHit> word_hits_;
+    std::vector<Mark> marks_;
 };

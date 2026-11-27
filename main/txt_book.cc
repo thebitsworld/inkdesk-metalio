@@ -547,6 +547,10 @@ const std::string& TxtBook::Window(size_t from, size_t to, size_t* base) const {
     return window_;
 }
 
+std::string BookKey(const std::string& path) { return PositionKey(path).substr(1); }
+
+const char* BookCacheDir() { return kCacheDir; }
+
 bool IsEpubPath(const std::string& path) {
     if (path.size() < 5) return false;
     std::string ext = path.substr(path.size() - 5);

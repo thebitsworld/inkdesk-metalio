@@ -3,6 +3,7 @@
 #include "battery_icon.h"
 #include "fonts.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -17,22 +18,25 @@ constexpr TextBox kPageBox = {40, 48, METALIO_LOGICAL_W - 80, METALIO_LOGICAL_H 
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr size_t kBackStep = 6000; // bytes to back up when paging before the resume point
 constexpr size_t kAhead = 16 * 1024; // text needed after a page start (a page is a few KB)
+constexpr uint8_t kHighlightGray = 13; // light: black text stays crisp
+constexpr uint8_t kSelectionGray = 10;
+constexpr int kBarTop = METALIO_LOGICAL_H - 90; // the action bar covers the footer
+constexpr int kWordSlop = 40;                   // pixels around a word that still pick it
+
+// Buttons of the selection bar, left to right.
+struct BarButton {
+    const char* label;
+    ReaderView::SelectionAction action;
+};
+int BarButtons(bool can_remove, BarButton* out) {
+    int n = 0;
+    out[n++] = {"Tô sáng", ReaderView::SelectionAction::Highlight};
+    if (can_remove) out[n++] = {"Xoá tô sáng", ReaderView::SelectionAction::Remove};
+    out[n++] = {"Huỷ", ReaderView::SelectionAction::Cancel};
+    return n;
+}
 // Pictures are scaled to the text box when a book is converted.
 static_assert(kPageBox.w == kBookImageMaxW && kPageBox.h == kBookImageMaxH, "update kBookImageMax* and kCacheVersion");
-
-// Cut a UTF-8 string to fit `max_w` pixels, adding an ellipsis.
-std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
-    if (font.MeasureLine(s.c_str()) <= max_w) return s;
-    std::string out = s;
-    while (!out.empty()) {
-        do {
-            out.pop_back();
-        } while (!out.empty() && (static_cast<uint8_t>(out.back()) & 0xC0) == 0x80);
-        if (!out.empty()) out.pop_back(); // drop the lead byte too
-        if (font.MeasureLine((out + "…").c_str()) <= max_w) return out + "…";
-    }
-    return out;
-}
 
 } // namespace
 
@@ -47,6 +51,7 @@ void ReaderView::Open(const TxtBook* book) {
     book_ = book;
     body_.SetHyphenate(book->Hyphenate());
     note_open_ = false;
+    selecting_ = false;
     starts_.assign(1, book->LoadPosition());
     index_ = 0;
     at_end_ = false;
@@ -94,6 +99,21 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     size_t next = start;
     note_open_ = false;
     page_base_ = base;
+    {
+        // Highlights and the selection, as offsets into this window.
+        std::vector<TextPage::Mark> marks;
+        const size_t wend = base + text.size();
+        auto add = [&](size_t b, size_t e, uint8_t gray) {
+            if (e > base && b < wend) marks.push_back({std::max(b, base) - base, std::min(e, wend) - base, gray});
+        };
+        if (highlights_ != nullptr) {
+            for (const Highlight& h : highlights_->Items()) {
+                if (h.found) add(h.begin, h.end, kHighlightGray);
+            }
+        }
+        if (selecting_) add(sel_begin_, sel_end_, kSelectionGray);
+        body_.SetMarks(std::move(marks));
+    }
     if (readable) {
         next = base + body_.DrawPage(text, start - base, kPageBox, style_);
         if (index_ + 1 == starts_.size() && next < total) starts_.push_back(next);
@@ -103,19 +123,33 @@ void ReaderView::Show(metalio_refresh_t refresh) {
         at_end_ = true; // no next page to go to
     }
 
-    // Footer: percentage read, then the current chapter (or the title).
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
-    char left[24];
-    snprintf(left, sizeof(left), "%u%%", pct);
-    int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
-    const int battery_w = DrawBattery(ui_, kPageBox.x + left_w + 24, kFooterBaseline);
-    if (battery_w > 0) left_w += 24 + battery_w;
-    const int title_x = kPageBox.x + left_w + 24;
-    const TocEntry* chapter = CurrentChapter();
-    const std::string title =
-        Ellipsize(ui_, chapter ? chapter->label : book_->Title(), kPageBox.x + kPageBox.w - title_x);
-    ui_.DrawLine(title.c_str(), kPageBox.x + kPageBox.w - ui_.MeasureLine(title.c_str()), kFooterBaseline);
-    metalio_panel_fill_rect(kPageBox.x, kFooterBaseline - ui_.Ascender() - 14, kPageBox.w, 1, 8);
+    if (selecting_) {
+        // Action bar instead of the footer: one cell per button.
+        BarButton buttons[3];
+        const int n = BarButtons(can_remove_, buttons);
+        metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, METALIO_LOGICAL_H - kBarTop, 15);
+        metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, 3, 0);
+        const int cell = METALIO_LOGICAL_W / n;
+        for (int i = 0; i < n; ++i) {
+            if (i > 0) metalio_panel_fill_rect(i * cell, kBarTop + 16, 2, METALIO_LOGICAL_H - kBarTop - 32, 8);
+            const int w = ui_.MeasureLine(buttons[i].label);
+            ui_.DrawLine(buttons[i].label, i * cell + (cell - w) / 2, kBarTop + 45 + ui_.Ascender() / 2);
+        }
+    } else {
+        // Footer: percentage read, then the current chapter (or the title).
+        char left[24];
+        snprintf(left, sizeof(left), "%u%%", pct);
+        int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
+        const int battery_w = DrawBattery(ui_, kPageBox.x + left_w + 24, kFooterBaseline);
+        if (battery_w > 0) left_w += 24 + battery_w;
+        const int title_x = kPageBox.x + left_w + 24;
+        const TocEntry* chapter = CurrentChapter();
+        const std::string title =
+            EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kPageBox.x + kPageBox.w - title_x);
+        ui_.DrawLine(title.c_str(), kPageBox.x + kPageBox.w - ui_.MeasureLine(title.c_str()), kFooterBaseline);
+        metalio_panel_fill_rect(kPageBox.x, kFooterBaseline - ui_.Ascender() - 14, kPageBox.w, 1, 8);
+    }
     const int64_t t1 = esp_timer_get_time();
 
     metalio_panel_refresh(refresh);
@@ -189,7 +223,57 @@ void ReaderView::CloseNote() {
     Show(METALIO_REFRESH_GRAY);
 }
 
+bool ReaderView::WordRangeAt(int x0, int y0, int x1, int y1, size_t* begin, size_t* end) const {
+    // The word nearest to a point (distance to its box), within kWordSlop.
+    auto nearest = [this](int x, int y) -> const TextPage::WordHit* {
+        const TextPage::WordHit* best = nullptr;
+        int best_d = kWordSlop * kWordSlop + 1;
+        for (const TextPage::WordHit& w : body_.WordHits()) {
+            const int dx = x < w.x ? w.x - x : (x > w.x + w.w ? x - w.x - w.w : 0);
+            const int dy = y < w.y ? w.y - y : (y > w.y + w.h ? y - w.y - w.h : 0);
+            const int d = dx * dx + dy * dy;
+            if (d < best_d) {
+                best_d = d;
+                best = &w;
+            }
+        }
+        return best;
+    };
+    const TextPage::WordHit* a = nearest(x0, y0);
+    if (a == nullptr) return false;
+    const TextPage::WordHit* b = nearest(x1, y1);
+    if (b == nullptr) b = a;
+    if (b->begin < a->begin) std::swap(a, b);
+    *begin = page_base_ + a->begin;
+    *end = page_base_ + b->end;
+    return true;
+}
+
+void ReaderView::ShowSelection(size_t begin, size_t end, bool can_remove) {
+    selecting_ = true;
+    can_remove_ = can_remove;
+    sel_begin_ = begin;
+    sel_end_ = end;
+    ESP_LOGI(TAG, "selection %u..%u", static_cast<unsigned>(begin), static_cast<unsigned>(end));
+    Show(METALIO_REFRESH_GRAY);
+}
+
+ReaderView::SelectionAction ReaderView::SelectionHit(int x, int y) const {
+    if (!selecting_ || y < kBarTop) return SelectionAction::None;
+    BarButton buttons[3];
+    const int n = BarButtons(can_remove_, buttons);
+    const int i = std::min(n - 1, std::max(0, x * n / METALIO_LOGICAL_W));
+    return buttons[i].action;
+}
+
+void ReaderView::EndSelection() {
+    if (!selecting_) return;
+    selecting_ = false;
+    Show(METALIO_REFRESH_GRAY);
+}
+
 void ReaderView::JumpTo(size_t offset) {
+    selecting_ = false;
     starts_.assign(1, offset);
     index_ = 0;
     at_end_ = false;

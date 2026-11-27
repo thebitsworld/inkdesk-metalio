@@ -1,11 +1,14 @@
 #!/bin/bash
 # Render reader pages on the PC (no device needed): writes PNGs to the given
 # directory (default /tmp/inkdesk-pages). Run from WSL in the repo.
-#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index] [--check]
+#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index] [--check] [--hl]
 # The book goes through TxtBook as on the device; its cache files are kept in
 # <outdir>/cache and the whole text is written to <outdir>/text.txt.
 # --check also pages through the whole book and compares every page break
 # made through the text window with a layout of the full text.
+# --hl adds highlights on the first page through Highlights (saved in
+# <outdir>/cache, exported to <outdir>/notes), reloads them, draws them and
+# checks the round trip.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$T/../.." && pwd)
@@ -53,8 +56,9 @@ S
 gcc -c "$BUILD/hyph.S" -o "$BUILD/hyph.o"
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
+  -DINKDESK_NOTES_DIR="\"$OUT/notes\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

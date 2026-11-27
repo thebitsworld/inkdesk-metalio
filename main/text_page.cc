@@ -57,6 +57,18 @@ std::string StripStyleMarks(const std::string& s) {
     return out;
 }
 
+std::string EllipsizeLine(const TextPage& font, std::string s, int max_w) {
+    if (font.MeasureLine(s.c_str()) <= max_w) return s;
+    while (!s.empty()) {
+        do {
+            s.pop_back();
+        } while (!s.empty() && (static_cast<uint8_t>(s.back()) & 0xC0) == 0x80);
+        if (!s.empty()) s.pop_back(); // drop the lead byte too
+        if (font.MeasureLine((s + "…").c_str()) <= max_w) return s + "…";
+    }
+    return s;
+}
+
 bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* offset, bool* own_page) {
     if (end - p < 8 || memcmp(p, kImageMark, 3) != 0) return false;
     p += 3;
@@ -272,9 +284,45 @@ bool TextPage::Hyphenate(const char* begin, const char* end, int style, int room
     return false;
 }
 
+int TextPage::MarkGray(size_t begin, size_t end) const {
+    int gray = -1;
+    for (const Mark& m : marks_) {
+        if (begin < m.end && end > m.begin) gray = m.gray;
+    }
+    return gray;
+}
+
+void TextPage::DrawLineWords(const std::vector<Word>& line, const std::vector<int>& xs, int baseline,
+                             const char* text_base) {
+    const EpdFontData* f = heading_para_ ? heading_ : font_;
+    const int top = baseline - f->ascender - 3;
+    const int h = f->ascender - f->descender + 6;
+    if (!marks_.empty()) {
+        for (size_t i = 0; i < line.size(); ++i) {
+            const Word& w = line[i];
+            const size_t b = static_cast<size_t>(w.begin - text_base), e = static_cast<size_t>(w.end - text_base);
+            const int gray = MarkGray(b, e);
+            if (gray < 0) continue;
+            int right = xs[i] + w.width;
+            // Fill the gap to the next word when the same mark goes on.
+            if (i + 1 < line.size()) {
+                const size_t nb = static_cast<size_t>(line[i + 1].begin - text_base);
+                if (MarkGray(e, nb + 1) == gray) right = xs[i + 1];
+            }
+            metalio_panel_fill_rect(xs[i] - 2, top, right - xs[i] + 4, h, static_cast<uint8_t>(gray));
+        }
+    }
+    for (size_t i = 0; i < line.size(); ++i) DrawLaidOutWord(line[i], xs[i], baseline, text_base);
+}
+
 void TextPage::DrawLaidOutWord(const Word& w, int x, int baseline, const char* text_base) {
     const int advance = DrawWord(w.begin, w.end, x, baseline, w.style);
     if (w.hyphen) DrawWord("-", "-" + 1, x + advance, baseline, w.style);
+    {
+        const EpdFontData* f = heading_para_ ? heading_ : font_;
+        word_hits_.push_back({x, baseline - f->ascender, w.width, f->ascender - f->descender,
+                              static_cast<size_t>(w.begin - text_base), static_cast<size_t>(w.end - text_base)});
+    }
     for (const char* p = w.begin; p + 2 < w.end; ++p) {
         if (!NoteMarkAt(p, w.end)) continue;
         // A note reference: underline it (from the mark on: "customer![*]"
@@ -310,6 +358,7 @@ int TextPage::MeasureLine(const char* utf8) const {
 
 size_t TextPage::DrawPage(const std::string& text, size_t start, const TextBox& box, const PageStyle& style) {
     note_hits_.clear();
+    word_hits_.clear();
     return Layout(text, start, box, style, true);
 }
 
@@ -368,6 +417,7 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
     int top = box.y; // top of the next line
     bool first_on_page = true;
     std::vector<Word> line;
+    std::vector<int> xs; // x of each word of the line being drawn
 
     while (p < text_end) {
         // One paragraph: [p, para_end)
@@ -477,17 +527,13 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                     !heading && style.justify && !last_line && gaps > 0 && slack <= gaps * space_w * kMaxStretch;
                 int x = box.x + indent;
                 if (heading) x = box.x + (box.w - used) / 2; // centred
-                if (justify) {
-                    for (int i = 0; i < static_cast<int>(line.size()); ++i) {
-                        DrawLaidOutWord(line[i], x, baseline, base);
-                        x += line[i].width + (i < gaps ? slack / gaps + (i < slack % gaps ? 1 : 0) : 0);
-                    }
-                } else {
-                    for (const Word& wd : line) {
-                        DrawLaidOutWord(wd, x, baseline, base);
-                        x += wd.width + space_w;
-                    }
+                xs.clear();
+                for (int i = 0; i < static_cast<int>(line.size()); ++i) {
+                    xs.push_back(x);
+                    x += line[i].width +
+                         (justify ? (i < gaps ? slack / gaps + (i < slack % gaps ? 1 : 0) : 0) : space_w);
                 }
+                DrawLineWords(line, xs, baseline, base);
             }
 
             top += line_step;

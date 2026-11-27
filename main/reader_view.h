@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "highlights.h"
 #include "metalio_bsp.h"
 #include "text_page.h"
 #include "txt_book.h"
@@ -36,6 +37,27 @@ public:
     /** Close the note box (redraws the page). */
     void CloseNote();
 
+    /** Highlights drawn on the pages (may be nullptr). */
+    void SetHighlights(const Highlights* highlights) { highlights_ = highlights; }
+
+    /**
+     * Words of the page on screen from the one under (x0, y0) to the one
+     * under (x1, y1) (either order): book offsets [*begin, *end). False if
+     * no word is near (x0, y0).
+     */
+    bool WordRangeAt(int x0, int y0, int x1, int y1, size_t* begin, size_t* end) const;
+
+    /** Show [begin, end) selected, with the action bar in place of the footer. */
+    void ShowSelection(size_t begin, size_t end, bool can_remove);
+    bool Selecting() const { return selecting_; }
+    size_t SelectionBegin() const { return sel_begin_; }
+    size_t SelectionEnd() const { return sel_end_; }
+    enum class SelectionAction { None, Highlight, Remove, Cancel };
+    /** Button of the action bar under a touch; None for the page itself. */
+    SelectionAction SelectionHit(int x, int y) const;
+    /** Leave selection mode (redraws the page). */
+    void EndSelection();
+
 private:
     bool AddPagesBefore(); // lay out backwards from the first known page start
 
@@ -50,4 +72,8 @@ private:
     int clean_every_ = 8;
     size_t page_base_ = 0; // window base of the page on screen (note hits are relative to it)
     bool note_open_ = false;
+    const Highlights* highlights_ = nullptr;
+    bool selecting_ = false;
+    bool can_remove_ = false;
+    size_t sel_begin_ = 0, sel_end_ = 0;
 };

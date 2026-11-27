@@ -125,6 +125,13 @@ refresh about 0.73 s, clean refresh about 1.55 s.
 Render the same pages on the PC (WSL): `bash tools/host-render/render.sh [book.txt|book.epub]`
 (`tools/host-render/make_test_epub.py` builds an EPUB with the awkward cases).
 
+**Highlights:** hold a word until the device buzzes, optionally slide to
+another word, and let go: the words are selected and a bar offers
+**Tô sáng** (highlight), **Xoá tô sáng** (remove) and **Huỷ** (cancel).
+Highlights show with a light gray background, are listed under **Tô sáng ›**
+in the table of contents, and are written to `/sd/notes/<title>.md` after
+every change.
+
 **Hardware test:** frame, 16-step gray ramp, black square at
 the logical top-left (orientation); touch draws dots (fast DU); Vol+ redraws,
 Vol- vibrates; BOOT returns to the library.
