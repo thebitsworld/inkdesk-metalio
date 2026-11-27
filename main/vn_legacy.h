@@ -14,6 +14,13 @@ enum class TextEncoding { Utf8, Cp1258, Tcvn3, Vni };
 const char* TextEncodingName(TextEncoding enc);
 
 /**
+ * A Vietnamese letter plus a combining mark as one precomposed letter, or 0.
+ * Unlike a plain composition pair this also puts a dot below under â ê ô ă
+ * (ậ = ạ + circumflex).
+ */
+uint32_t ComposeVietnamese(uint32_t base, uint32_t mark);
+
+/**
  * Encoding of a file without a BOM, from its first `len` bytes. UTF-8 (pure
  * ASCII included) unless the bytes are clearly not UTF-8; then the legacy
  * encoding whose decoding has the most common Vietnamese words, or

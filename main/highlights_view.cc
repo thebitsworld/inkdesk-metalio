@@ -83,6 +83,7 @@ void HighlightsView::Show() {
         snprintf(meta_pct, sizeof(meta_pct), "%u%%", pct);
         std::string meta = meta_pct;
         if (!h.found) meta += " · không còn tìm thấy";
+        else if (!h.note.empty()) meta += " · Ghi chú: " + OneLine(h.note);
         else if (chapter) meta += " · " + StripStyleMarks(chapter->label);
         meta = EllipsizeLine(ui_, meta, width);
         ui_.DrawLine(meta.c_str(), kMarginX + 20, top + 104);

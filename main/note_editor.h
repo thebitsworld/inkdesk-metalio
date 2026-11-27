@@ -1,0 +1,64 @@
+#pragma once
+
+// Note editor: the highlight's quote, the note text and an on-screen
+// keyboard (letters with Telex, a second layer of digits and punctuation).
+// Each key redraws only the text box with a fast black/white update; the
+// page behind gets a clean refresh when the editor closes.
+//
+// Header: "‹ Huỷ" (left) discards, "Lưu" (right) keeps the text.
+
+#include <cstdint>
+#include <string>
+
+#include "telex.h"
+#include "text_page.h"
+
+class NoteEditor {
+public:
+    NoteEditor();
+
+    void Open(const std::string& quote, const std::string& note);
+    /** Draw everything with a full refresh. */
+    void Show();
+
+    enum class Result { None, Save, Cancel };
+    /** A touch at a logical point: a key, Lưu or Huỷ; the screen is updated at once. */
+    Result Touch(int x, int y);
+    /**
+     * Apply a touch without drawing: several keys typed while the panel was
+     * busy go in with one screen update (Flush) after them.
+     */
+    Result ApplyTouch(int x, int y);
+    /** Draw and refresh what the applied touches changed. */
+    void Flush();
+
+    std::string Text() const { return telex_.Text(); }
+
+    /** Centre of the key typing `code` on the current layer (host tests); false if absent. */
+    bool KeyCenter(uint32_t code, int* x, int* y) const;
+    /** Centre of the key switching layers ("?123" / "ABC"). */
+    void LayerKeyCenter(int* x, int* y) const;
+
+private:
+    struct Key {
+        int x, y, w, h;
+        const char* label;
+        uint32_t code; // character typed, or one of the kKey* actions
+    };
+    int Keys(Key* out) const; // the keys of the current layer
+    // Redraw the text box; *changed_top/bottom: rows that may differ from before.
+    void DrawText(int* changed_top = nullptr, int* changed_bottom = nullptr);
+    void DrawKeyboard();
+    void Refresh(int y, int h, bool fast);
+
+    TextPage ui_;
+    TelexComposer telex_;
+    std::string quote_;
+    bool shift_ = false;   // next letter in capitals
+    bool symbols_ = false; // digits and punctuation layer
+    int fast_updates_ = 0; // since the last gray update of the text box
+    size_t shown_start_ = 0;          // first byte of the text shown in the box
+    int cursor_top_ = 0, cursor_bottom_ = 0; // rows of the cursor's line as last drawn
+    int pending_keys_ = 0;        // applied since the last Flush
+    bool keyboard_dirty_ = false; // the keyboard's layer or capital key changed
+};

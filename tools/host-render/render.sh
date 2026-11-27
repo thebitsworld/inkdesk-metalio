@@ -1,7 +1,7 @@
 #!/bin/bash
 # Render reader pages on the PC (no device needed): writes PNGs to the given
 # directory (default /tmp/inkdesk-pages). Run from WSL in the repo.
-#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index] [--check] [--hl]
+#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index] [--check] [--hl] [--note "<keys>"]
 # The book goes through TxtBook as on the device; its cache files are kept in
 # <outdir>/cache and the whole text is written to <outdir>/text.txt.
 # --check also pages through the whole book and compares every page break
@@ -9,6 +9,8 @@
 # --hl adds highlights on the first page through Highlights (saved in
 # <outdir>/cache, exported to <outdir>/notes), reloads them, draws them and
 # checks the round trip.
+# --note "<keys>" types the keys on the note editor's on-screen keyboard
+# (through its key positions) and saves the screen as page-note.png.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$T/../.." && pwd)
@@ -22,8 +24,20 @@ for n in esp_heap_caps esp_memory_utils esp_timer esp_log; do echo "#include \"$
 cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 #pragma once
 #include <cstdint>
+#define METALIO_LOGICAL_W 684
+#define METALIO_LOGICAL_H 1216
+typedef enum { METALIO_REFRESH_CLEAN, METALIO_REFRESH_FULL, METALIO_REFRESH_GRAY, METALIO_REFRESH_FAST } metalio_refresh_t;
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray);
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
+extern "C" void metalio_panel_clear(void);
+extern "C" int metalio_panel_refresh(metalio_refresh_t kind);
+extern "C" int metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+H
+cat > "$BUILD/inc/metalio_touch.h" <<'H'
+#pragma once
+#include <cstdint>
+typedef struct { bool ok; uint32_t samples, read_errors, irqs; int last_error, raw_x, raw_y, irq_level, pause_depth; } metalio_touch_stats_t;
+inline metalio_touch_stats_t metalio_touch_stats(void) { return {}; }
 H
 cat > "$BUILD/inc/nvs.h" <<'H'
 #pragma once
@@ -58,7 +72,7 @@ g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateRea
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   -DINKDESK_NOTES_DIR="\"$OUT/notes\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/note_editor.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

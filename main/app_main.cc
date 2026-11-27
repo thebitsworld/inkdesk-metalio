@@ -8,7 +8,9 @@
 //   middle of the page: table of contents; BOOT returns to the library.
 //   Every 8th turn is a clean refresh. Hold a word (0.6 s, it buzzes) and
 //   let go, or slide to another word first: the words between are selected
-//   and a bar offers Tô sáng (highlight) / Xoá tô sáng / Huỷ.
+//   and a bar offers Tô sáng (highlight) / Ghi chú (note) / Xoá / Huỷ.
+// Note: the highlight's note with an on-screen Telex keyboard; "Lưu" keeps
+//   it, "Huỷ" or BOOT drops the changes.
 // Contents: touch a chapter to jump there, the header or BOOT to go back;
 //   "Tô sáng" (top right) lists the book's highlights; Vol+/Vol- page the list.
 // Highlights: touch one to go to it; the header or BOOT goes back.
@@ -25,6 +27,7 @@
 #include "highlights.h"
 #include "highlights_view.h"
 #include "metalio_bsp_hooks.h"
+#include "note_editor.h"
 #include "frontlight.h"
 #include "library_view.h"
 #include "metalio_accel.h"
@@ -39,6 +42,7 @@
 #include "txt_book.h"
 #include "usb_view.h"
 
+#include <atomic>
 #include <ctime>
 #include <sys/stat.h>
 #include <string>
@@ -58,9 +62,80 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, Highlights, HardwareTest, Usb, Settings };
+enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
+
+// Every press the touch feed task sees, in order, for the on-screen
+// keyboard: the driver's own latch keeps only one press missed during a
+// panel update, and typing is faster than a refresh. One producer (the feed
+// task's sample callback), one consumer (the main loop).
+class PressQueue {
+public:
+    void Push(int x, int y) {
+        const int h = head_.load(std::memory_order_relaxed);
+        const int next = (h + 1) % kSize;
+        if (next == tail_.load(std::memory_order_acquire)) return; // full: drop
+        xs_[h] = x;
+        ys_[h] = y;
+        head_.store(next, std::memory_order_release);
+    }
+    bool Pop(int* x, int* y) {
+        const int t = tail_.load(std::memory_order_relaxed);
+        if (t == head_.load(std::memory_order_acquire)) return false;
+        *x = xs_[t];
+        *y = ys_[t];
+        tail_.store((t + 1) % kSize, std::memory_order_release);
+        return true;
+    }
+    void Clear() { tail_.store(head_.load(std::memory_order_acquire), std::memory_order_release); }
+
+private:
+    static constexpr int kSize = 32;
+    std::atomic<int> head_{0}, tail_{0};
+    int xs_[kSize] = {}, ys_[kSize] = {};
+};
+
+PressQueue g_presses;
+uint32_t g_contacts_down = 0; // touch IDs down at the last sample (touch feed task only)
+
+std::atomic<int> g_press_count{0}; // presses seen by the feed task (to compare with keys applied)
+std::atomic<int> g_lift_taps{0};   // of those, taps seen only at their lift
+
+struct LastLift {
+    int id = -1, x = 0, y = 0;
+};
+LastLift g_last_lift; // touch feed task only
+
+// Touch feed task, every sample: a touch ID that was not down before is a
+// press, also while another finger is still on the glass (fast typing). A
+// lift of an ID never seen down is a tap that began and ended between two
+// samples: a press too. The chip repeats its last lift until the next touch,
+// so each lift counts once.
+void OnTouchContacts(int n, const int* ids, const int* lx, const int* ly, const bool* lifted) {
+    uint32_t down = 0;
+    for (int i = 0; i < n; ++i) {
+        const uint32_t bit = 1u << (ids[i] & 0x0F);
+        if (lifted[i]) {
+            const bool repeat = g_last_lift.id == ids[i] && g_last_lift.x == lx[i] && g_last_lift.y == ly[i];
+            if (!repeat) {
+                if (!(g_contacts_down & bit)) {
+                    g_presses.Push(lx[i], ly[i]);
+                    g_press_count.fetch_add(1, std::memory_order_relaxed);
+                    g_lift_taps.fetch_add(1, std::memory_order_relaxed);
+                }
+                g_last_lift = {ids[i], lx[i], ly[i]};
+            }
+            continue;
+        }
+        if (!(g_contacts_down & bit)) {
+            g_presses.Push(lx[i], ly[i]);
+            g_press_count.fetch_add(1, std::memory_order_relaxed);
+        }
+        down |= bit;
+    }
+    g_contacts_down = down;
+}
 
 bool MountSd() {
     if (metalio_sd_mount() != ESP_OK) return false;
@@ -147,6 +222,29 @@ public:
         ShowLibrary();
     }
 
+    /** Touches act when the finger goes down (the keyboard), from g_presses. */
+    bool ActsOnPress() const { return mode_ == Mode::NoteEdit; }
+
+    /** Apply one press; the screen is updated by FlushPresses after a batch. */
+    void OnPress(int x, int y) {
+        if (mode_ != Mode::NoteEdit) return;
+        switch (note_editor_.ApplyTouch(x, y)) {
+        case NoteEditor::Result::Save:
+            if (!highlights_.SetNote(note_begin_, note_editor_.Text())) ESP_LOGW(TAG, "note not saved");
+            CloseNoteEditor();
+            break;
+        case NoteEditor::Result::Cancel:
+            CloseNoteEditor();
+            break;
+        default:
+            break;
+        }
+    }
+
+    void FlushPresses() {
+        if (mode_ == Mode::NoteEdit) note_editor_.Flush();
+    }
+
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
         return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen();
@@ -212,6 +310,8 @@ public:
                 reader_.Show(METALIO_REFRESH_FULL);
             }
             break;
+        case Mode::NoteEdit: // handled on press (OnTouchPress)
+            break;
         case Mode::Highlights:
             if (const Highlight* h = highlights_view_.Hit(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
@@ -236,10 +336,32 @@ public:
         case ReaderView::SelectionAction::Remove:
             highlights_.RemoveOverlapping(begin, end);
             break;
+        case ReaderView::SelectionAction::Note: {
+            // The note belongs to a highlight: the one selected, or a new one.
+            if (!highlights_.Overlaps(begin, end) && !highlights_.Add(begin, end)) {
+                ESP_LOGW(TAG, "highlight not saved");
+                break;
+            }
+            const Highlight* h = highlights_.Find(begin, end);
+            if (h == nullptr) break;
+            note_begin_ = h->begin;
+            reader_.EndSelection(false);
+            mode_ = Mode::NoteEdit;
+            note_editor_.Open(h->quote, h->note);
+            g_presses.Clear(); // the tap on "Ghi chú" is not a key
+            g_press_count.store(0);
+            g_lift_taps.store(0);
+            return;
+        }
         default:
             break;
         }
         reader_.EndSelection();
+    }
+
+    void CloseNoteEditor() {
+        mode_ = Mode::Reader;
+        reader_.Show(METALIO_REFRESH_CLEAN); // clears what the fast key updates left behind
     }
 
     void OnTouchDown(const metalio_touch_point_t& p) {
@@ -292,6 +414,9 @@ public:
             } else {
                 highlights_view_.Page(k == kVolDown ? 1 : -1);
             }
+            break;
+        case Mode::NoteEdit:
+            if (k == kBoot) CloseNoteEditor(); // without saving
             break;
         case Mode::HardwareTest:
             if (k == kBoot) {
@@ -414,6 +539,9 @@ private:
         case Mode::Highlights:
             highlights_view_.Show();
             break;
+        case Mode::NoteEdit:
+            note_editor_.Show();
+            break;
         case Mode::Settings:
             settings_.Show();
             break;
@@ -502,6 +630,8 @@ private:
     ReaderView reader_;
     TocView toc_;
     HighlightsView highlights_view_;
+    NoteEditor note_editor_;
+    size_t note_begin_ = 0; // highlight whose note is being edited
     SettingsView settings_;
     UsbView usb_;
     TextPage ui_{UiFont()};
@@ -519,6 +649,7 @@ extern "C" void app_main(void) {
         return;
     }
     MetalioAccel_SetAppTracking(true);
+    metalio_touch_set_contacts_cb(OnTouchContacts);
 
     static App app; // large: keep it off the main task stack
     app.Start();
@@ -527,7 +658,27 @@ extern "C" void app_main(void) {
     int64_t last_status = 0;
     while (true) {
         metalio_touch_point_t p;
-        if (metalio_touch_read(&p)) {
+        if (app.ActsOnPress()) {
+            // Keyboard: every press since the last pass (also those made during
+            // the last refresh), then one screen update for all of them.
+            metalio_touch_read(&p); // keeps the driver's own latch from replaying these later
+            int x = 0, y = 0, n = 0;
+            while (app.ActsOnPress() && g_presses.Pop(&x, &y)) {
+                app.OnPress(x, y);
+                ++n;
+            }
+            if (n > 0) {
+                app.NoteActivity();
+                app.FlushPresses();
+            }
+            if (!app.ActsOnPress()) { // closed: this touch must not reach the page
+                while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10));
+                metalio_touch_read(&p); // a replayed release
+                g_presses.Clear();
+                ESP_LOGI(TAG, "keyboard closed: %d presses seen by the touch feed (%d only at their lift)",
+                         g_press_count.exchange(0), g_lift_taps.exchange(0));
+            }
+        } else if (metalio_touch_read(&p)) {
             app.NoteActivity();
             if (app.InHardwareTest()) {
                 app.OnTouchDown(p);

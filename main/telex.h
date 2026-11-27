@@ -1,0 +1,44 @@
+#pragma once
+
+// Telex input for the on-screen keyboard: letters typed one by one become
+// Vietnamese (aa â, aw ă, ee ê, oo ô, ow ơ, uw / w ư, dd đ; tones s f r x j,
+// z removes the tone). The tone goes on the vowel the classic rules pick
+// (hòa, thủy, người, khuyển) and moves as the word grows. Typing a marking
+// key twice undoes it and keeps the letter ("ass" -> "as"); the rest of that
+// word is then typed as is.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class TelexComposer {
+public:
+    /** Start from existing text (typing appends to it). */
+    void Reset(const std::string& text);
+
+    /** A typed character: letters go through Telex, anything else ends the word. */
+    void Key(uint32_t c);
+    /** Delete the last letter (or character). */
+    void Backspace();
+
+    /** The whole text: finished words plus the word being typed. */
+    std::string Text() const;
+
+private:
+    struct Letter {
+        uint32_t base; // lower case: a..z, â ê ô ă ơ ư đ
+        bool upper;
+    };
+    void Commit();
+    std::string RenderWord() const;
+    // [first, end) of the vowels that carry the tone (qu/gi left out).
+    void VowelCluster(size_t* first, size_t* end) const;
+    int TonePosition() const;
+    bool HasVowel() const;
+    void Push(uint32_t lower, bool upper);
+
+    std::string committed_;
+    std::vector<Letter> word_;
+    int tone_ = 0;     // 0 none; 1 s acute, 2 f grave, 3 r hook, 4 x tilde, 5 j dot below
+    bool raw_ = false; // an undo happened: the rest of the word is typed as is
+};

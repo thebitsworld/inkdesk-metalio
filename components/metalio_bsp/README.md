@@ -43,7 +43,15 @@ is marked with `inkdesk:` in the source.
 - `display/epd_board_metalio_eink4_plus.c`: releases the SD pin holds inline
   instead of calling `MetalioSd_ReleaseHold()`.
 - `display/metalio_touch.c`: defines `EPD_LOGICAL_W/H` instead of including
-  `epd_font24.h`.
+  `epd_font24.h`. Reads both FT6336 contacts (11 bytes from TD_STATUS
+  instead of 6) and reports them with their touch IDs through the new
+  `metalio_touch_set_contacts_cb`: a finger landing before the previous one
+  lifts (fast typing on the on-screen keyboard) is a new touch there. Lift-up
+  events are reported too (also with TD_STATUS 0, from P1), because a quick
+  tap can begin and end between two samples. The single-point path
+  (`metalio_touch_read`) is unchanged. The feed task runs
+  at `configMAX_PRIORITIES - 1` (was 5) so taps made during a waveform are
+  still sampled; watch for "scan underrun" if the panel misbehaves.
 - `power/cx25601n.cc`: battery-protection shutdown calls
   `metalio_bsp_show_low_battery_notice()` / `metalio_bsp_request_power_off()`
   (weak hooks) instead of the LVGL adapter and `PowerPolicy`.

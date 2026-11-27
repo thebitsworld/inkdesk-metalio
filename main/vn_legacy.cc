@@ -226,20 +226,21 @@ void LegacyDecoder::Emit(uint32_t cp, std::string& out) {
     pending_ = cp;
 }
 
+uint32_t ComposeVietnamese(uint32_t base, uint32_t mark) {
+    if (const uint32_t c = utf8ComposePair(base, mark)) return c;
+    uint32_t plain, shape;
+    if (mark == kDotBelow && SplitShape(base, &plain, &shape)) {
+        const uint32_t dotted = utf8ComposePair(plain, kDotBelow);
+        return dotted ? utf8ComposePair(dotted, shape) : 0;
+    }
+    return 0;
+}
+
 void LegacyDecoder::AddMark(uint32_t mark, std::string& out) {
     if (pending_ != 0) {
-        if (const uint32_t c = utf8ComposePair(pending_, mark)) {
+        if (const uint32_t c = ComposeVietnamese(pending_, mark)) {
             pending_ = c;
             return;
-        }
-        uint32_t base, shape;
-        if (mark == kDotBelow && SplitShape(pending_, &base, &shape)) {
-            const uint32_t dotted = utf8ComposePair(base, kDotBelow);
-            const uint32_t c = dotted ? utf8ComposePair(dotted, shape) : 0;
-            if (c) {
-                pending_ = c;
-                return;
-            }
         }
     }
     Flush(out); // no letter to put it on: keep the mark as it is

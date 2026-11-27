@@ -182,9 +182,27 @@ void Highlights::Load(const std::string& path, const TxtBook* book) {
     if (moved > 0) Save();
 }
 
-bool Highlights::Overlaps(size_t begin, size_t end) const {
+bool Highlights::Overlaps(size_t begin, size_t end) const { return Find(begin, end) != nullptr; }
+
+const Highlight* Highlights::Find(size_t begin, size_t end) const {
     for (const Highlight& h : items_) {
-        if (h.found && begin < h.end && end > h.begin) return true;
+        if (h.found && begin < h.end && end > h.begin) return &h;
+    }
+    return nullptr;
+}
+
+bool Highlights::SetNote(size_t begin, const std::string& note) {
+    for (Highlight& h : items_) {
+        if (h.begin != begin) continue;
+        // No trailing blank lines or spaces.
+        std::string n = note;
+        while (!n.empty() && (n.back() == ' ' || n.back() == '\n')) n.pop_back();
+        if (n == h.note) return true;
+        h.note = std::move(n);
+        ESP_LOGI(TAG, "note at %u: %u bytes", static_cast<unsigned>(begin), static_cast<unsigned>(h.note.size()));
+        const bool saved = Save();
+        Export();
+        return saved;
     }
     return false;
 }

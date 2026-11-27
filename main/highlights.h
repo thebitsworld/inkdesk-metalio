@@ -42,6 +42,10 @@ public:
     int RemoveOverlapping(size_t begin, size_t end);
     /** True if a highlight overlaps [begin, end). */
     bool Overlaps(size_t begin, size_t end) const;
+    /** The first highlight overlapping [begin, end), or nullptr. */
+    const Highlight* Find(size_t begin, size_t end) const;
+    /** Set the note of the highlight starting at `begin`; saves and exports. */
+    bool SetNote(size_t begin, const std::string& note);
 
     /** Path of the Markdown export (written after every change). */
     const std::string& ExportPath() const { return export_path_; }

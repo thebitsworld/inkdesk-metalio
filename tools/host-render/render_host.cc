@@ -14,6 +14,8 @@
 #include "epub_text.h"
 #include "fonts.h"
 #include "highlights.h"
+#include "metalio_bsp.h"
+#include "note_editor.h"
 #include "text_page.h"
 #include "txt_book.h"
 
@@ -26,6 +28,42 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {
   for (int j = y; j < y + h; ++j)
     for (int i = x; i < x + w; ++i) metalio_panel_pixel(i, j, gray);
+}
+extern "C" void metalio_panel_clear(void) { metalio_panel_fill_rect(0, 0, 684, 1216, 15); }
+extern "C" int metalio_panel_refresh(metalio_refresh_t) { return 0; }
+extern "C" int metalio_panel_refresh_area(metalio_refresh_t, int, int, int, int) { return 0; }
+
+static void WritePgm(const std::string& name) {
+  FILE* f = fopen(name.c_str(), "wb");
+  fprintf(f, "P5\n684 1216\n255\n");
+  for (auto& row : g_fb) for (auto p : row) fputc(p * 17, f);
+  fclose(f);
+}
+
+// --note: type `keys` on the note editor's keyboard by touching its keys
+// ('^' is the capital key, '<' backspace), as a finger would.
+static std::string NoteTest(const std::string& quote, const char* keys, const std::string& out) {
+  NoteEditor editor;
+  editor.Open(quote, "");
+  bool capital = false; // after '^' the letter keys show (and type) capitals
+  for (const char* k = keys; *k; ++k) {
+    // Codes of the editor's special keys (note_editor.cc): 1 capital, 2 backspace.
+    uint32_t code = *k == '^' ? 1 : *k == '<' ? 2 : static_cast<unsigned char>(*k);
+    if (capital && code >= 'a' && code <= 'z') code -= 0x20;
+    capital = *k == '^';
+    int x = 0, y = 0;
+    if (!editor.KeyCenter(code, &x, &y)) { // on the other layer
+      editor.LayerKeyCenter(&x, &y);
+      editor.Touch(x, y);
+      if (!editor.KeyCenter(code, &x, &y)) {
+        fprintf(stderr, "NOTE: no key for '%c'\n", *k);
+        continue;
+      }
+    }
+    editor.Touch(x, y);
+  }
+  WritePgm(out + "/page-note.pgm");
+  return editor.Text();
 }
 
 static const TextBox kBox = {40, 48, 684 - 80, 1216 - 48 - 90};
@@ -158,10 +196,12 @@ int main(int argc, char** argv) {
   }
   const std::string path = argv[1], out = argv[2];
   bool check = false, hl = false;
+  const char* note_keys = nullptr;
   int toc_index = -1;
   for (int i = 3; i < argc; ++i) {
     if (strcmp(argv[i], "--check") == 0) check = true;
     else if (strcmp(argv[i], "--hl") == 0) hl = true;
+    else if (strcmp(argv[i], "--note") == 0 && i + 1 < argc) note_keys = argv[++i];
     else toc_index = atoi(argv[i]);
   }
   TxtBook book;
@@ -188,6 +228,15 @@ int main(int argc, char** argv) {
   Highlights highlights;
   if (hl && !HighlightTest(path, book, page, start, &highlights)) return 4;
   if (hl) g_highlights = &highlights;
+  if (note_keys) {
+    const std::string quote = hl && !highlights.Items().empty() ? highlights.Items()[0].quote : book.Title();
+    const std::string typed = NoteTest(quote, note_keys, out);
+    fprintf(stderr, "NOTE typed: \"%s\"\n", typed.c_str());
+    if (hl && !highlights.Items().empty() && !highlights.SetNote(highlights.Items()[0].begin, typed)) {
+      fprintf(stderr, "NOTE FAIL: not saved\n");
+      return 5;
+    }
+  }
   for (int n = 1; n <= 6 && start < book.Size(); ++n) {
     for (auto& row : g_fb) for (auto& p : row) p = 15;
     const size_t next = WindowPage(book, page, start, true);

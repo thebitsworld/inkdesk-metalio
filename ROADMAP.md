@@ -106,8 +106,12 @@ mean "read the vendor code, write our own".
       from the contents ("Tô sáng ›"); saved per book in
       `/sd/.inkdesk/<key>.hl`, exported to `/sd/notes/<title>.md` on every
       change (`main/highlights.cc`, `main/highlights_view.cc`).
-- [ ] Notes on highlights: needs an on-screen Vietnamese keyboard (Telex);
-      `Highlight::note` is already saved and exported. Then `My Clippings.txt`.
+- [x] Notes on highlights (27 November 2026, owner checked on the device):
+      "Ghi chú" in the selection bar opens an on-screen keyboard with Telex
+      (`main/telex.cc`, `main/note_editor.cc`); saved and exported with the
+      highlight. Typing works; fast typing still drops or misplaces about 1
+      key in 40 (see handover item 9).
+- [ ] `My Clippings.txt` export (Kindle format) next to the Markdown.
 - [ ] Reading stats: minutes per day, streak, daily goal.
 - [ ] KOSync progress sync, OPDS catalogues, Wi-Fi/USB book transfer (vendor
       has USB MSC and AP/Wi-Fi transfer).
@@ -199,6 +203,11 @@ mean "read the vendor code, write our own".
 - Build: `. ~/esp/v6.1/export.sh`, then `idf.py --preview set-target esp32s31`
   once (only when `sdkconfig` is missing; delete it after changing
   `sdkconfig.defaults`), then `idf.py build`.
+- Second PC (Windows user `quang`, from 27 November 2026): same WSL layout
+  (`~/inkdesk-metalio`, ESP-IDF in `~/esp/v6.1`, `get_idf` alias), gh/SSH
+  logged in as thebitsworld, Windows Python 3.13 + esptool 5.7; the device
+  is on **COM9** there. Flash from PowerShell:
+  `powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-26.04\home\ubuntu\inkdesk-metalio\tools\flash\flash.ps1 -Port COM9`
 - Flash (Windows, device on **COM7**): `tools\flash\flash.ps1 -Port COM7`
   (app only; `-Full` only when `partitions.csv` changes). Serial log:
   `python tools\flash\readlog.py COM7 20` right after flashing (boot log).
@@ -320,9 +329,45 @@ and table of contents (touch the middle of a page); USB drive mode
    begin/end/time/quote/note (tab-separated, escaped) and, when a cache
    version moves the text, finds each quote again within 32 KB (searching
    the text without marks). Host test: `render.sh <book> <out> --hl` (add,
-   merge, reload, moved text, remove; draws the result). Not done: notes
-   (keyboard), `My Clippings.txt`; highlights of the built-in sample are
-   not kept.
+   merge, reload, moved text, remove; draws the result). Not done:
+   `My Clippings.txt`; highlights of the built-in sample are not kept.
+9. Notes and the on-screen keyboard: done, owner checked (27 November 2026,
+   session paused here; **start here next time**).
+   - Flow: hold words -> bar "Tô sáng / Ghi chú / Xoá / Huỷ" -> "Ghi chú"
+     (adds the highlight if needed) -> `NoteEditor` (header "‹ Huỷ" /
+     "Lưu ›", quote, text box, keyboard: letters with "Hoa" (one capital),
+     "Xoá", "?123"/"ABC" layer, "Telex" space, "Dòng" newline). BOOT cancels.
+     `Highlights::SetNote` saves + exports. The list shows "Ghi chú: …".
+   - Telex (`main/telex.cc`, classic tone placement hòa/thủy/người, double
+     key undoes, z removes the tone): host test `bash tools/host-render/test_telex.sh`
+     (59 cases, all pass). `ComposeVietnamese` (vn_legacy.cc) is shared with
+     the legacy decoders. Host render of the editor:
+     `render.sh <book> <out> --hl --note "<keys>"` ('^' capital, '<' backspace).
+   - Speed: each update = draw ~80 ms + DU refresh ~390 ms (20-frame DU
+     waveform scans the whole panel; a smaller area is not faster). So the
+     keyboard acts on press, queues every press (`PressQueue` in
+     app_main.cc, filled by the touch feed task through the new BSP
+     `metalio_touch_set_contacts_cb`) and redraws once per batch, refreshing
+     only the cursor's lines.
+   - Lost/wrong keys, what was found with per-press logs (`ESP_LOGD` "press
+     x,y -> key" in note_editor.cc; "keyboard closed: N presses seen" in
+     app_main.cc): (1) the BSP read only touch point 1, so a finger landing
+     before the previous lifted was lost -> both FT6336 points with IDs;
+     (2) quick taps between two samples show only as a lift event -> lifts
+     reported too, a lift of an unseen ID counts once (`OnTouchContacts`);
+     (3) touch feed task raised to `configMAX_PRIORITIES - 1` (no "scan
+     underrun" seen in typing tests or page turns); (4) the a..l row had
+     36 px dead margins -> nearest key in the touched row; (5) touch x reads
+     ~5 % too large on the owner's unit (a -2 px, h +20, m +30) -> keyboard
+     x scaled by 0.95 (`kTouchScaleXPercent`).
+   - Last test (owner, 3 lines of "mot hai ba bon nam sau bay tam chin muoi"):
+     "mỏ hai ba bon nam sau by tam chin muoi", "mit hai …", "… xhin muoi":
+     1-2 slips per 40 keys, neighbour keys (o/i, c/x) or a missed key. The
+     log of that test was not read before the pause. Ideas if it must get
+     better: wider hit tolerance from the per-press offsets, a y bias (taps
+     land ~+10 px low), word suggestions; the 6 mm keys are the real limit.
+   - BSP edits (marked `inkdesk:`, listed in components/metalio_bsp/README.md):
+     metalio_touch.c two contacts + lifts, contacts callback, feed priority.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

@@ -31,7 +31,8 @@ struct BarButton {
 int BarButtons(bool can_remove, BarButton* out) {
     int n = 0;
     out[n++] = {"Tô sáng", ReaderView::SelectionAction::Highlight};
-    if (can_remove) out[n++] = {"Xoá tô sáng", ReaderView::SelectionAction::Remove};
+    out[n++] = {"Ghi chú", ReaderView::SelectionAction::Note};
+    if (can_remove) out[n++] = {"Xoá", ReaderView::SelectionAction::Remove};
     out[n++] = {"Huỷ", ReaderView::SelectionAction::Cancel};
     return n;
 }
@@ -126,7 +127,7 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
     if (selecting_) {
         // Action bar instead of the footer: one cell per button.
-        BarButton buttons[3];
+        BarButton buttons[4];
         const int n = BarButtons(can_remove_, buttons);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, METALIO_LOGICAL_H - kBarTop, 15);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, 3, 0);
@@ -260,16 +261,16 @@ void ReaderView::ShowSelection(size_t begin, size_t end, bool can_remove) {
 
 ReaderView::SelectionAction ReaderView::SelectionHit(int x, int y) const {
     if (!selecting_ || y < kBarTop) return SelectionAction::None;
-    BarButton buttons[3];
+    BarButton buttons[4];
     const int n = BarButtons(can_remove_, buttons);
     const int i = std::min(n - 1, std::max(0, x * n / METALIO_LOGICAL_W));
     return buttons[i].action;
 }
 
-void ReaderView::EndSelection() {
+void ReaderView::EndSelection(bool redraw) {
     if (!selecting_) return;
     selecting_ = false;
-    Show(METALIO_REFRESH_GRAY);
+    if (redraw) Show(METALIO_REFRESH_GRAY);
 }
 
 void ReaderView::JumpTo(size_t offset) {

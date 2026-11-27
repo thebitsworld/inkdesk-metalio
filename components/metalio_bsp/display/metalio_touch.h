@@ -41,6 +41,18 @@ bool metalio_touch_init(void);
 void metalio_touch_set_sample_cb(metalio_touch_sample_cb_t cb);
 
 /**
+ * inkdesk: every contact of each sample (up to two), with the chip's touch
+ * IDs and logical coordinates. Called in the touch_feed task, also while the
+ * panel refreshes. A new ID is a new touch, even while another finger is
+ * still down. lifted[i]: the contact is a lift-up event (the finger has gone);
+ * a tap made entirely between two samples shows only as such a lift, and the
+ * chip keeps reporting the last lift until the next touch.
+ */
+typedef void (*metalio_touch_contacts_cb_t)(int n, const int* ids, const int* lx, const int* ly,
+                                            const bool* lifted);
+void metalio_touch_set_contacts_cb(metalio_touch_contacts_cb_t cb);
+
+/**
  * @brief 读屏内触点（无 I2C；由 feed 更新）
  * @return true 应报 PRESSED（含刷屏期间错过的短按回放）
  * @note 按下与松手均返回本轮起点及最新坐标；短按整段错过轮询时先回放 PRESSED，再 RELEASED

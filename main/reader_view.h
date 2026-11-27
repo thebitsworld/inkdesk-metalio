@@ -52,11 +52,11 @@ public:
     bool Selecting() const { return selecting_; }
     size_t SelectionBegin() const { return sel_begin_; }
     size_t SelectionEnd() const { return sel_end_; }
-    enum class SelectionAction { None, Highlight, Remove, Cancel };
+    enum class SelectionAction { None, Highlight, Note, Remove, Cancel };
     /** Button of the action bar under a touch; None for the page itself. */
     SelectionAction SelectionHit(int x, int y) const;
-    /** Leave selection mode (redraws the page). */
-    void EndSelection();
+    /** Leave selection mode; redraws the page unless another screen follows. */
+    void EndSelection(bool redraw = true);
 
 private:
     bool AddPagesBefore(); // lay out backwards from the first known page start

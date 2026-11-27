@@ -1,7 +1,7 @@
 #pragma once
 
 // The open book's highlights, in book order: two lines per row (the start
-// of the quote, then percentage and chapter). Touch a row to go to it;
+// of the quote, then percentage and the note, or the chapter). Touch a row to go to it;
 // Vol+/Vol- page the list; BOOT or the header goes back to the contents.
 
 #include <cstddef>

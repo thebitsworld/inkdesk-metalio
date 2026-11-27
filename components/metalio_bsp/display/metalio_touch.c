@@ -34,13 +34,19 @@
 #define EPDIY_I2C_PORT I2C_NUM_1
 #define I2C1_LOCK_MS   50
 #define TOUCH_FEED_MS  10
-#define TOUCH_FEED_PRIO 5
+/* inkdesk: was 5. The panel's two epd_prep tasks run at configMAX_PRIORITIES - 1
+ * on both cores for the whole waveform (~0.4 s per keyboard update), and taps
+ * made then were lost (4 of 41 in a typing test). At the same priority the
+ * feed gets its turn; its I2C read sleeps on the bus. If the line feed ever
+ * falls behind, Refresh logs "scan underrun": lower this again. */
+#define TOUCH_FEED_PRIO (configMAX_PRIORITIES - 1)
 #define TOUCH_FEED_STACK 4096
 
 static bool s_ok = false;
 static SemaphoreHandle_t s_irq_sem = NULL;
 static TaskHandle_t s_feed_task = NULL;
 static metalio_touch_sample_cb_t s_sample_cb = NULL;
+static metalio_touch_contacts_cb_t s_contacts_cb = NULL; /* inkdesk: both contacts with touch IDs */
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static metalio_touch_point_t s_ui_pt = {};
@@ -164,8 +170,40 @@ static void publish_ui(bool pressed, int lx, int ly, int raw_x, int raw_y) {
     portEXIT_CRITICAL(&s_mux);
 }
 
+/* inkdesk: report every contact of a sample (FT6336 keeps two: P1 at 0x03,
+ * P2 at 0x09; event in XH bits 7:6, touch ID in YH bits 7:4), so a second
+ * finger landing before the first lifts (fast typing) is seen as a new touch.
+ * A lift-up event is reported too (lifted = true): a quick tap can start and
+ * end between two samples, and then its lift is all the chip shows. With no
+ * finger down (TD_STATUS 0) P1 still holds the last lift. buf starts at
+ * TD_STATUS (0x02). */
+#define FT_EVENT_UP 1
+static void report_contacts(const uint8_t* buf, int n) {
+    if (s_contacts_cb == NULL) {
+        return;
+    }
+    const int slots = n == 0 ? 1 : n; // n == 0: look at P1 for a lift
+    int ids[2], lx[2], ly[2], k = 0;
+    bool lifted[2];
+    for (int i = 0; i < slots && i < 2; ++i) {
+        const uint8_t* p = buf + 1 + 6 * i;
+        const int ev = (p[0] >> 6) & 0x03;
+        const bool up = ev == FT_EVENT_UP;
+        if (!up && (n == 0 || (ev != FT_EVENT_DOWN && ev != FT_EVENT_CONTACT))) {
+            continue;
+        }
+        const int raw_x = ((p[0] & 0x0F) << 8) | p[1];
+        const int raw_y = ((p[2] & 0x0F) << 8) | p[3];
+        ids[k] = (p[2] >> 4) & 0x0F;
+        lifted[k] = up;
+        map_to_logical(raw_x, raw_y, &lx[k], &ly[k]);
+        ++k;
+    }
+    s_contacts_cb(k, ids, lx, ly, lifted);
+}
+
 static void feed_one_sample(void) {
-    uint8_t buf[6] = {0};
+    uint8_t buf[11] = {0}; /* inkdesk: was 6 (P1 only); 11 reaches P2's coordinates */
     esp_err_t read_result = ft_read(FT_REG_TD_STATUS, buf, sizeof(buf));
     if (read_result == ESP_ERR_INVALID_STATE) {
         return; // Paused intentionally, not a touch-chip read failure.
@@ -177,6 +215,7 @@ static void feed_one_sample(void) {
         return;
     }
     const int n = buf[0] & 0x0F;
+    report_contacts(buf, (n == 0 || n > 2) ? 0 : n); /* inkdesk */
     if (n == 0 || n > 2) {
         if (s_finger_down) {
             s_finger_down = false;
@@ -317,6 +356,10 @@ bool metalio_touch_init(void) {
              chip == FT_CHIP_ID_6336 ? " (FT6336)" : "", fw, (int)TOUCH_INT_PIN,
              gpio_get_level(TOUCH_INT_PIN));
     return true;
+}
+
+void metalio_touch_set_contacts_cb(metalio_touch_contacts_cb_t cb) { /* inkdesk */
+    s_contacts_cb = cb;
 }
 
 void metalio_touch_set_sample_cb(metalio_touch_sample_cb_t cb) {
