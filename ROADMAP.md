@@ -518,8 +518,12 @@ and table of contents (touch the middle of a page); USB drive mode
    - Skipped: MOBI/AZW3. No sample files could be fetched (Gutenberg blocks
      scripted downloads); KF8 parsing without samples would be guesswork.
      Ask the owner for a few .mobi/.azw3 files.
-   - Next in the list: per-book overrides, word/letter spacing, KOSync,
-     OPDS, web installer, library filters.
+    11. Word and letter spacing (e82fd71): settings rows "Khoảng cách từ"
+        and "Khoảng cách chữ" (the menu is full).
+   - Stopped here on 28 November 2026 (owner asleep). Left: per-book
+     overrides, KOSync (needs an account), OPDS (catalogue browsing and
+     downloads over Wi-Fi, HTTPS), web installer, library filters, MOBI/AZW3
+     (sample files needed). Ask the owner which first.
    - Device checks to hand the owner: the footer choices, the sleep screen
      (cover, title frame for TXT), setting the clock and that it survives a
      reset (RTC), the stats after some reading, the goal cycle, that EPUBs

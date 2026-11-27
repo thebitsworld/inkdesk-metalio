@@ -38,8 +38,24 @@ inkdesk already uses code from the CrossInk family: EpdFont, Utf8, uzlib
 | Lexend Deca and Bitter as reading fonts, built with CrossInk's settings (`--2bit --compress --darken-aa`) | CrossInk | `tools/fonts/make-reader-fonts.sh` |
 | Clean refresh every N pages | CrossInk, CrossPoint, dpReader | Settings, "Làm sạch màn hình" |
 | On-screen keyboard laid out like Gboard | (owner's request) | `main/note_editor.cc` |
+| Status bar choices: left/right ends, a book or chapter progress line, clock | CrossInk | Settings "Chân trang …", `ReaderView::DrawFooter` |
+| Sleep screen with the book's cover, % read, battery, today's reading | DuoReader, dpReader | `ReaderView::ShowSleepScreen` |
+| Reading stats per day, daily goal, streak, 7-day bars | dpReader, DuoReader | `main/reading_stats.cc`, `main/stats_view.cc` |
+| Dictionary on a held word (StarDict, dictzip), save the word | CrossInk, DuoReader | `main/dictionary.cc` |
+| Search in the book, marks and case ignored | DuoReader | `main/book_search.cc` |
+| Fonts from the SD card (CrossInk .cpfont v4) | CrossInk, DuoReader | `main/sd_fonts.cc`, `tools/fonts/README.md` |
+| Library as a grid of covers | DuoReader | `main/library_view.cc`, `main/thumbnail.cc` |
+| Volume keys: direction, hold for chapters (500 ms) | dpReader | Settings "Phím âm lượng", "Giữ phím âm lượng" |
+| Frontlight on/off by the hour | dpReader | Settings "Tự bật/tắt đèn lúc" |
+| Word and letter spacing | CrossInk | Settings "Khoảng cách từ/chữ" |
+| Wi-Fi: send books from a phone's browser, network time | dpReader, DuoReader | `main/wifi.cc`, `main/book_server.cc`, `main/wifi_view.cc` |
 
 ## Worth taking next (ranked by value for the effort)
+
+Items 1-10 and 14 below were done on 28 November 2026 (see the table above
+and ROADMAP handover item 13). Still open: MOBI/AZW3 (needs sample files),
+KOSync, OPDS, the web installer, per-book overrides, library filters.
+
 
 1. **Status bar choices** (CrossInk): clock, battery, page within the chapter,
    time left in the chapter or book, book %, chapter title. Each item can go
