@@ -365,7 +365,15 @@ and table of contents (touch the middle of a page); USB drive mode
      1-2 slips per 40 keys, neighbour keys (o/i, c/x) or a missed key. Its
      log (146 presses, 12 of them caught only at their lift, so fix (2)
      matters) is in WSL `~/logs/keyboard-test-2026-11-27.log` with every
-     "press x,y -> key" line; not analysed yet. Ideas if it must get
+     "press x,y -> key" line. Analysed (100 letter presses): after the 0.95
+     x scale most keys are centred (h +1, i -2, m +2, n -3, u +1 px), taps
+     land ~8 px low (rows are 96 px: harmless); "a" is hit at the very left
+     edge (-44 px, caught by the nearest-key rule); the slips are spread,
+     not bias: t and c ~-24 px, o -10 px with single taps at -28 (o->i,
+     t->r, c->x). Spread is ~15-20 px against a 34 px half key, so a fixed
+     correction cannot remove them; a word-level fix can (pick the nearest
+     valid Vietnamese syllable by key distance: "mor"/"mit" -> "mot",
+     "xhin" -> "chin"). Ideas if it must get
      better: wider hit tolerance from the per-press offsets, a y bias (taps
      land ~+10 px low), word suggestions; the 6 mm keys are the real limit.
    - BSP edits (marked `inkdesk:`, listed in components/metalio_bsp/README.md):
