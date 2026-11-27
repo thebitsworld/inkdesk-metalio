@@ -112,6 +112,8 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       fprintf(stderr, "READER: %s = %s\n", Settings::Get().Label(which), Settings::Get().ValueText(which));
       reader.SetLayout(Settings::Get().Layout());
       reader.Show(METALIO_REFRESH_GRAY);
+    } else if (step == "sleep") {
+      reader.ShowSleepScreen("Hôm nay đọc 25 phút");
     } else if (step == "settings") {
       SettingsView view;
       view.Show();

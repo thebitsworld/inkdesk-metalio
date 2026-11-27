@@ -37,7 +37,9 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 //     flag in the index.
 // Positions saved against an older cache are mapped by skipping what the
 // newer versions added (MapOldPosition).
-constexpr int kCacheVersion = 7;
+// v8: the cover named in the package, decoded into the image file and
+//     noted in the index ("cover" line); the text is the same as v7.
+constexpr int kCacheVersion = 8;
 // TXT caches have their own version (EPUB caches stay valid when only TXT changes).
 // v8: old Vietnamese encodings (Windows-1258, TCVN3, VNI) decoded; UTF-8 text unchanged.
 constexpr int kTxtCacheVersion = 8;
@@ -277,9 +279,11 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, siz
 }
 
 // Index file: title '\n' text-size '\n' toc-count '\n' {offset '\t' depth '\t' label '\n'}
-// then optional lines: "hyphen\t1" and {"note\t" ref-offset '\t' note-offset '\n'}.
+// then optional lines: "hyphen\t1", {"note\t" ref-offset '\t' note-offset '\n'} and
+// "cover\t" picture-mark.
 bool WriteIndex(const std::string& index_path, const std::string& title, size_t size,
-                const std::vector<TocEntry>& toc, bool hyphenate, const std::vector<std::pair<size_t, size_t>>& notes) {
+                const std::vector<TocEntry>& toc, bool hyphenate, const std::vector<std::pair<size_t, size_t>>& notes,
+                const std::string& cover) {
     FILE* f = fopen(index_path.c_str(), "wb");
     if (f == nullptr) return false;
     bool ok = fprintf(f, "%s\n%u\n%u\n", OneLine(title).c_str(), static_cast<unsigned>(size),
@@ -291,11 +295,13 @@ bool WriteIndex(const std::string& index_path, const std::string& title, size_t 
     for (const auto& [ref, target] : notes) {
         ok = ok && fprintf(f, "note\t%u\t%u\n", static_cast<unsigned>(ref), static_cast<unsigned>(target)) > 0;
     }
+    if (!cover.empty()) ok = ok && fprintf(f, "cover\t%s\n", cover.c_str()) > 0;
     return fclose(f) == 0 && ok;
 }
 
 bool ReadIndex(const std::string& index_path, const std::string& text_path, std::string* title, size_t* size,
-               std::vector<TocEntry>* toc, bool* hyphenate, std::vector<std::pair<size_t, size_t>>* notes) {
+               std::vector<TocEntry>* toc, bool* hyphenate, std::vector<std::pair<size_t, size_t>>* notes,
+               std::string* cover) {
     FILE* f = fopen(index_path.c_str(), "rb");
     if (f == nullptr) return false;
     fseek(f, 0, SEEK_END);
@@ -334,9 +340,12 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
     }
     *hyphenate = false;
     notes->clear();
+    cover->clear();
     while (next_line(entry)) {
         if (entry == "hyphen\t1") {
             *hyphenate = true;
+        } else if (entry.compare(0, 6, "cover\t") == 0) {
+            *cover = entry.substr(6);
         } else if (entry.compare(0, 5, "note\t") == 0) {
             char* end = nullptr;
             const size_t ref = strtoul(entry.c_str() + 5, &end, 10);
@@ -417,7 +426,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     const std::string image_path = std::string(stem) + ".img";
 
     const int64_t t0 = esp_timer_get_time();
-    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_, &hyphenate_, &notes_)) {
+    if (ReadIndex(index_path, text_path, &title_, &size_, &toc_, &hyphenate_, &notes_, &cover_)) {
         ESP_LOGI(TAG, "%s: cached text %u bytes, %u TOC entries in %lld ms", title_.c_str(),
                  static_cast<unsigned>(size_), static_cast<unsigned>(toc_.size()),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
@@ -444,6 +453,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             toc_ = std::move(epub.toc);
             hyphenate_ = epub.hyphenate;
             notes_ = std::move(epub.notes);
+            cover_ = std::move(epub.cover);
             title_ = epub.title.empty() ? TitleFromPath(path) : OneLine(utf8ComposeNfc(epub.title));
         } else if (FILE* in = fopen(path.c_str(), "rb")) {
             size_t ascii = 0, other = 0;
@@ -453,7 +463,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             title_ = TitleFromPath(path);
         }
         ok = fclose(out) == 0 && ok && size_ > 0;
-        ok = ok && WriteIndex(index_path, title_, size_, toc_, hyphenate_, notes_);
+        ok = ok && WriteIndex(index_path, title_, size_, toc_, hyphenate_, notes_, cover_);
         if (!ok) {
             ESP_LOGW(TAG, "%s: conversion failed", path.c_str());
             remove(text_path.c_str());

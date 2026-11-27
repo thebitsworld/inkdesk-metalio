@@ -393,6 +393,96 @@ void ReaderView::ToggleBookmark() {
     metalio_panel_refresh_area(METALIO_REFRESH_GRAY, kRibbonX - 2, 0, kRibbonW + 4, kRibbonH + 2);
 }
 
+bool ReaderView::FindCover(int* w, int* h, uint32_t* offset) const {
+    // The cover the EPUB package names, else the first picture at the start
+    // of a line in the book's first 64 KB (covers come first, on a page of
+    // their own).
+    const std::string& mark = book_->CoverMark();
+    if (!mark.empty() && ParseImageMark(mark.data(), mark.data() + mark.size(), w, h, offset)) return true;
+    size_t base = 0;
+    const std::string& text = book_->Window(0, 64 * 1024, &base);
+    if (base != 0) return false;
+    const size_t n = std::min<size_t>(text.size(), 64 * 1024);
+    for (size_t i = 0; i < n;) {
+        if (ParseImageMark(text.data() + i, text.data() + n, w, h, offset)) return true;
+        const size_t nl = text.find('\n', i);
+        if (nl == std::string::npos) break;
+        i = nl + 1;
+    }
+    return false;
+}
+
+void ReaderView::ShowSleepScreen(const std::string& extra) {
+    constexpr int kAreaX = 72, kAreaY = 72, kAreaW = kW - 2 * kAreaX, kAreaH = 820;
+    metalio_panel_clear();
+    int iw = 0, ih = 0;
+    uint32_t offset = 0;
+    if (FindCover(&iw, &ih, &offset)) {
+        // Scale to the area keeping the shape (also up: small covers fill it).
+        int dw = kAreaW, dh = ih * kAreaW / iw;
+        if (dh > kAreaH) {
+            dh = kAreaH;
+            dw = iw * kAreaH / ih;
+        }
+        const int x = kAreaX + (kAreaW - dw) / 2, y = kAreaY + (kAreaH - dh) / 2;
+        body_.DrawImage(x, y, iw, ih, dw, dh, offset);
+        Box(x - 12, y - 12, dw + 24, dh + 24, 0);
+        Box(x - 11, y - 11, dw + 22, dh + 22, 0);
+    } else {
+        // No cover: the title, centred in a frame, a few words per line.
+        Box(kAreaX, kAreaY, kAreaW, kAreaH, 0);
+        Box(kAreaX + 10, kAreaY + 10, kAreaW - 20, kAreaH - 20, 8);
+        std::vector<std::string> lines;
+        std::string line, word;
+        const std::string title = book_->Title() + " ";
+        for (char c : title) {
+            if (c != ' ') {
+                word += c;
+                continue;
+            }
+            if (word.empty()) continue;
+            const std::string tried = line.empty() ? word : line + " " + word;
+            if (!line.empty() && ui_.MeasureLine(tried.c_str()) > kAreaW - 100) {
+                lines.push_back(line);
+                line = word;
+            } else {
+                line = tried;
+            }
+            word.clear();
+        }
+        if (!line.empty()) lines.push_back(line);
+        const int step = ui_.Ascender() + 24;
+        int y = kAreaY + kAreaH / 2 - static_cast<int>(lines.size()) * step / 2 + ui_.Ascender();
+        for (const std::string& l : lines) {
+            ui_.DrawLine(l.c_str(), (kW - ui_.MeasureLine(l.c_str())) / 2, y);
+            y += step;
+        }
+    }
+
+    const size_t total = book_->Size();
+    const unsigned pct = total == 0 ? 0 : static_cast<unsigned>(static_cast<uint64_t>(Position()) * 100 / total);
+    int y = kAreaY + kAreaH + 80;
+    const std::string title = EllipsizeLine(ui_, book_->Title(), kW - 2 * kChromeX);
+    ui_.DrawLine(title.c_str(), (kW - ui_.MeasureLine(title.c_str())) / 2, y);
+    y += 56;
+    char read[32];
+    snprintf(read, sizeof(read), "Đã đọc %u%%", pct);
+    const int rw = ui_.MeasureLine(read);
+    const metalio_battery_t battery = metalio_battery();
+    const int bw = battery.level >= 0 ? 110 : 0; // battery icon and its %
+    const int x0 = (kW - rw - (bw ? bw + 32 : 0)) / 2;
+    ui_.DrawLine(read, x0, y);
+    if (bw) DrawBattery(ui_, x0 + rw + 32, y);
+    if (!extra.empty()) {
+        y += 52;
+        ui_.DrawLine(extra.c_str(), (kW - ui_.MeasureLine(extra.c_str())) / 2, y);
+    }
+    constexpr const char* kHint = "Đang nghỉ · bấm nút nguồn để tiếp tục";
+    metalio_panel_fill_rect(kChromeX, kFooterBaseline - ui_.Ascender() - 14, kW - 2 * kChromeX, 1, 8);
+    ui_.DrawLine(kHint, (kW - ui_.MeasureLine(kHint)) / 2, kFooterBaseline);
+    metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
 void ReaderView::OpenMenu() {
     if (menu_open_) return;
     menu_open_ = true;

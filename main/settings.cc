@@ -35,6 +35,7 @@ constexpr int kClean[] = {4, 8, 16, 0};
 constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin", "Không"};
 constexpr const char* kFooterRightTexts[] = {"Tên chương", "Tên sách", "Trang còn lại", "Không"};
 constexpr const char* kFooterBarTexts[] = {"Cả sách", "Chương", "Không"};
+constexpr const char* kSleepTexts[] = {"Bìa sách", "Trang đang đọc"};
 // Reading layout. Defaults keep the look before these settings existed
 // (Bitter 14, 40 px margins, justified, indented).
 constexpr const char* kSizeTexts[] = {"12", "14", "16", "18", "20"};
@@ -61,6 +62,7 @@ const Spec kSpecs[] = {
     SPEC("footleft", "Chân trang bên trái", 0, kFooterLeftTexts),
     SPEC("footright", "Chân trang bên phải", 0, kFooterRightTexts),
     SPEC("footbar", "Vạch tiến độ", 0, kFooterBarTexts),
+    SPEC("sleep", "Khi nghỉ hiện", 0, kSleepTexts),
     SPEC("fontsize", "Cỡ chữ", 1, kSizeTexts),
     SPEC("spacing", "Giãn dòng", 2, kSpacingTexts),
     SPEC("margin", "Lề", 2, kMarginTexts),

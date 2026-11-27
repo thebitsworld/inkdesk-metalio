@@ -34,6 +34,7 @@ struct EpubText {
     int images = 0;         // pictures written to the image file
     size_t image_bytes = 0; // bytes written to the image file
     bool hyphenate = false; // English text (dc:language "en" and nearly all ASCII)
+    std::string cover;      // picture mark of the cover named in the package (kImageMark...), or empty
     // Note references: offset of the kNoteMark in the text -> offset of the note.
     std::vector<std::pair<size_t, size_t>> notes;
 };

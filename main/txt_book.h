@@ -57,6 +57,8 @@ public:
 
     /** English text: hyphenate at line ends. */
     bool Hyphenate() const { return hyphenate_; }
+    /** Picture mark (kImageMark...) of the cover named in the EPUB package, or empty. */
+    const std::string& CoverMark() const { return cover_; }
     /** Offset of the note a reference mark at `ref` points to, or SIZE_MAX. */
     size_t NoteTarget(size_t ref) const;
 
@@ -69,6 +71,7 @@ private:
     std::string text_path_; // cache file; empty for embedded text
     std::string image_path_; // pictures of an EPUB; empty when it has none
     bool hyphenate_ = false;
+    std::string cover_;
     std::vector<std::pair<size_t, size_t>> notes_; // reference mark offset -> note offset, sorted
     size_t size_ = 0;
     std::vector<TocEntry> toc_;

@@ -859,6 +859,7 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
     std::unordered_map<std::string, Item> manifest;
     std::vector<std::string> spine;
     std::string ncx_id;
+    std::string cover_id; // EPUB 2: <meta name="cover" content="id">
     for (size_t p = opf.find('<'); p != std::string::npos; p = opf.find('<', p + 1)) {
         const size_t gt = opf.find('>', p);
         if (gt == std::string::npos) break;
@@ -872,6 +873,8 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
             spine.push_back(Attr(tag, "idref"));
         } else if (name == "spine") {
             ncx_id = Attr(tag, "toc");
+        } else if (name == "meta" && Attr(tag, "name") == "cover") {
+            cover_id = Attr(tag, "content");
         }
     }
     out.title = Trim(ElementText(opf, "title"));
@@ -946,6 +949,21 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
             line = mark;
             return line;
         };
+    }
+    // The cover the package names (EPUB 3 "cover-image", EPUB 2 meta), for
+    // the sleep screen: decoded into the image file, not put in the text,
+    // so offsets stay as they were (a spine page using it reuses it).
+    out.cover.clear();
+    if (image) {
+        std::string cover_href;
+        for (const auto& [id, item] : manifest) {
+            if (item.props.find("cover-image") != std::string::npos) cover_href = item.href;
+        }
+        if (cover_href.empty() && !cover_id.empty()) {
+            const auto it = manifest.find(cover_id);
+            if (it != manifest.end() && it->second.type.compare(0, 6, "image/") == 0) cover_href = it->second.href;
+        }
+        if (!cover_href.empty()) out.cover = image(ResolveHref(opf_dir, cover_href));
     }
     std::string chapter;
     chapter.reserve(want);

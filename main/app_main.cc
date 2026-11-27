@@ -663,10 +663,18 @@ private:
         }
     }
 
+    // One more line on the sleep screen (reading stats once they exist).
+    std::string SleepExtraLine() const { return std::string(); }
+
     void Standby() {
         constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
         ESP_LOGI(TAG, "idle: standby");
-        DrawBanner(kResting);
+        const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
+        if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
+            reader_.ShowSleepScreen(SleepExtraLine());
+        } else {
+            DrawBanner(kResting);
+        }
         if (metalio_standby_enter() != ESP_OK) {
             RedrawCurrent();
             NoteActivity();

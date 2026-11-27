@@ -17,6 +17,7 @@ enum class Setting : int {
     kFooterLeft,    // reading footer: left end
     kFooterRight,   // reading footer: right end
     kFooterBar,     // reading footer: progress line of the book or the chapter
+    kSleepScreen,   // what standby shows: the book's cover or the page
     // Reading layout (the reader menu; not on the settings screen). Global,
     // as in dpReader 1.4.4+: every book uses the same.
     kFontSize,

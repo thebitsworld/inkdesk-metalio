@@ -86,6 +86,9 @@ public:
     explicit TextPage(const EpdFontData* font, const EpdFontData* heading = nullptr);
     ~TextPage();
 
+    /** A w x h picture of the book's image file (kImageMark offset) drawn dw x dh at x, y. */
+    void DrawImage(int x, int y, int w, int h, int dw, int dh, uint32_t offset);
+
     /** Change the body and heading fonts (call SetStyleFonts after it). */
     void SetFonts(const EpdFontData* font, const EpdFontData* heading);
     /** Fonts for the style marks; without this call styled text uses the body font. */
@@ -150,8 +153,6 @@ private:
     int MeasureWord(const char* begin, const char* end, int* style) const;
     int DrawWord(const char* begin, const char* end, int x, int baseline, int style);
     int DrawGlyph(const EpdGlyph* glyph, int x, int baseline);
-    // A w x h picture of the book's image file drawn dw x dh at x, y.
-    void DrawImage(int x, int y, int w, int h, int dw, int dh, uint32_t offset);
     // The longest hyphenated start of [begin, end) that fits `room`; false if none.
     bool Hyphenate(const char* begin, const char* end, int style, int room, Word* out) const;
     // Draw a laid-out word (and its hyphen); records note references and the word's box.

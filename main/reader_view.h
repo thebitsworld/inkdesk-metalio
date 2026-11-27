@@ -35,6 +35,14 @@ public:
     /** Close the menu and redraw the page. */
     void CloseMenu();
 
+    /**
+     * Standby screen (DuoReader, dpReader): the book's cover large and framed
+     * (or its title in a frame when it has none), the title, % read and
+     * battery, and how to wake. Full refresh; `extra` is one more line
+     * under them (reading time today), may be empty.
+     */
+    void ShowSleepScreen(const std::string& extra);
+
     /** Start showing `book` at its saved position (the book must outlive the view). */
     void Open(const TxtBook* book);
     void Show(metalio_refresh_t refresh);
@@ -92,6 +100,7 @@ private:
     /** Start a new page at the paragraph holding `offset` (a jump), keeping the menu. */
     void Restart(size_t offset);
     size_t ParagraphStart(size_t offset) const;
+    bool FindCover(int* w, int* h, uint32_t* offset) const;
 
     const TxtBook* book_ = nullptr;
     TextPage body_;
