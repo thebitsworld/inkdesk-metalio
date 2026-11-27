@@ -133,10 +133,14 @@ mean "read the vendor code, write our own".
 
 - [ ] Keep the vendor's Bluetooth-audio-chip speaker/mic path (UART AT mode
       1 + I2S 16 kHz; see `docs/ble_chip-audio-protocol.md`).
-- [ ] Push-to-talk through xiaozhi.me or a self-hosted xiaozhi-server instead
-      of CloudZao's cloud (the firmware is xiaozhi-esp32 based).
-- [ ] Book-aware AI: explain / translate / summarise a selected passage or
-      chapter.
+- [ ] Gemini key entry (settings, NVS) and a text assistant over the Gemini
+      REST API first (no audio needed): explain / translate / summarise a
+      selected passage, the page or the chapter, from the selection bar and
+      the reader menu.
+- [ ] Push-to-talk with Gemini Live (WebSocket), as esp32-pet: hold a key or
+      the screen to talk, release to send; state machine idle / connecting /
+      listening / speaking / error; session kept ~60 s after the last turn;
+      device tools by function calling (never OTA, reset or key changes).
 - [ ] Read-aloud with cloud TTS; voice notes transcribed into book notes.
 
 ## Phase 4: English learning (4-6 weeks)
@@ -185,9 +189,15 @@ mean "read the vendor code, write our own".
 
 1. ~~Keep merging CloudZao releases, or hard-fork?~~ Decided 27 November
    2026: drivers only, vendor code as reference.
-2. Default UI language: Vietnamese only, or Vietnamese + English from the
-   start?
-3. AI backend: xiaozhi.me (free, fast) or a self-hosted server?
+2. ~~Default UI language~~ Decided 28 November 2026: Vietnamese and
+   English (a language setting; Vietnamese stays the default).
+3. ~~AI backend~~ Decided 28 November 2026: Google Gemini called straight
+   from the device, as in the owner's esp32-pet (Mochi, docs/AI_PLAN.md
+   there, decision D35): Gemini Live over a WebSocket for voice (mic PCM
+   16 kHz up, 24 kHz speech down, function calling for device tools) and
+   the REST API for text answers. The owner enters their own Gemini key on
+   the device (kept in NVS, never in the firmware, URLs or the log); TLS
+   with Google's root certificate checked. No backend, no xiaozhi.
 
 ## Handover notes (state on 27 November 2026, end of session)
 
