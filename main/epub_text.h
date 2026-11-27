@@ -30,10 +30,17 @@ struct EpubText {
     size_t text_size = 0; // bytes written to the text file
     std::vector<TocEntry> toc;
     int chapters = 0;
+    int images = 0;         // pictures written to the image file
+    size_t image_bytes = 0; // bytes written to the image file
 };
 
-/** Convert an .epub file, writing its text to `text_out`; false (with a log line) on failure. */
-bool EpubToText(const std::string& path, FILE* text_out, EpubText& out);
+/**
+ * Convert an .epub file, writing its text to `text_out`; false (with a log
+ * line) on failure. With `image_out`, JPEG/PNG pictures (<img>, SVG <image>)
+ * are decoded, scaled to kBookImageMaxW x kBookImageMaxH (text_page.h),
+ * dithered and appended to it, each as a picture paragraph in the text.
+ */
+bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* image_out = nullptr);
 
 /** True for a short paragraph that reads like a chapter title ("Chương 12: ..."). */
 bool LooksLikeChapterTitle(const std::string& paragraph);

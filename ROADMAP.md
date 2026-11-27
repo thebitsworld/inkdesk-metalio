@@ -243,8 +243,16 @@ and table of contents (touch the middle of a page); USB drive mode
    (`.c`, `span.c`) in the book's stylesheets and `style=""`; fonts Bitter
    14 italic/bold/bold-italic. Positions saved against an older cache are
    mapped by skipping the marks (`MapUnstyledPosition`; checked on 8268
-   host probes and on the device: 13673543 -> 13673555). Still missing:
-   images, footnotes, hyphenation.
+   host probes and on the device: 13673543 -> 13673555).
+   EPUB pictures: done (cache v6, owner checked on the device). JPEG
+   (baseline) and PNG from `<img>` and SVG `<image>` are decoded at
+   conversion (`components/image_decode`: TJpgDec, pngle, miniz inflate,
+   ROM-clashing symbols renamed), scaled to the text box, dithered to 16
+   grays and stored in `<stem>.img`; the text gets a picture line
+   `U+E005 WxH@offset` (`!` = own page, for picture-only chapters such as
+   covers). Pictures are never split across pages. Skipped: < 48 px,
+   GIF/SVG, progressive JPEG. Device: 61 pictures decoded in 15.4 s; a cover
+   page draws in ~260 ms. Still missing: footnotes, hyphenation.
 5. Battery level is polled by the app every 10 s (vendor monitor task not
    ported). Diagnostic line still shown on the USB screen.
 

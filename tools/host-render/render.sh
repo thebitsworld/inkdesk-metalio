@@ -38,11 +38,14 @@ inline esp_err_t nvs_set_str(nvs_handle_t, const char*, const char*) { return ES
 inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
 inline void nvs_close(nvs_handle_t) {}
 H
+ID=$R/components/image_decode
+gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
-  -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
+  -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
+  $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
-  $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -o "$BUILD/render_host"
+  $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png
 "$BUILD/render_host" "$TEXT" "$OUT" "$@"
 PY=$(ls ~/.espressif/python_env/*/bin/python 2>/dev/null | head -1)

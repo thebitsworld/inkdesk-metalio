@@ -3,11 +3,13 @@
 #include "InflateReader.h"
 #include "Utf8.h"
 #include "htmlEntities.h"
+#include "image_gray.h"
 #include "text_page.h"
 
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <unordered_map>
 #include <vector>
 
@@ -310,6 +312,18 @@ public:
         Break();
         heading_ = true;
     }
+    /** A line of its own (a picture paragraph). */
+    void Block(const std::string& line) {
+        const bool heading = heading_;
+        Break();
+        if (out_.size() + line.size() + 1 <= out_.capacity()) {
+            out_ += line;
+            out_ += '\n';
+        } else {
+            truncated_ = true;
+        }
+        heading_ = heading; // a picture inside a heading leaves the heading going
+    }
     size_t Pos() const { return base_ + out_.size(); }
     static bool Truncated() { return truncated_; }
     static void ResetTruncated() { truncated_ = false; }
@@ -483,10 +497,49 @@ using AnchorMap = std::unordered_map<std::string, size_t>;
 // Appends one chapter to `out`, whose first byte is at book offset `base`.
 // `entry` is the chapter's path in the archive; every id="..." is recorded
 // in `anchors` as "entry#id" -> book offset of the paragraph it falls in.
+// Picture paragraph for an image path in the archive, or "" to leave it out.
+using ImageFn = std::function<std::string(const std::string& archive_path)>;
+
+// A chapter made of pictures only (a cover, a full-page illustration): give
+// each picture a page of its own ('!' at the end of its line). The chapter
+// buffer has spare capacity for this (one byte per line).
+void MarkOwnPagePictures(std::string& chapter) {
+    size_t lines = 0;
+    for (size_t p = 0; p < chapter.size();) {
+        size_t nl = chapter.find('\n', p);
+        if (nl == std::string::npos) nl = chapter.size();
+        if (nl > p) {
+            if (chapter.compare(p, sizeof(kImageMark) - 1, kImageMark) != 0) return; // has text
+            ++lines;
+        }
+        p = nl + 1;
+    }
+    if (lines == 0 || chapter.size() + lines > chapter.capacity()) return;
+    std::string marked;
+    marked.reserve(chapter.capacity());
+    for (size_t p = 0; p < chapter.size();) {
+        size_t nl = chapter.find('\n', p);
+        if (nl == std::string::npos) nl = chapter.size();
+        marked.append(chapter, p, nl - p);
+        if (nl > p) marked += '!';
+        if (nl < chapter.size()) marked += '\n';
+        p = nl + 1;
+    }
+    chapter.swap(marked);
+}
+
 void XhtmlToText(const std::string& html, std::string& out, size_t base, const std::string& entry,
-                 AnchorMap& anchors, Outline& outline, const ClassStyles& classes) {
+                 AnchorMap& anchors, Outline& outline, const ClassStyles& classes, const ImageFn& image) {
     TextBuilder tb(out, base, outline);
     StyleStack styles;
+    const std::string dir = DirOf(entry);
+    auto picture = [&](const std::string& tag, const char* attr) {
+        if (!image) return;
+        const std::string src = Attr(tag, attr);
+        if (src.empty() || src.compare(0, 5, "data:") == 0) return;
+        const std::string line = image(ResolveHref(dir, src));
+        if (!line.empty()) tb.Block(line);
+    };
     const size_t n = html.size();
     for (size_t i = 0; i < n;) {
         const char c = html[i];
@@ -527,6 +580,7 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
                     styles.Open(name, TagStyle(name, tag, classes));
                     tb.SetStyle(styles.Style());
                 }
+                if (name == "img") picture(tag, "src");
             } else {
                 styles.Close(name);
                 tb.SetStyle(styles.Style());
@@ -551,7 +605,18 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
                     }
                     end = egt + 1;
                 }
-                i = end == std::string::npos ? n : end;
+                const size_t stop = end == std::string::npos ? n : end;
+                if (name == "svg") { // keep the pictures it wraps (usually the cover)
+                    for (size_t p = html.find('<', i); p != std::string::npos && p < stop; p = html.find('<', p + 1)) {
+                        const size_t pgt = html.find('>', p);
+                        if (pgt == std::string::npos || pgt > stop) break;
+                        bool cl = false;
+                        if (TagName(html.data() + p + 1, pgt - p - 1, &cl) == "image" && !cl) {
+                            picture(html.substr(p + 1, pgt - p - 1), "href");
+                        }
+                    }
+                }
+                i = stop;
                 continue;
             }
             continue;
@@ -704,7 +769,7 @@ std::vector<TocLink> ParseNcx(const std::string& doc) {
 
 } // namespace
 
-bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
+bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* image_out) {
     const int64_t t0 = esp_timer_get_time();
     Zip zip;
     if (!zip.Open(path)) {
@@ -785,6 +850,47 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
             ParseCss(css, classes);
         }
     }
+    // Pictures: decoded once each (a book may reuse one), appended to image_out.
+    std::unordered_map<std::string, std::string> picture_lines;
+    int64_t image_us = 0;
+    ImageFn image;
+    if (image_out) {
+        image = [&](const std::string& archive_path) -> std::string {
+            const auto known = picture_lines.find(archive_path);
+            if (known != picture_lines.end()) return known->second;
+            std::string& line = picture_lines[archive_path]; // "" also remembers a failure
+            const size_t size = zip.Size(archive_path);
+            if (size == 0 || size > 16 * 1024 * 1024) return line;
+            const int64_t t = esp_timer_get_time();
+            std::string data;
+            if (!zip.Read(archive_path, data)) return line;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(data.data());
+            int w = 0, h = 0;
+            if (ProbeImage(bytes, data.size(), &w, &h) == ImageKind::Unknown) return line; // GIF, SVG...
+            if (w > 0 && h > 0 && (w < 48 || h < 48)) return line; // ornaments, bullets
+            GrayImage gray;
+            const char* error = "";
+            if (!DecodeGray(bytes, data.size(), kBookImageMaxW, kBookImageMaxH, &gray, &error)) {
+                ESP_LOGW(TAG, "picture %s (%dx%d) skipped: %s", archive_path.c_str(), w, h, error);
+                return line;
+            }
+            std::string().swap(data);
+            std::string packed(PackedGray4Size(gray.width(), gray.height()), '\0');
+            if (!PackGray4(gray, reinterpret_cast<uint8_t*>(packed.data())) ||
+                fwrite(packed.data(), 1, packed.size(), image_out) != packed.size()) {
+                ESP_LOGW(TAG, "picture %s not stored", archive_path.c_str());
+                return line;
+            }
+            char mark[48];
+            snprintf(mark, sizeof(mark), "%s%dx%d@%u", kImageMark, gray.width(), gray.height(),
+                     static_cast<unsigned>(out.image_bytes));
+            out.image_bytes += packed.size();
+            ++out.images;
+            image_us += esp_timer_get_time() - t;
+            line = mark;
+            return line;
+        };
+    }
     std::string chapter;
     chapter.reserve(want);
     TextBuilder::ResetTruncated();
@@ -803,8 +909,9 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
             continue;
         }
         chapter.clear();
-        XhtmlToText(html, chapter, written, entry, anchors, outline, classes);
+        XhtmlToText(html, chapter, written, entry, anchors, outline, classes, image);
         if (chapter.empty()) continue;
+        MarkOwnPagePictures(chapter);
         chapter += '\n'; // blank line between chapters (Break leaves room for it)
         ++out.chapters;
         if (fwrite(chapter.data(), 1, chapter.size(), text_out) != chapter.size()) {
@@ -883,6 +990,10 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out) {
              out.title.c_str(), out.chapters, static_cast<unsigned>(spine.size()), static_cast<unsigned>(written),
              static_cast<unsigned>(out.toc.size()), pick >= 0 ? names[pick] : "none",
              static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    if (image_out) {
+        ESP_LOGI(TAG, "%d pictures, %u KB, decoded in %lld ms", out.images, static_cast<unsigned>(out.image_bytes / 1024),
+                 static_cast<long long>(image_us / 1000));
+    }
     return written > 0;
 }
 

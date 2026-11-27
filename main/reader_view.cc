@@ -17,6 +17,8 @@ constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr int kCleanEvery = 8;
 constexpr size_t kBackStep = 6000; // bytes to back up when paging before the resume point
 constexpr size_t kAhead = 16 * 1024; // text needed after a page start (a page is a few KB)
+// Pictures are scaled to the text box when a book is converted.
+static_assert(kPageBox.w == kBookImageMaxW && kPageBox.h == kBookImageMaxH, "update kBookImageMax* and kCacheVersion");
 
 // Cut a UTF-8 string to fit `max_w` pixels, adding an ellipsis.
 std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
@@ -36,6 +38,9 @@ std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
 
 ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
     body_.SetStyleFonts(ReaderItalicFont(), ReaderBoldFont(), ReaderBoldItalicFont());
+    body_.SetImageReader([this](uint32_t offset, size_t bytes, uint8_t* out) {
+        return book_ != nullptr && book_->ReadImage(offset, bytes, out);
+    });
 }
 
 void ReaderView::Open(const TxtBook* book) {

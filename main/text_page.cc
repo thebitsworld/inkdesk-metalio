@@ -9,6 +9,8 @@
 #include <cstring>
 #include <vector>
 
+#include <esp_heap_caps.h>
+
 namespace {
 
 // 2-bit coverage (0 white .. 3 black) to the panel's 16 levels (15 white .. 0 black).
@@ -51,6 +53,26 @@ std::string StripStyleMarks(const std::string& s) {
         }
     }
     return out;
+}
+
+bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* offset, bool* own_page) {
+    if (end - p < 8 || memcmp(p, kImageMark, 3) != 0) return false;
+    p += 3;
+    auto number = [&](uint32_t* v) {
+        const char* start = p;
+        *v = 0;
+        while (p < end && *p >= '0' && *p <= '9' && p - start < 10) *v = *v * 10 + static_cast<uint32_t>(*p++ - '0');
+        return p > start;
+    };
+    uint32_t pw, ph;
+    if (!number(&pw) || p >= end || *p++ != 'x' || !number(&ph) || p >= end || *p++ != '@' || !number(offset)) {
+        return false;
+    }
+    if (pw == 0 || ph == 0 || pw > 4096 || ph > 4096) return false;
+    *w = static_cast<int>(pw);
+    *h = static_cast<int>(ph);
+    if (own_page) *own_page = p < end && *p == '!';
+    return true;
 }
 
 struct TextPage::Word {
@@ -140,6 +162,34 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
     return g->width;
 }
 
+void TextPage::DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset) {
+    const size_t stride = static_cast<size_t>((w + 1) / 2);
+    const size_t bytes = stride * static_cast<size_t>(h);
+    uint8_t* data = nullptr;
+    if (image_reader_) {
+        data = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (data && !image_reader_(offset, bytes, data)) {
+            heap_caps_free(data);
+            data = nullptr;
+        }
+    }
+    if (data == nullptr) { // unreadable: keep the place with a light frame
+        metalio_panel_fill_rect(x, y, w, 1, 10);
+        metalio_panel_fill_rect(x, y + max_h - 1, w, 1, 10);
+        metalio_panel_fill_rect(x, y, 1, max_h, 10);
+        metalio_panel_fill_rect(x + w - 1, y, 1, max_h, 10);
+        return;
+    }
+    for (int row = 0; row < max_h && row < h; ++row) {
+        const uint8_t* src = data + stride * row;
+        for (int col = 0; col < w; ++col) {
+            const uint8_t level = (col & 1) ? (src[col / 2] & 0x0F) : (src[col / 2] >> 4);
+            if (level != 15) metalio_panel_pixel(x + col, y + row, level); // the page is already white
+        }
+    }
+    heap_caps_free(data);
+}
+
 int TextPage::DrawWord(const char* begin, const char* end, int x, int baseline, int style) {
     cur_ = FontFor(style);
     EpdFont font(cur_);
@@ -223,6 +273,13 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         while (q > base && q[-1] != '\n') --q;
         continued_heading = StartsWithMark(q, text_end);
         continued_style = StyleAt(q, p);
+        int iw, ih;
+        uint32_t ioff;
+        if (ParseImageMark(q, text_end, &iw, &ih, &ioff)) { // inside a picture's line: start after it
+            while (p < text_end && *p != '\n') ++p;
+            if (p < text_end) ++p;
+            paragraph_start = true;
+        }
     }
 
     if (draw) {
@@ -257,6 +314,33 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         // One paragraph: [p, para_end)
         const char* para_end = p;
         while (para_end < text_end && *para_end != '\n') ++para_end;
+        int iw, ih;
+        uint32_t ioff;
+        bool own_page = false;
+        if (paragraph_start && ParseImageMark(p, para_end, &iw, &ih, &ioff, &own_page)) {
+            // A picture is never split: start a new page unless it is the
+            // first thing on this one. A cover-like picture always does.
+            const int shown_h = std::min(ih, box.h);
+            if (!first_on_page && (own_page || top + shown_h > box.y + box.h)) {
+                heading_para_ = false;
+                cur_ = font_;
+                return static_cast<size_t>(p - base);
+            }
+            const int y = own_page ? box.y + (box.h - shown_h) / 2 : top;
+            if (draw) DrawImage(box.x + std::max(0, (box.w - iw) / 2), y, std::min(iw, box.w), ih, shown_h, ioff);
+            top += shown_h + style.paragraph_gap;
+            first_on_page = false;
+            p = para_end < text_end ? para_end + 1 : para_end;
+            if (own_page) { // and nothing after it on this page
+                while (p < text_end && *p == '\n') ++p; // no blank line atop the next page
+                heading_para_ = false;
+                cur_ = font_;
+                return static_cast<size_t>(p - base);
+            }
+            paragraph_start = true;
+            continued_heading = false;
+            continue;
+        }
         bool heading = continued_heading;
         int run_style = paragraph_start ? kStyleRegular : continued_style;
         continued_heading = false;

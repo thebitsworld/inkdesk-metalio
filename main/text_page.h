@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "EpdFontData.h"
@@ -38,6 +39,19 @@ inline void AppendStyleMark(std::string& s, int style) {
 /** The text without style marks (labels, titles). */
 std::string StripStyleMarks(const std::string& s);
 
+/**
+ * A paragraph "U+E005 <w>x<h>@<offset>" is a picture: w x h pixels, packed
+ * 4-bit gray (image_gray.h PackGray4) at `offset` in the book's image file.
+ * Pictures are scaled at conversion time to fit the reader's text box. A
+ * trailing '!' gives the picture a page of its own, centred (covers).
+ */
+inline constexpr char kImageMark[] = "\xEE\x80\x85";
+inline constexpr int kBookImageMaxW = 604;  // reader_view.cc kPageBox.w
+inline constexpr int kBookImageMaxH = 1078; // reader_view.cc kPageBox.h
+
+/** Parse a picture paragraph starting at p; false if it is not one. */
+bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* offset, bool* own_page = nullptr);
+
 struct TextBox {
     int x, y, w, h;
 };
@@ -57,6 +71,11 @@ public:
 
     /** Fonts for the style marks; without this call styled text uses the body font. */
     void SetStyleFonts(const EpdFontData* italic, const EpdFontData* bold, const EpdFontData* bold_italic);
+
+    /** Reads `bytes` of packed picture data at `offset` of the book's image file. */
+    using ImageReader = std::function<bool(uint32_t offset, size_t bytes, uint8_t* out)>;
+    /** Without a reader pictures keep their space but are drawn as a frame. */
+    void SetImageReader(ImageReader reader) { image_reader_ = std::move(reader); }
 
     /**
      * Lay out text starting at byte offset `start` into `box` and draw it.
@@ -84,6 +103,7 @@ private:
     int MeasureWord(const char* begin, const char* end, int* style) const;
     int DrawWord(const char* begin, const char* end, int x, int baseline, int style);
     int DrawGlyph(const EpdGlyph* glyph, int x, int baseline);
+    void DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset);
     int SpaceWidth() const;
     const EpdFontData* FontFor(int style) const { return heading_para_ ? heading_ : styles_[style]; }
 
@@ -93,4 +113,5 @@ private:
     mutable const EpdFontData* cur_; // font of the text being laid out
     bool heading_para_ = false;      // laying out a heading: style marks are ignored
     FontDecompressor* decompressor_;
+    ImageReader image_reader_;
 };

@@ -27,18 +27,28 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 // Bump whenever the conversion changes the text: saved positions and TOC
 // offsets are byte offsets into it, and old caches must be rebuilt.
 // v3: whole books (no PSRAM limit), TXT cached too, chapter-title TOC fallback.
-// v4: EPUB italic/bold style marks (U+E001..E004); positions saved against
-//     an older cache are mapped by skipping the marks (MapUnstyledPosition).
-constexpr int kCacheVersion = 4;
+// v4: EPUB italic/bold style marks (U+E001..E004).
+// v5: EPUB pictures (picture paragraphs U+E005 ..., image file <stem>.img).
+// v6: pictures of picture-only chapters (covers) get a page of their own
+//     ('!' at the end of their line).
+// Positions saved against an older cache are mapped by skipping what the
+// newer versions added (MapOldPosition).
+constexpr int kCacheVersion = 6;
 
-// Offset in the styled text (cache file) of byte `old_pos` of the same text
-// without style marks; the old text is the new one minus its marks.
-size_t MapUnstyledPosition(const std::string& text_path, size_t old_pos) {
+// Offset in the new text (cache file) of byte `old_pos` of the text an older
+// cache version produced: the old text is the new one minus the own-page
+// flag '!' of picture lines (v6), minus whole picture lines for versions
+// before 5 and minus style marks before 4. An inline picture also splits
+// its paragraph, which shifts the mapping by one byte (corrected below).
+size_t MapOldPosition(const std::string& text_path, size_t old_pos, int old_version) {
+    const bool skip_styles = old_version < 4;
+    const bool old_has_pictures = old_version >= 5;
     FILE* f = fopen(text_path.c_str(), "rb");
     if (f == nullptr) return old_pos;
     std::string buf(64 * 1024, '\0');
-    size_t plain = 0, pos = 0; // bytes of unstyled text seen, bytes of file seen
+    size_t plain = 0, pos = 0; // bytes of old text seen, bytes of file seen
     int skip = 0;              // remaining bytes of a style mark split across reads
+    bool in_picture = false;   // inside a picture line, up to and including its '\n'
     bool done = false;
     while (!done) {
         const size_t got = fread(buf.data(), 1, buf.size(), f);
@@ -46,6 +56,16 @@ size_t MapUnstyledPosition(const std::string& text_path, size_t old_pos) {
         for (size_t i = 0; i < got; ++i, ++pos) {
             if (skip > 0) {
                 --skip;
+                continue;
+            }
+            if (in_picture) {
+                in_picture = buf[i] != '\n';
+                if (!old_has_pictures || buf[i] == '!') continue; // not in the old text
+                if (plain == old_pos) {
+                    done = true;
+                    break;
+                }
+                ++plain;
                 continue;
             }
             const auto c = static_cast<uint8_t>(buf[i]);
@@ -62,7 +82,11 @@ size_t MapUnstyledPosition(const std::string& text_path, size_t old_pos) {
                     have = fread(next, 1, 2, f) == 2;
                     fseek(f, here, SEEK_SET);
                 }
-                if (have && next[0] == 0x80 && next[1] >= 0x81 && next[1] <= 0x84) {
+                if (have && next[0] == 0x80 && next[1] == 0x85) {
+                    in_picture = true;
+                    if (!old_has_pictures) continue; // otherwise counted like text below
+                }
+                if (skip_styles && have && next[0] == 0x80 && next[1] >= 0x81 && next[1] <= 0x84) {
                     skip = 2;
                     continue;
                 }
@@ -72,6 +96,24 @@ size_t MapUnstyledPosition(const std::string& text_path, size_t old_pos) {
                 break;
             }
             ++plain;
+        }
+    }
+    // Saved positions are page starts, i.e. word starts. The paragraph split
+    // by an inline picture or the blank line after a picture-only chapter can
+    // leave the mapping a byte early: move on to the next word start.
+    // A blank line at the target is such an inserted line: skip it too.
+    char around[33];
+    if (done && pos > 0 && fseek(f, static_cast<long>(pos - 1), SEEK_SET) == 0) {
+        const size_t got = fread(around, 1, sizeof(around), f);
+        if (got > 0 && around[0] != ' ' && around[0] != '\n') {
+            for (size_t k = 1; k < got; ++k) {
+                if (around[k - 1] == ' ' || around[k - 1] == '\n') {
+                    pos += k - 1;
+                    break;
+                }
+            }
+        } else {
+            for (size_t k = 1; k < got && around[k - 1] == '\n' && around[k] == '\n'; ++k) ++pos;
         }
     }
     fclose(f);
@@ -259,16 +301,20 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
 }
 
 // Delete this book's caches from older versions (or older copies of the
-// file); true if there were any.
-bool RemoveStaleCaches(const std::string& key, const std::string& stem) {
+// file). Returns the newest version among the deleted text caches, 0 if none.
+int RemoveStaleCaches(const std::string& key, const std::string& stem) {
     DIR* d = opendir(kCacheDir);
-    if (d == nullptr) return false;
+    if (d == nullptr) return 0;
     std::vector<std::string> stale;
+    int old_version = 0;
     const std::string prefix = key + "-";
     while (const dirent* e = readdir(d)) {
         const std::string full = std::string(kCacheDir) + "/" + e->d_name;
         if (strncmp(e->d_name, prefix.c_str(), prefix.size()) == 0 && full.compare(0, stem.size(), stem) != 0) {
             stale.push_back(full);
+            const char* v = strstr(e->d_name, "-v"); // <key>-<size>-v<N>.txt
+            const char* ext = strrchr(e->d_name, '.');
+            if (v && ext && strcmp(ext, ".txt") == 0) old_version = std::max(old_version, atoi(v + 2));
         }
     }
     closedir(d);
@@ -276,7 +322,7 @@ bool RemoveStaleCaches(const std::string& key, const std::string& stem) {
         ESP_LOGI(TAG, "removing old cache %s", f.c_str());
         remove(f.c_str());
     }
-    return !stale.empty();
+    return old_version;
 }
 
 } // namespace
@@ -289,6 +335,16 @@ void TxtBook::Release() {
     path_.clear();
     title_.clear();
     text_path_.clear();
+    image_path_.clear();
+}
+
+bool TxtBook::ReadImage(uint32_t offset, size_t bytes, uint8_t* out) const {
+    if (image_path_.empty()) return false;
+    FILE* f = fopen(image_path_.c_str(), "rb");
+    if (f == nullptr) return false;
+    const bool ok = fseek(f, static_cast<long>(offset), SEEK_SET) == 0 && fread(out, 1, bytes, f) == bytes;
+    fclose(f);
+    return ok;
 }
 
 bool TxtBook::Open(const std::string& path, const std::function<void(const std::string&)>& on_convert) {
@@ -305,6 +361,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
              kCacheVersion);
     const std::string text_path = std::string(stem) + ".txt";
     const std::string index_path = std::string(stem) + ".toc";
+    const std::string image_path = std::string(stem) + ".img";
 
     const int64_t t0 = esp_timer_get_time();
     if (ReadIndex(index_path, text_path, &title_, &size_, &toc_)) {
@@ -326,7 +383,10 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
         toc_.clear();
         if (IsEpubPath(path)) {
             EpubText epub;
-            ok = EpubToText(path, out, epub);
+            FILE* images = fopen(image_path.c_str(), "wb");
+            ok = EpubToText(path, out, epub, images);
+            if (images && fclose(images) != 0) ok = false;
+            if (epub.images == 0) remove(image_path.c_str());
             size_ = epub.text_size;
             toc_ = std::move(epub.toc);
             title_ = epub.title.empty() ? TitleFromPath(path) : OneLine(utf8ComposeNfc(epub.title));
@@ -341,19 +401,21 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
             ESP_LOGW(TAG, "%s: conversion failed", path.c_str());
             remove(text_path.c_str());
             remove(index_path.c_str());
+            remove(image_path.c_str());
             Release();
             return false;
         }
-        const bool replaced = RemoveStaleCaches(key, stem);
+        const int old_version = RemoveStaleCaches(key, stem);
         ESP_LOGI(TAG, "%s: converted to %u bytes of text in %lld ms", title_.c_str(), static_cast<unsigned>(size_),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
-        // An EPUB read with an older cache (no style marks): keep its page.
+        // An EPUB read with an older cache version: keep its page.
         nvs_handle_t h;
-        if (replaced && IsEpubPath(path) && nvs_open(kNvsNamespace, NVS_READWRITE, &h) == ESP_OK) {
+        if (old_version > 0 && old_version < kCacheVersion && IsEpubPath(path) &&
+            nvs_open(kNvsNamespace, NVS_READWRITE, &h) == ESP_OK) {
             const std::string pkey = PositionKey(path);
             uint32_t pos = 0;
             if (nvs_get_u32(h, pkey.c_str(), &pos) == ESP_OK && pos > 0) {
-                const size_t mapped = MapUnstyledPosition(text_path, pos);
+                const size_t mapped = MapOldPosition(text_path, pos, old_version);
                 if (mapped != pos && mapped < size_) {
                     nvs_set_u32(h, pkey.c_str(), static_cast<uint32_t>(mapped));
                     nvs_commit(h);
@@ -366,6 +428,8 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     }
     path_ = path;
     text_path_ = text_path;
+    struct stat ist = {};
+    if (stat(image_path.c_str(), &ist) == 0 && ist.st_size > 0) image_path_ = image_path;
     window_.reserve(kWindowBytes); // once: the window is refilled in place
     window_base_ = 0;
     return true;

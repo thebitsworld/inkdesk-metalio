@@ -11,6 +11,7 @@
 // kept in NVS per file path.
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -51,6 +52,9 @@ public:
     size_t LoadPosition() const;
     void SavePosition(size_t offset) const;
 
+    /** Packed picture data from the book's image file (see text_page.h kImageMark). */
+    bool ReadImage(uint32_t offset, size_t bytes, uint8_t* out) const;
+
 private:
     void Release();
     bool LoadWindow(size_t from, size_t to) const;
@@ -58,6 +62,7 @@ private:
     std::string path_;
     std::string title_;
     std::string text_path_; // cache file; empty for embedded text
+    std::string image_path_; // pictures of an EPUB; empty when it has none
     size_t size_ = 0;
     std::vector<TocEntry> toc_;
     mutable std::string window_;
