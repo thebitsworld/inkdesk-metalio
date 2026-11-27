@@ -1,19 +1,38 @@
 #pragma once
 
-// Paged reading view for a TxtBook: Bitter body text, footer with page,
-// percentage and title, position saved on every turn.
+// Paged reading view for a TxtBook: Bitter body text (size, spacing and
+// margins from the reading settings), footer with percentage, battery and
+// chapter, position saved on every turn.
 
 #include <cstddef>
 #include <vector>
 
 #include "highlights.h"
 #include "metalio_bsp.h"
+#include "settings.h"
 #include "text_page.h"
 #include "txt_book.h"
 
 class ReaderView {
 public:
     ReaderView();
+
+    /**
+     * Fonts, spacing and margins. With a book open the page is laid out
+     * again from the same first byte (the caller redraws).
+     */
+    void SetLayout(const ReaderLayout& layout);
+
+    // Reader menu: a sheet over the lower part of the page with the
+    // chapter, a progress bar to jump, chapter steps, the table of contents
+    // and the layout settings; the page above shows each change at once.
+    void OpenMenu();
+    bool MenuOpen() const { return menu_open_; }
+    enum class MenuResult { Stay, Closed, OpenToc };
+    /** A touch while the menu is open: acts and redraws. */
+    MenuResult MenuTouch(int x, int y);
+    /** Close the menu and redraw the page. */
+    void CloseMenu();
 
     /** Start showing `book` at its saved position (the book must outlive the view). */
     void Open(const TxtBook* book);
@@ -60,11 +79,18 @@ public:
 
 private:
     bool AddPagesBefore(); // lay out backwards from the first known page start
+    void DrawFooter(unsigned pct);
+    void DrawMenu(unsigned pct);
+    /** Start a new page at the paragraph holding `offset` (a jump), keeping the menu. */
+    void Restart(size_t offset);
+    size_t ParagraphStart(size_t offset) const;
 
     const TxtBook* book_ = nullptr;
     TextPage body_;
     TextPage ui_;
     PageStyle style_;
+    TextBox box_;
+    bool menu_open_ = false;
     std::vector<size_t> starts_; // byte offset of each page seen so far
     size_t index_ = 0;
     bool at_end_ = false;

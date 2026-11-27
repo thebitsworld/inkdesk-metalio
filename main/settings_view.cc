@@ -30,7 +30,7 @@ void SettingsView::Show() {
     ui_.DrawLine(back, bx + 16, kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
     const Settings& s = Settings::Get();
-    for (int i = 0; i < static_cast<int>(Setting::kCount); ++i) {
+    for (int i = 0; i < static_cast<int>(Setting::kDeviceCount); ++i) {
         const auto setting = static_cast<Setting>(i);
         const int top = kListTop + i * kRowH;
         ui_.DrawLine(s.Label(setting), kMarginX, top + 44);
@@ -57,7 +57,7 @@ void SettingsView::Show() {
 Setting SettingsView::Hit(int x, int y) const {
     if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return Setting::kCount;
     const int row = (y - kListTop) / kRowH;
-    if (row >= static_cast<int>(Setting::kCount)) return Setting::kCount;
+    if (row >= static_cast<int>(Setting::kDeviceCount)) return Setting::kCount;
     const auto s = static_cast<Setting>(row);
     if (s == Setting::kBlackDepth && calibrated_vcom_ > 0) return Setting::kCount;
     return s;

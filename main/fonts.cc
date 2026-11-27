@@ -3,31 +3,67 @@
 // exactly one translation unit: this one.
 #include "fonts.h"
 
+#include "bitter_12_bold.h"
+#include "bitter_12_bolditalic.h"
+#include "bitter_12_italic.h"
+#include "bitter_12_regular.h"
 #include "bitter_14_bold.h"
 #include "bitter_14_bolditalic.h"
 #include "bitter_14_italic.h"
 #include "bitter_14_regular.h"
 #include "bitter_16_bold.h"
+#include "bitter_16_bolditalic.h"
+#include "bitter_16_italic.h"
+#include "bitter_16_regular.h"
+#include "bitter_18_bold.h"
+#include "bitter_18_bolditalic.h"
+#include "bitter_18_italic.h"
+#include "bitter_18_regular.h"
+#include "bitter_20_bold.h"
+#include "bitter_20_bolditalic.h"
+#include "bitter_20_italic.h"
+#include "bitter_20_regular.h"
+#include "bitter_22_bold.h"
 #include "lexenddeca_14_regular.h"
 
+namespace {
+
+// Headings are the bold of the next size up.
+const ReaderFontSet kSets[] = {
+    {12, &bitter_12_regular, &bitter_12_italic, &bitter_12_bold, &bitter_12_bolditalic, &bitter_14_bold},
+    {14, &bitter_14_regular, &bitter_14_italic, &bitter_14_bold, &bitter_14_bolditalic, &bitter_16_bold},
+    {16, &bitter_16_regular, &bitter_16_italic, &bitter_16_bold, &bitter_16_bolditalic, &bitter_18_bold},
+    {18, &bitter_18_regular, &bitter_18_italic, &bitter_18_bold, &bitter_18_bolditalic, &bitter_20_bold},
+    {20, &bitter_20_regular, &bitter_20_italic, &bitter_20_bold, &bitter_20_bolditalic, &bitter_22_bold},
+};
+
+} // namespace
+
+const ReaderFontSet& ReaderFonts(int size) {
+    for (const ReaderFontSet& s : kSets) {
+        if (s.size == size) return s;
+    }
+    return kSets[1];
+}
+
 const EpdFontData* ReaderFont() {
-    return &bitter_14_regular;
+    return ReaderFonts(14).regular;
 }
 
 const EpdFontData* ReaderItalicFont() {
-    return &bitter_14_italic;
+    return ReaderFonts(14).italic;
 }
 
 const EpdFontData* ReaderBoldFont() {
-    return &bitter_14_bold;
+    return ReaderFonts(14).bold;
 }
 
 const EpdFontData* ReaderBoldItalicFont() {
-    return &bitter_14_bolditalic;
+    return ReaderFonts(14).bold_italic;
 }
 
 const EpdFontData* HeadingFont() {
-    return &bitter_16_bold;
+    return ReaderFonts(14).heading;
 }
 
 const EpdFontData* UiFont() {

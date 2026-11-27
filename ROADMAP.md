@@ -379,8 +379,9 @@ and table of contents (touch the middle of a page); USB drive mode
    - BSP edits (marked `inkdesk:`, listed in components/metalio_bsp/README.md):
      metalio_touch.c two contacts + lifts, contacts callback, feed priority.
 10. Word suggestions on the note keyboard: built, host-tested and flashed
-   (28 November 2026), **not yet checked by the owner on the device; start
-   here next time**.
+   (28 November 2026), not yet checked by the owner on the device. The
+   owner still mistypes a lot (6 mm keys); left as is for now, the reader
+   comes first (item 11).
    - A bar of 3 words between the text box and the keyboard (text box 72 px
      shorter). Touching one replaces the word being typed and adds a space.
      Nothing is replaced on its own: space keeps what was typed.
@@ -413,6 +414,42 @@ and table of contents (touch the middle of a page); USB drive mode
      `--note` takes UTF-8 symbols and walks the three layers.
    - To check on the device: is the bar easy to hit (y 724-796, x split in 3), does an update stay one refresh, are the
      words the right ones while typing without marks.
+11. Reader: layout settings, menu, touch gestures (28 November 2026; built
+   and host-rendered, **not flashed yet: COM9 was gone (device asleep or
+   unplugged); flash, then have the owner check. Start here next time.**)
+   References studied (in WSL `~/ref`, shallow clones): CrossInk
+   (uxjulia/CrossInk), CrossPoint (crosspoint-reader/crosspoint-reader),
+   its touch port crosspoint-reader-papers3, dpReader31 (docs only, closed
+   source, same device).
+   - Settings (global, NVS, like dpReader 1.4.4+): font size 12/14/16/18/20
+     (Bitter, 4 styles each, heading = bold of the next size; new fonts by
+     `make-reader-fonts.sh` with `XTEINK=~/ref/CrossInk`, app now 2.1 MB,
+     49 % free), line spacing 1,0-1,7 (of the font's own line height;
+     1,2 = the old +7 px), margin 12-72 px, justified/left, first-line
+     indent on/off, paragraph gap 0/10/20/32. `Settings::Layout()`,
+     `Setting::kDeviceCount` keeps them off the settings screen.
+   - `ReaderView::SetLayout` changes fonts/style/box and restarts the page
+     list from the same first byte (pages are laid out on the fly, nothing
+     to rebuild). Pictures are shrunk at draw time when the box is narrower
+     than at conversion (`TextPage::DrawImage` scales, nearest pixel).
+   - Menu (bottom sheet from y 560, the page stays visible above and
+     changes live, GRAY refresh per change): chapter + %, progress track
+     (touch to jump, to the start of that paragraph; chapter ticks when
+     <= 40 chapters), "‹ Chương | Mục lục | Chương ›", steppers for size /
+     spacing / margin, cycle buttons for alignment / indent / paragraph gap.
+     Closes on a touch above it, a pull down, or any key.
+   - Touch on the page (`OnReaderTouch`): swipe left/right (>= 60 px,
+     mostly horizontal) turns; a vertical swipe (>= 100 px) opens the menu;
+     tap left third back, right third forward, middle third menu (was: the
+     contents). Footnote marks and long-press selection as before.
+   - Footer: %, battery, chapter, and a hairline that is black as far as
+     the book is read.
+   - Host: `render.sh <book> <out> --reader "menu;598,848;close;next"`
+     writes page-rN.png per step (ReaderView, Settings, battery stubbed).
+   - Next ideas from the references: frontlight by vertical swipe on the
+     left/right edge (dpReader), status bar choices, go to % keypad,
+     bookmarks, a sans font (Lexend) for reading, per-book overrides
+     (CrossInk), word/letter spacing, refresh-every setting in the menu.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

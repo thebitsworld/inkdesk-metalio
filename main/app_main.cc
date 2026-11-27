@@ -43,6 +43,7 @@
 #include "usb_view.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <ctime>
 #include <sys/stat.h>
 #include <string>
@@ -215,6 +216,7 @@ public:
         Settings::Get().Load();
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
+        reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
         sd_ok_ = MountSd();
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();
@@ -247,7 +249,8 @@ public:
 
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
-        return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen();
+        return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
+               !reader_.MenuOpen();
     }
 
     // `long_press`: held at least kLongPressUs; p.x/p.y is where it was let go.
@@ -286,17 +289,7 @@ public:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
             break;
         case Mode::Reader:
-            if (reader_.NoteOpen()) {
-                reader_.CloseNote();
-            } else if (const size_t note = reader_.NoteAt(p.start_x, p.start_y); note != static_cast<size_t>(-1)) {
-                reader_.ShowNote(note);
-            } else if (p.start_x > METALIO_LOGICAL_W / 3 && p.start_x < METALIO_LOGICAL_W * 2 / 3 &&
-                       p.start_y > METALIO_LOGICAL_H / 4 && p.start_y < METALIO_LOGICAL_H * 3 / 4) {
-                mode_ = Mode::Toc;
-                toc_.Open(&book_.Toc(), reader_.Position());
-            } else {
-                reader_.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
-            }
+            OnReaderTouch(p);
             break;
         case Mode::Toc:
             if (const TocEntry* e = toc_.Hit(p.start_x, p.start_y)) {
@@ -327,6 +320,40 @@ public:
     }
 
     // A touch while words are selected: a bar button, or anywhere else to cancel.
+    // Reading page (as CrossInk and dpReader): swipe left/right turns the
+    // page, a vertical swipe opens the menu; a tap on the left third goes
+    // back, on the right third forward, in the middle opens the menu.
+    void OnReaderTouch(const metalio_touch_point_t& p) {
+        constexpr int kW = METALIO_LOGICAL_W;
+        constexpr int kSwipeX = 60, kSwipeY = 100; // px from where the finger went down
+        const int dx = p.x - p.start_x, dy = p.y - p.start_y;
+        const bool swipe_x = std::abs(dx) >= kSwipeX && std::abs(dx) > std::abs(dy);
+        const bool swipe_y = std::abs(dy) >= kSwipeY && std::abs(dy) > std::abs(dx);
+        if (reader_.NoteOpen()) {
+            reader_.CloseNote();
+        } else if (reader_.MenuOpen()) {
+            if (swipe_y && dy > 0) { // pulled down: close
+                reader_.CloseMenu();
+            } else if (!swipe_x && !swipe_y &&
+                       reader_.MenuTouch(p.start_x, p.start_y) == ReaderView::MenuResult::OpenToc) {
+                mode_ = Mode::Toc;
+                toc_.Open(&book_.Toc(), reader_.Position());
+            }
+        } else if (swipe_x) {
+            reader_.Turn(dx < 0 ? 1 : -1);
+        } else if (swipe_y) {
+            reader_.OpenMenu();
+        } else if (const size_t note = reader_.NoteAt(p.start_x, p.start_y); note != static_cast<size_t>(-1)) {
+            reader_.ShowNote(note);
+        } else if (p.start_x < kW / 3) {
+            reader_.Turn(-1);
+        } else if (p.start_x >= kW * 2 / 3) {
+            reader_.Turn(1);
+        } else {
+            reader_.OpenMenu();
+        }
+    }
+
     void OnSelectionTouch(const metalio_touch_point_t& p) {
         const size_t begin = reader_.SelectionBegin(), end = reader_.SelectionEnd();
         switch (reader_.SelectionHit(p.start_x, p.start_y)) {
@@ -387,6 +414,8 @@ public:
                 reader_.EndSelection(); // any key cancels the selection
             } else if (reader_.NoteOpen()) {
                 reader_.CloseNote();
+            } else if (reader_.MenuOpen()) {
+                reader_.CloseMenu(); // any key closes the menu
             } else if (k == kBoot) {
                 ShowLibrary();
             } else {

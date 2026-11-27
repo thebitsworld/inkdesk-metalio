@@ -17,6 +17,7 @@
 #include "metalio_bsp.h"
 #include "Utf8.h"
 #include "note_editor.h"
+#include "reader_view.h"
 #include "text_page.h"
 #include "txt_book.h"
 
@@ -78,6 +79,40 @@ static std::string NoteTest(const std::string& quote, const char* keys, const st
   }
   WritePgm(out + "/page-note.pgm");
   return editor.Text();
+}
+
+// --reader: ReaderView as on the device (menu, layout settings, jumps).
+static int ReaderTest(const TxtBook& book, const char* steps, const std::string& out) {
+  ReaderView reader;
+  reader.Open(&book);
+  reader.Show(METALIO_REFRESH_GRAY);
+  int n = 0;
+  std::string all = steps;
+  size_t pos = 0;
+  while (pos <= all.size()) {
+    size_t end = all.find(';', pos);
+    if (end == std::string::npos) end = all.size();
+    const std::string step = all.substr(pos, end - pos);
+    pos = end + 1;
+    if (step.empty()) continue;
+    int x = 0, y = 0;
+    if (step == "menu") reader.OpenMenu();
+    else if (step == "close") reader.CloseMenu();
+    else if (step == "next") reader.Turn(1);
+    else if (step == "prev") reader.Turn(-1);
+    else if (sscanf(step.c_str(), "%d,%d", &x, &y) == 2) {
+      const ReaderView::MenuResult r = reader.MenuTouch(x, y);
+      if (r == ReaderView::MenuResult::OpenToc) fprintf(stderr, "READER: table of contents asked\n");
+    } else {
+      fprintf(stderr, "READER: unknown step \"%s\"\n", step.c_str());
+      return 6;
+    }
+    char name[32];
+    snprintf(name, sizeof(name), "/page-r%d.pgm", ++n);
+    WritePgm(out + name);
+    fprintf(stderr, "READER step %d \"%s\": page at byte %zu\n", n, step.c_str(), reader.Position());
+  }
+  return 0;
 }
 
 static const TextBox kBox = {40, 48, 684 - 80, 1216 - 48 - 90};
@@ -211,11 +246,13 @@ int main(int argc, char** argv) {
   const std::string path = argv[1], out = argv[2];
   bool check = false, hl = false;
   const char* note_keys = nullptr;
+  const char* reader_steps = nullptr;
   int toc_index = -1;
   for (int i = 3; i < argc; ++i) {
     if (strcmp(argv[i], "--check") == 0) check = true;
     else if (strcmp(argv[i], "--hl") == 0) hl = true;
     else if (strcmp(argv[i], "--note") == 0 && i + 1 < argc) note_keys = argv[++i];
+    else if (strcmp(argv[i], "--reader") == 0 && i + 1 < argc) reader_steps = argv[++i];
     else toc_index = atoi(argv[i]);
   }
   TxtBook book;
@@ -232,6 +269,8 @@ int main(int argc, char** argv) {
     fwrite(all.data(), 1, all.size(), dump);
     fclose(dump);
   }
+
+  if (reader_steps) return ReaderTest(book, reader_steps, out);
 
   TextPage page(ReaderFont(), HeadingFont());
   page.SetStyleFonts(ReaderItalicFont(), ReaderBoldFont(), ReaderBoldItalicFont());

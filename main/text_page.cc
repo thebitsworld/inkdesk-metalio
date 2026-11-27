@@ -108,6 +108,14 @@ TextPage::~TextPage() {
     delete decompressor_;
 }
 
+void TextPage::SetFonts(const EpdFontData* font, const EpdFontData* heading) {
+    font_ = font;
+    heading_ = heading ? heading : font;
+    for (const EpdFontData*& s : styles_) s = font;
+    cur_ = font;
+    decompressor_->clearCache(); // glyph pages of the old fonts
+}
+
 void TextPage::SetStyleFonts(const EpdFontData* italic, const EpdFontData* bold, const EpdFontData* bold_italic) {
     styles_[kStyleItalic] = italic ? italic : font_;
     styles_[kStyleBold] = bold ? bold : font_;
@@ -181,7 +189,7 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
     return g->width;
 }
 
-void TextPage::DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset) {
+void TextPage::DrawImage(int x, int y, int w, int h, int dw, int dh, uint32_t offset) {
     const size_t stride = static_cast<size_t>((w + 1) / 2);
     const size_t bytes = stride * static_cast<size_t>(h);
     uint8_t* data = nullptr;
@@ -193,16 +201,18 @@ void TextPage::DrawImage(int x, int y, int w, int h, int max_h, uint32_t offset)
         }
     }
     if (data == nullptr) { // unreadable: keep the place with a light frame
-        metalio_panel_fill_rect(x, y, w, 1, 10);
-        metalio_panel_fill_rect(x, y + max_h - 1, w, 1, 10);
-        metalio_panel_fill_rect(x, y, 1, max_h, 10);
-        metalio_panel_fill_rect(x + w - 1, y, 1, max_h, 10);
+        metalio_panel_fill_rect(x, y, dw, 1, 10);
+        metalio_panel_fill_rect(x, y + dh - 1, dw, 1, 10);
+        metalio_panel_fill_rect(x, y, 1, dh, 10);
+        metalio_panel_fill_rect(x + dw - 1, y, 1, dh, 10);
         return;
     }
-    for (int row = 0; row < max_h && row < h; ++row) {
-        const uint8_t* src = data + stride * row;
-        for (int col = 0; col < w; ++col) {
-            const uint8_t level = (col & 1) ? (src[col / 2] & 0x0F) : (src[col / 2] >> 4);
+    // dw x dh on the page from w x h stored (nearest pixel when smaller).
+    for (int row = 0; row < dh; ++row) {
+        const uint8_t* src = data + stride * (dh == h ? row : row * h / dh);
+        for (int col = 0; col < dw; ++col) {
+            const int sc = dw == w ? col : col * w / dw;
+            const uint8_t level = (sc & 1) ? (src[sc / 2] & 0x0F) : (src[sc / 2] >> 4);
             if (level != 15) metalio_panel_pixel(x + col, y + row, level); // the page is already white
         }
     }
@@ -429,14 +439,24 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         if (paragraph_start && ParseImageMark(p, para_end, &iw, &ih, &ioff, &own_page)) {
             // A picture is never split: start a new page unless it is the
             // first thing on this one. A cover-like picture always does.
-            const int shown_h = std::min(ih, box.h);
+            // Pictures were scaled at conversion to the widest box; a box
+            // narrowed by the margin setting shrinks them again here.
+            int shown_w = iw, shown_h = ih;
+            if (shown_w > box.w) {
+                shown_h = shown_h * box.w / shown_w;
+                shown_w = box.w;
+            }
+            if (shown_h > box.h) {
+                shown_w = shown_w * box.h / shown_h;
+                shown_h = box.h;
+            }
             if (!first_on_page && (own_page || top + shown_h > box.y + box.h)) {
                 heading_para_ = false;
                 cur_ = font_;
                 return static_cast<size_t>(p - base);
             }
             const int y = own_page ? box.y + (box.h - shown_h) / 2 : top;
-            if (draw) DrawImage(box.x + std::max(0, (box.w - iw) / 2), y, std::min(iw, box.w), ih, shown_h, ioff);
+            if (draw) DrawImage(box.x + (box.w - shown_w) / 2, y, iw, ih, shown_w, shown_h, ioff);
             top += shown_h + style.paragraph_gap;
             first_on_page = false;
             p = para_end < text_end ? para_end + 1 : para_end;

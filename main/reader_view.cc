@@ -14,7 +14,8 @@
 
 namespace {
 
-constexpr TextBox kPageBox = {40, 48, METALIO_LOGICAL_W - 80, METALIO_LOGICAL_H - 48 - 90};
+constexpr int kPageTop = 48;
+constexpr int kPageH = METALIO_LOGICAL_H - 48 - 90;
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr size_t kBackStep = 6000; // bytes to back up when paging before the resume point
 constexpr size_t kAhead = 16 * 1024; // text needed after a page start (a page is a few KB)
@@ -22,6 +23,33 @@ constexpr uint8_t kHighlightGray = 13; // light: black text stays crisp
 constexpr uint8_t kSelectionGray = 10;
 constexpr int kBarTop = METALIO_LOGICAL_H - 90; // the action bar covers the footer
 constexpr int kWordSlop = 40;                   // pixels around a word that still pick it
+constexpr int kChromeX = 40; // footer, menu and note box keep this margin whatever the text's
+
+// Reader menu sheet (y from kMenuTop to the bottom), rows top to bottom.
+constexpr int kW = METALIO_LOGICAL_W, kH = METALIO_LOGICAL_H;
+constexpr int kMenuTop = 560;
+constexpr int kMenuChapterBase = kMenuTop + 56;   // chapter title and percentage
+constexpr int kMenuBarY = kMenuTop + 104;         // progress track (touch it to jump)
+constexpr int kMenuBarTouch = 44;                 // touch band around the track
+constexpr int kMenuNavTop = kMenuTop + 150;       // "‹ Chương" | "Mục lục" | "Chương ›"
+constexpr int kMenuRowH = 84;
+constexpr int kMenuStepTop = kMenuNavTop + kMenuRowH + 12; // size, spacing, margin rows
+constexpr int kMenuToggleTop = kMenuStepTop + 3 * kMenuRowH + 8;
+constexpr int kStepBoxW = 92;                     // the − and + boxes
+constexpr int kPlusX = kW - kChromeX - kStepBoxW;
+constexpr int kValueW = 120;
+constexpr int kMinusX = kPlusX - kValueW - kStepBoxW;
+
+// The three stepper rows and the three cycling buttons of the menu.
+constexpr Setting kStepRows[] = {Setting::kFontSize, Setting::kLineSpacing, Setting::kMargin};
+constexpr Setting kToggles[] = {Setting::kAlign, Setting::kIndent, Setting::kParagraphGap};
+
+void Box(int x, int y, int w, int h, uint8_t gray) {
+    metalio_panel_fill_rect(x, y, w, 2, gray);
+    metalio_panel_fill_rect(x, y + h - 2, w, 2, gray);
+    metalio_panel_fill_rect(x, y, 2, h, gray);
+    metalio_panel_fill_rect(x + w - 2, y, 2, h, gray);
+}
 
 // Buttons of the selection bar, left to right.
 struct BarButton {
@@ -36,16 +64,40 @@ int BarButtons(bool can_remove, BarButton* out) {
     out[n++] = {"Huỷ", ReaderView::SelectionAction::Cancel};
     return n;
 }
-// Pictures are scaled to the text box when a book is converted.
-static_assert(kPageBox.w == kBookImageMaxW && kPageBox.h == kBookImageMaxH, "update kBookImageMax* and kCacheVersion");
+// Pictures are scaled at conversion to a 604 px wide box (40 px margins);
+// TextPage shrinks them for wider margins and centres them in narrower ones.
+static_assert(kPageH == kBookImageMaxH, "update kBookImageMaxH");
 
 } // namespace
 
 ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
-    body_.SetStyleFonts(ReaderItalicFont(), ReaderBoldFont(), ReaderBoldItalicFont());
     body_.SetImageReader([this](uint32_t offset, size_t bytes, uint8_t* out) {
         return book_ != nullptr && book_->ReadImage(offset, bytes, out);
     });
+    SetLayout(Settings::Get().Layout());
+}
+
+void ReaderView::SetLayout(const ReaderLayout& layout) {
+    const ReaderFontSet& fonts = ReaderFonts(layout.font_size);
+    body_.SetFonts(fonts.regular, fonts.heading);
+    body_.SetStyleFonts(fonts.italic, fonts.bold, fonts.bold_italic);
+    const int line = fonts.regular->advanceY;
+    // "1,0" is the font's own line height (Bitter's already has some air);
+    // 1,2 gives the 7-8 px used before this setting.
+    style_.line_gap = line * (layout.line_percent - 100) / 100;
+    style_.paragraph_gap = layout.paragraph_gap;
+    style_.first_line_indent = layout.indent ? line * 9 / 10 : 0;
+    style_.justify = layout.justify;
+    box_ = {layout.margin, kPageTop, kW - 2 * layout.margin, kPageH};
+    if (book_ != nullptr && !starts_.empty()) { // same first byte, new page breaks
+        const size_t pos = Position();
+        starts_.assign(1, pos);
+        index_ = 0;
+        at_end_ = false;
+    }
+    ESP_LOGI(TAG, "layout: %d pt, line %d%% (+%d px), margin %d, %s, indent %d, paragraph +%d", layout.font_size,
+             layout.line_percent, style_.line_gap, layout.margin, layout.justify ? "justified" : "left",
+             style_.first_line_indent, style_.paragraph_gap);
 }
 
 void ReaderView::Open(const TxtBook* book) {
@@ -53,6 +105,7 @@ void ReaderView::Open(const TxtBook* book) {
     body_.SetHyphenate(book->Hyphenate());
     note_open_ = false;
     selecting_ = false;
+    menu_open_ = false;
     starts_.assign(1, book->LoadPosition());
     index_ = 0;
     at_end_ = false;
@@ -77,7 +130,7 @@ bool ReaderView::AddPagesBefore() {
     size_t s = from;
     while (s < first - base) {
         before.push_back(base + s);
-        const size_t next = body_.MeasurePage(text, s, kPageBox, style_);
+        const size_t next = body_.MeasurePage(text, s, box_, style_);
         if (next <= s) break;
         s = next;
     }
@@ -116,11 +169,11 @@ void ReaderView::Show(metalio_refresh_t refresh) {
         body_.SetMarks(std::move(marks));
     }
     if (readable) {
-        next = base + body_.DrawPage(text, start - base, kPageBox, style_);
+        next = base + body_.DrawPage(text, start - base, box_, style_);
         if (index_ + 1 == starts_.size() && next < total) starts_.push_back(next);
         at_end_ = next >= total;
     } else {
-        ui_.DrawLine("Không đọc được sách trên thẻ nhớ.", kPageBox.x, kPageBox.y + ui_.Ascender());
+        ui_.DrawLine("Không đọc được sách trên thẻ nhớ.", box_.x, box_.y + ui_.Ascender());
         at_end_ = true; // no next page to go to
     }
 
@@ -137,19 +190,10 @@ void ReaderView::Show(metalio_refresh_t refresh) {
             const int w = ui_.MeasureLine(buttons[i].label);
             ui_.DrawLine(buttons[i].label, i * cell + (cell - w) / 2, kBarTop + 45 + ui_.Ascender() / 2);
         }
+    } else if (menu_open_) {
+        DrawMenu(pct);
     } else {
-        // Footer: percentage read, then the current chapter (or the title).
-        char left[24];
-        snprintf(left, sizeof(left), "%u%%", pct);
-        int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
-        const int battery_w = DrawBattery(ui_, kPageBox.x + left_w + 24, kFooterBaseline);
-        if (battery_w > 0) left_w += 24 + battery_w;
-        const int title_x = kPageBox.x + left_w + 24;
-        const TocEntry* chapter = CurrentChapter();
-        const std::string title =
-            EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kPageBox.x + kPageBox.w - title_x);
-        ui_.DrawLine(title.c_str(), kPageBox.x + kPageBox.w - ui_.MeasureLine(title.c_str()), kFooterBaseline);
-        metalio_panel_fill_rect(kPageBox.x, kFooterBaseline - ui_.Ascender() - 14, kPageBox.w, 1, 8);
+        DrawFooter(pct);
     }
     const int64_t t1 = esp_timer_get_time();
 
@@ -158,6 +202,182 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     ESP_LOGI(TAG, "page at byte %u (%u%%): read %lld ms, layout+draw %lld ms, refresh %lld ms",
              static_cast<unsigned>(starts_[index_]), pct, static_cast<long long>((t_read - t0) / 1000),
              static_cast<long long>((t1 - t_read) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
+}
+
+void ReaderView::DrawFooter(unsigned pct) {
+    // Percentage read and battery, then the current chapter (or the title);
+    // above them a hairline that is black as far as the book is read.
+    constexpr int kFooterW = kW - 2 * kChromeX;
+    char left[24];
+    snprintf(left, sizeof(left), "%u%%", pct);
+    int left_w = ui_.DrawLine(left, kChromeX, kFooterBaseline);
+    const int battery_w = DrawBattery(ui_, kChromeX + left_w + 24, kFooterBaseline);
+    if (battery_w > 0) left_w += 24 + battery_w;
+    const int title_x = kChromeX + left_w + 24;
+    const TocEntry* chapter = CurrentChapter();
+    const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kChromeX + kFooterW - title_x);
+    ui_.DrawLine(title.c_str(), kChromeX + kFooterW - ui_.MeasureLine(title.c_str()), kFooterBaseline);
+    const int line_y = kFooterBaseline - ui_.Ascender() - 14;
+    metalio_panel_fill_rect(kChromeX, line_y, kFooterW, 1, 10);
+    metalio_panel_fill_rect(kChromeX, line_y - 1, kFooterW * static_cast<int>(pct) / 100, 3, 0);
+}
+
+void ReaderView::DrawMenu(unsigned pct) {
+    metalio_panel_fill_rect(0, kMenuTop, kW, kH - kMenuTop, 15);
+    metalio_panel_fill_rect(0, kMenuTop, kW, 3, 0);
+    // A grip, as on a sheet that can be pulled down.
+    metalio_panel_fill_rect(kW / 2 - 40, kMenuTop + 14, 80, 6, 8);
+
+    // Chapter (or title) and percentage; the progress track under them.
+    char right[16];
+    snprintf(right, sizeof(right), "%u%%", pct);
+    const int rw = ui_.MeasureLine(right);
+    ui_.DrawLine(right, kW - kChromeX - rw, kMenuChapterBase);
+    const TocEntry* chapter = CurrentChapter();
+    const std::string title =
+        EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kW - 2 * kChromeX - rw - 24);
+    ui_.DrawLine(title.c_str(), kChromeX, kMenuChapterBase);
+    constexpr int kTrackW = kW - 2 * kChromeX;
+    metalio_panel_fill_rect(kChromeX, kMenuBarY - 2, kTrackW, 4, 10);
+    const int done = kTrackW * static_cast<int>(pct) / 100;
+    metalio_panel_fill_rect(kChromeX, kMenuBarY - 3, done, 6, 0);
+    metalio_panel_fill_rect(kChromeX + done - 9, kMenuBarY - 14, 18, 28, 0); // knob
+    // Chapter marks on the track (not for books of hundreds of chapters:
+    // they would make one gray band).
+    const size_t total = book_->Size();
+    for (const TocEntry& e : book_->Toc()) {
+        if (total == 0 || book_->Toc().size() > 40) break;
+        if (e.offset == 0) continue;
+        const int x = kChromeX + static_cast<int>(static_cast<uint64_t>(e.offset) * kTrackW / total);
+        metalio_panel_fill_rect(x, kMenuBarY + 6, 2, 8, 6);
+    }
+
+    // ‹ Chương | Mục lục | Chương ›
+    const char* nav[] = {"‹ Chương", "Mục lục", "Chương ›"};
+    const int cell = (kW - 2 * kChromeX) / 3;
+    for (int i = 0; i < 3; ++i) {
+        const int x = kChromeX + i * cell;
+        Box(x + 4, kMenuNavTop + 6, cell - 8, kMenuRowH - 12, 6);
+        const int w = ui_.MeasureLine(nav[i]);
+        ui_.DrawLine(nav[i], x + (cell - w) / 2, kMenuNavTop + kMenuRowH / 2 + ui_.Ascender() / 2);
+    }
+
+    // Label   [ − ]  value  [ + ]
+    const Settings& cfg = Settings::Get();
+    for (int r = 0; r < 3; ++r) {
+        const Setting s = kStepRows[r];
+        const int top = kMenuStepTop + r * kMenuRowH;
+        const int base = top + kMenuRowH / 2 + ui_.Ascender() / 2;
+        ui_.DrawLine(cfg.Label(s), kChromeX, base);
+        const bool at_min = cfg.Index(s) == 0, at_max = cfg.Index(s) == cfg.Choices(s) - 1;
+        Box(kMinusX, top + 8, kStepBoxW, kMenuRowH - 16, at_min ? 11 : 0);
+        Box(kPlusX, top + 8, kStepBoxW, kMenuRowH - 16, at_max ? 11 : 0);
+        const int cy = top + kMenuRowH / 2;
+        metalio_panel_fill_rect(kMinusX + kStepBoxW / 2 - 14, cy - 2, 28, 4, at_min ? 11 : 0);
+        metalio_panel_fill_rect(kPlusX + kStepBoxW / 2 - 14, cy - 2, 28, 4, at_max ? 11 : 0);
+        metalio_panel_fill_rect(kPlusX + kStepBoxW / 2 - 2, cy - 14, 4, 28, at_max ? 11 : 0);
+        const char* v = cfg.ValueText(s);
+        ui_.DrawLine(v, kMinusX + kStepBoxW + (kValueW - ui_.MeasureLine(v)) / 2, base);
+    }
+
+    // Three buttons that cycle: alignment, indent, paragraph spacing.
+    for (int i = 0; i < 3; ++i) {
+        const Setting s = kToggles[i];
+        const int x = kChromeX + i * cell;
+        Box(x + 4, kMenuToggleTop + 6, cell - 8, kMenuRowH + 20, 6);
+        // Label small on top, value under it.
+        const char* label = s == Setting::kAlign ? "Căn lề" : s == Setting::kIndent ? "Thụt dòng" : cfg.Label(s);
+        const std::string l = EllipsizeLine(ui_, label, cell - 24);
+        ui_.DrawLine(l.c_str(), x + (cell - ui_.MeasureLine(l.c_str())) / 2, kMenuToggleTop + 46);
+        const char* v = cfg.ValueText(s);
+        ui_.DrawLine(v, x + (cell - ui_.MeasureLine(v)) / 2, kMenuToggleTop + 92);
+    }
+}
+
+void ReaderView::OpenMenu() {
+    if (menu_open_) return;
+    menu_open_ = true;
+    Show(METALIO_REFRESH_GRAY);
+}
+
+void ReaderView::CloseMenu() {
+    if (!menu_open_) return;
+    menu_open_ = false;
+    Show(METALIO_REFRESH_GRAY);
+}
+
+size_t ReaderView::ParagraphStart(size_t offset) const {
+    // Back to the start of the paragraph (at most 4 KB back), so a jump
+    // never lands inside a word or a UTF-8 sequence.
+    const size_t from = offset > 4096 ? offset - 4096 : 0;
+    size_t base = 0;
+    const std::string& text = book_->Window(from, offset + 1, &base);
+    if (offset < base || offset > base + text.size()) return offset;
+    const size_t lowest = from > base ? from - base : 0;
+    size_t i = offset - base;
+    while (i > lowest && text[i - 1] != '\n') --i;
+    if (i > 0 && text[i - 1] != '\n') { // a very long paragraph: the next char boundary
+        i = offset - base;
+        while (i < text.size() && (static_cast<uint8_t>(text[i]) & 0xC0) == 0x80) ++i;
+    }
+    return base + i;
+}
+
+void ReaderView::Restart(size_t offset) {
+    starts_.assign(1, offset);
+    index_ = 0;
+    at_end_ = false;
+}
+
+ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
+    if (y < kMenuTop) { // the page above: close
+        CloseMenu();
+        return MenuResult::Closed;
+    }
+    Settings& cfg = Settings::Get();
+    const size_t total = book_->Size();
+    if (y >= kMenuBarY - kMenuBarTouch && y <= kMenuBarY + kMenuBarTouch) { // jump on the track
+        constexpr int kTrackW = kW - 2 * kChromeX;
+        const int at = std::min(kTrackW, std::max(0, x - kChromeX));
+        const size_t offset = static_cast<size_t>(static_cast<uint64_t>(total) * at / kTrackW);
+        Restart(ParagraphStart(std::min(offset, total > 0 ? total - 1 : 0)));
+        Show(METALIO_REFRESH_GRAY);
+        return MenuResult::Stay;
+    }
+    const int cell = (kW - 2 * kChromeX) / 3;
+    const int col = std::min(2, std::max(0, (x - kChromeX) / cell));
+    if (y >= kMenuNavTop && y < kMenuNavTop + kMenuRowH) {
+        if (col == 1) {
+            menu_open_ = false;
+            return MenuResult::OpenToc;
+        }
+        // Previous chapter: the start of this one, or of the one before when
+        // already there; next: the first chapter after the page.
+        const size_t pos = Position();
+        const TocEntry* target = nullptr;
+        for (const TocEntry& e : book_->Toc()) {
+            if (col == 2 && e.offset > pos && (target == nullptr || e.offset < target->offset)) target = &e;
+            if (col == 0 && e.offset < pos && (target == nullptr || e.offset > target->offset)) target = &e;
+        }
+        if (target == nullptr) return MenuResult::Stay;
+        Restart(target->offset);
+        Show(METALIO_REFRESH_GRAY);
+        return MenuResult::Stay;
+    }
+    bool changed = false;
+    if (y >= kMenuStepTop && y < kMenuStepTop + 3 * kMenuRowH) {
+        const Setting s = kStepRows[(y - kMenuStepTop) / kMenuRowH];
+        if (x >= kPlusX - 16) changed = cfg.Step(s, +1);
+        else if (x >= kMinusX - 24 && x < kMinusX + kStepBoxW + 8) changed = cfg.Step(s, -1);
+    } else if (y >= kMenuToggleTop) {
+        cfg.Cycle(kToggles[col]);
+        changed = true;
+    }
+    if (changed) {
+        SetLayout(cfg.Layout());
+        Show(METALIO_REFRESH_GRAY);
+    }
+    return MenuResult::Stay;
 }
 
 void ReaderView::Turn(int delta) {
@@ -200,12 +420,13 @@ void ReaderView::ShowNote(size_t offset) {
     // A framed box over the lower part of the page with the note's text
     // (as much as fits); any touch or key closes it.
     constexpr int kTop = METALIO_LOGICAL_H / 2 - 60;
-    const TextBox box = {kPageBox.x + 16, kTop + 24, kPageBox.w - 32, METALIO_LOGICAL_H - 90 - kTop - 40};
-    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, kPageBox.w + 24, METALIO_LOGICAL_H - 90 - kTop + 12, 15);
-    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, kPageBox.w + 24, 3, 0);
-    metalio_panel_fill_rect(kPageBox.x - 12, METALIO_LOGICAL_H - 93, kPageBox.w + 24, 3, 0);
-    metalio_panel_fill_rect(kPageBox.x - 12, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
-    metalio_panel_fill_rect(kPageBox.x + kPageBox.w + 9, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
+    constexpr TextBox page = {kChromeX, kPageTop, kW - 2 * kChromeX, kPageH}; // whatever the text's margin
+    const TextBox box = {page.x + 16, kTop + 24, page.w - 32, METALIO_LOGICAL_H - 90 - kTop - 40};
+    metalio_panel_fill_rect(page.x - 12, kTop - 12, page.w + 24, METALIO_LOGICAL_H - 90 - kTop + 12, 15);
+    metalio_panel_fill_rect(page.x - 12, kTop - 12, page.w + 24, 3, 0);
+    metalio_panel_fill_rect(page.x - 12, METALIO_LOGICAL_H - 93, page.w + 24, 3, 0);
+    metalio_panel_fill_rect(page.x - 12, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
+    metalio_panel_fill_rect(page.x + page.w + 9, kTop - 12, 3, METALIO_LOGICAL_H - 90 - kTop + 12, 0);
     size_t base = 0;
     const std::string& text = book_->Window(offset, offset + 4096, &base);
     if (offset >= base && offset < base + text.size()) {

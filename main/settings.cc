@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <algorithm>
+
 #include <nvs.h>
 
 namespace {
@@ -28,6 +30,18 @@ constexpr const char* kLevelTexts[] = {"10%", "20%", "40%", "60%", "80%", "100%"
 constexpr uint8_t kLevels[] = {10, 20, 40, 60, 80, 100};
 constexpr const char* kCleanTexts[] = {"Mỗi 4 trang", "Mỗi 8 trang", "Mỗi 16 trang", "Không"};
 constexpr int kClean[] = {4, 8, 16, 0};
+// Reading layout. Defaults keep the look before these settings existed
+// (Bitter 14, 40 px margins, justified, indented).
+constexpr const char* kSizeTexts[] = {"12", "14", "16", "18", "20"};
+constexpr int kSizes[] = {12, 14, 16, 18, 20};
+constexpr const char* kSpacingTexts[] = {"1,0", "1,1", "1,2", "1,35", "1,5", "1,7"};
+constexpr int kSpacings[] = {100, 110, 120, 135, 150, 170};
+constexpr const char* kMarginTexts[] = {"12", "24", "40", "56", "72"};
+constexpr int kMargins[] = {12, 24, 40, 56, 72};
+constexpr const char* kAlignTexts[] = {"Căn đều", "Căn trái"};
+constexpr const char* kIndentTexts[] = {"Có", "Không"};
+constexpr const char* kGapTexts[] = {"Không", "Nhỏ", "Vừa", "Lớn"};
+constexpr int kGaps[] = {0, 10, 20, 32};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -37,6 +51,12 @@ const Spec kSpecs[] = {
     SPEC("lightcol", "Màu đèn nền", 0, kColorTexts),
     SPEC("lightlvl", "Độ sáng đèn nền", 2, kLevelTexts),
     SPEC("clean", "Làm sạch màn hình", 1, kCleanTexts),
+    SPEC("fontsize", "Cỡ chữ", 1, kSizeTexts),
+    SPEC("spacing", "Giãn dòng", 2, kSpacingTexts),
+    SPEC("margin", "Lề", 2, kMarginTexts),
+    SPEC("align", "Căn lề", 0, kAlignTexts),
+    SPEC("indent", "Thụt đầu dòng", 0, kIndentTexts),
+    SPEC("paragap", "Cách đoạn", 1, kGapTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -69,6 +89,24 @@ void Settings::Load() {
 void Settings::Cycle(Setting s) {
     const int i = static_cast<int>(s);
     index_[i] = (index_[i] + 1) % kSpecs[i].count;
+    Save(i);
+}
+
+bool Settings::Step(Setting s, int delta) {
+    const int i = static_cast<int>(s);
+    const int next = std::min(kSpecs[i].count - 1, std::max(0, index_[i] + delta));
+    if (next == index_[i]) return false;
+    index_[i] = next;
+    Save(i);
+    return true;
+}
+
+ReaderLayout Settings::Layout() const {
+    return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
+            Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)]};
+}
+
+void Settings::Save(int i) {
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_u8(h, kSpecs[i].key, static_cast<uint8_t>(index_[i]));

@@ -11,6 +11,9 @@
 # checks the round trip.
 # --note "<keys>" types the keys on the note editor's on-screen keyboard
 # (through its key positions) and saves the screen as page-note.png.
+# --reader "<steps>" opens the book in ReaderView and runs steps separated by
+# ";": menu, close, next, prev, or "x,y" (a touch on the open menu); the
+# screen after each step is page-rN.png.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$T/../.." && pwd)
@@ -32,6 +35,12 @@ extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray
 extern "C" void metalio_panel_clear(void);
 extern "C" int metalio_panel_refresh(metalio_refresh_t kind);
 extern "C" int metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+typedef struct { int level; int mv; bool charging; } metalio_battery_t;
+inline metalio_battery_t metalio_battery(void) { return {82, 3900, false}; }
+H
+cat > "$BUILD/inc/frontlight.h" <<'H'
+#pragma once
+enum class FrontlightCct { kWarm = 0, kCool, kBoth, kOff };
 H
 cat > "$BUILD/inc/metalio_touch.h" <<'H'
 #pragma once
@@ -52,6 +61,8 @@ inline esp_err_t nvs_get_u32(nvs_handle_t, const char*, uint32_t*) { return ESP_
 inline esp_err_t nvs_set_u32(nvs_handle_t, const char*, uint32_t) { return ESP_FAIL; }
 inline esp_err_t nvs_get_str(nvs_handle_t, const char*, char*, size_t*) { return ESP_FAIL; }
 inline esp_err_t nvs_set_str(nvs_handle_t, const char*, const char*) { return ESP_FAIL; }
+inline esp_err_t nvs_get_u8(nvs_handle_t, const char*, uint8_t*) { return ESP_FAIL; }
+inline esp_err_t nvs_set_u8(nvs_handle_t, const char*, uint8_t) { return ESP_FAIL; }
 inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
 inline void nvs_close(nvs_handle_t) {}
 H
@@ -72,7 +83,7 @@ g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateRea
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   -DINKDESK_NOTES_DIR="\"$OUT/notes\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

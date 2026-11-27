@@ -13,5 +13,17 @@ const EpdFontData* ReaderBoldItalicFont();
 /** Chapter headings in books: Bitter 16 pt bold (OFL). */
 const EpdFontData* HeadingFont();
 
+/** Book fonts of one size (Bitter 12-20 pt); the heading is the bold of the next size up. */
+struct ReaderFontSet {
+    int size;
+    const EpdFontData* regular;
+    const EpdFontData* italic;
+    const EpdFontData* bold;
+    const EpdFontData* bold_italic;
+    const EpdFontData* heading;
+};
+/** The set of a size (12, 14, 16, 18, 20); 14 for any other. */
+const ReaderFontSet& ReaderFonts(int size);
+
 /** Interface text (library, footer, messages): Lexend Deca 14 pt (OFL). */
 const EpdFontData* UiFont();
