@@ -86,7 +86,8 @@ esptool).
 
 ## The app (`main/app_main.cc`)
 
-**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM, up to 8 MB) or
+**Books:** copy `.txt` files (UTF-8, UTF-16 with BOM, or the old Vietnamese
+encodings Windows-1258, TCVN3/ABC and VNI, which are detected) or
 `.epub` files into the `books` folder on the microSD card (the root folder
 works too). An EPUB is converted to text the first time it is opened
 (paragraphs, headings and line breaks kept; images, styles and table layout

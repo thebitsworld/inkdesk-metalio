@@ -2,11 +2,13 @@
 
 #include "Utf8.h"
 #include "epub_text.h"
+#include "vn_legacy.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -36,6 +38,9 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 // Positions saved against an older cache are mapped by skipping what the
 // newer versions added (MapOldPosition).
 constexpr int kCacheVersion = 7;
+// TXT caches have their own version (EPUB caches stay valid when only TXT changes).
+// v8: old Vietnamese encodings (Windows-1258, TCVN3, VNI) decoded; UTF-8 text unchanged.
+constexpr int kTxtCacheVersion = 8;
 
 // Offset in the new text (cache file) of byte `old_pos` of the text an older
 // cache version produced: the old text is the new one minus note marks
@@ -173,13 +178,15 @@ std::string OneLine(std::string s) {
     return s;
 }
 
-// Streams a TXT file into normalised text: UTF-16 (with BOM) to UTF-8,
+// Streams a TXT file into normalised text: UTF-16 (with BOM) or an old
+// Vietnamese encoding (vn_legacy.h, guessed from the first chunk) to UTF-8,
 // NormaliseLineEnds, NFC. Works paragraph by paragraph, so the file size
 // is not limited by memory.
 bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, size_t* other_chars) {
     constexpr size_t kChunk = 64 * 1024;
-    enum class Enc { Utf8, Utf16Le, Utf16Be };
+    enum class Enc { Utf8, Utf16Le, Utf16Be, Legacy };
     Enc enc = Enc::Utf8;
+    std::unique_ptr<LegacyDecoder> legacy;
     std::string raw(kChunk, '\0');
     std::string units;  // UTF-16 bytes not decoded yet
     uint32_t high = 0;  // pending high surrogate
@@ -215,10 +222,20 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, siz
                 p = 2;
             } else if (b(0) == 0xEF && b(1) == 0xBB && b(2) == 0xBF) {
                 p = 3;
+            } else {
+                const TextEncoding guess = DetectTextEncoding(raw.data(), got, eof);
+                if (guess != TextEncoding::Utf8) {
+                    enc = Enc::Legacy;
+                    legacy = std::make_unique<LegacyDecoder>(guess);
+                }
+                ESP_LOGI(TAG, "TXT encoding: %s", TextEncodingName(guess));
             }
         }
         if (enc == Enc::Utf8) {
             text.append(raw, p, got - p);
+        } else if (enc == Enc::Legacy) {
+            legacy->Decode(raw.data() + p, got - p, text);
+            if (eof) legacy->Finish(text);
         } else {
             units.append(raw, p, got - p);
             size_t i = 0;
@@ -394,7 +411,7 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     const std::string key = PositionKey(path).substr(1);
     char stem[96];
     snprintf(stem, sizeof(stem), "%s/%s-%lx-v%d", kCacheDir, key.c_str(), static_cast<unsigned long>(st.st_size),
-             kCacheVersion);
+             IsEpubPath(path) ? kCacheVersion : kTxtCacheVersion);
     const std::string text_path = std::string(stem) + ".txt";
     const std::string index_path = std::string(stem) + ".toc";
     const std::string image_path = std::string(stem) + ".img";
