@@ -1,9 +1,12 @@
 #include "txt_book.h"
 
 #include "Utf8.h"
+#include "epub_text.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <sys/stat.h>
 
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -14,6 +17,7 @@
 namespace {
 
 constexpr const char* kNvsNamespace = "reader";
+constexpr const char* kCacheDir = "/sd/.inkdesk"; // converted EPUB text
 
 // NVS keys are at most 15 characters: "p" + 8 hex digits of FNV-1a(path).
 std::string PositionKey(const std::string& path) {
@@ -77,6 +81,7 @@ std::string TitleFromPath(const std::string& path) {
 } // namespace
 
 bool TxtBook::Open(const std::string& path) {
+    if (IsEpubPath(path)) return OpenEpub(path);
     const int64_t t0 = esp_timer_get_time();
     FILE* f = fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -111,6 +116,67 @@ bool TxtBook::Open(const std::string& path) {
     title_ = TitleFromPath(path);
     ESP_LOGI(TAG, "%s: %u bytes read in %lld ms, prepared in %lld ms", title_.c_str(), static_cast<unsigned>(got),
              static_cast<long long>((t1 - t0) / 1000), static_cast<long long>((esp_timer_get_time() - t1) / 1000));
+    return true;
+}
+
+bool IsEpubPath(const std::string& path) {
+    if (path.size() < 5) return false;
+    std::string ext = path.substr(path.size() - 5);
+    for (char& c : ext) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return ext == ".epub";
+}
+
+bool TxtBook::OpenEpub(const std::string& path) {
+    // The converted text is cached on the card: converting a large book takes
+    // seconds, reopening the cache does not. Bump kCacheVersion whenever the
+    // conversion changes (saved positions are byte offsets into this text).
+    constexpr int kCacheVersion = 1;
+    struct stat st = {};
+    if (stat(path.c_str(), &st) != 0) {
+        ESP_LOGW(TAG, "cannot open %s", path.c_str());
+        return false;
+    }
+    mkdir(kCacheDir, 0775);
+    char cache[96];
+    snprintf(cache, sizeof(cache), "%s/%s-%lx-v%d.txt", kCacheDir, PositionKey(path).c_str() + 1,
+             static_cast<unsigned long>(st.st_size), kCacheVersion);
+
+    const int64_t t0 = esp_timer_get_time();
+    if (FILE* f = fopen(cache, "rb")) {
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        std::string all(static_cast<size_t>(size > 0 ? size : 0), '\0');
+        const size_t got = fread(all.data(), 1, all.size(), f);
+        fclose(f);
+        const size_t nl = all.find('\n');
+        if (got == all.size() && nl != std::string::npos) {
+            title_ = all.substr(0, nl);
+            text_ = all.substr(nl + 1);
+            path_ = path;
+            ESP_LOGI(TAG, "%s: cached text %u bytes in %lld ms", title_.c_str(), static_cast<unsigned>(text_.size()),
+                     static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+            return true;
+        }
+    }
+
+    EpubText epub;
+    if (!EpubToText(path, epub)) return false;
+    NormaliseLineEnds(epub.text);
+    text_ = utf8ComposeNfc(epub.text);
+    title_ = epub.title.empty() ? TitleFromPath(path) : utf8ComposeNfc(epub.title);
+    for (char& c : title_) {
+        if (c == '\n') c = ' ';
+    }
+    path_ = path;
+    if (FILE* f = fopen(cache, "wb")) {
+        const bool ok = fwrite(title_.data(), 1, title_.size(), f) == title_.size() && fputc('\n', f) != EOF &&
+                        fwrite(text_.data(), 1, text_.size(), f) == text_.size();
+        fclose(f);
+        if (!ok) remove(cache); // never keep a truncated cache
+    }
+    ESP_LOGI(TAG, "%s: EPUB converted in %lld ms", title_.c_str(),
+             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 

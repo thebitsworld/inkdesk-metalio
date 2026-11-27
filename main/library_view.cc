@@ -24,15 +24,18 @@ constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 constexpr int kUsbTop = 36;
 constexpr int kUsbH = 66;
 
-bool HasTxtExtension(const std::string& name) {
-    if (name.size() < 5 || name[0] == '.') return false; // also skips macOS "._" files
-    std::string ext = name.substr(name.size() - 4);
+// ".txt" or ".epub" (any case); also skips hidden and macOS "._" files.
+bool IsBook(const std::string& name) {
+    if (name.empty() || name[0] == '.') return false;
+    const size_t dot = name.find_last_of('.');
+    if (dot == std::string::npos || dot == 0) return false;
+    std::string ext = name.substr(dot);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-    return ext == ".txt";
+    return ext == ".txt" || ext == ".epub";
 }
 
 std::string Stem(const std::string& name) {
-    return name.substr(0, name.size() - 4);
+    return name.substr(0, name.find_last_of('.'));
 }
 
 std::string HumanSize(size_t bytes) {
@@ -58,7 +61,7 @@ void LibraryView::Scan(bool sd_mounted) {
             if (d == nullptr) continue;
             while (dirent* e = readdir(d)) {
                 const std::string name = e->d_name;
-                if (!HasTxtExtension(name)) continue;
+                if (!IsBook(name)) continue;
                 const std::string path = dir + "/" + name;
                 struct stat st = {};
                 if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
@@ -125,7 +128,7 @@ void LibraryView::Show() {
     if (!sd_mounted_) {
         snprintf(footer, sizeof(footer), "Không đọc được thẻ nhớ");
     } else if (entries_.size() == 1) {
-        snprintf(footer, sizeof(footer), "Chép tệp .txt vào thư mục books");
+        snprintf(footer, sizeof(footer), "Chép tệp .txt/.epub vào thư mục books");
     } else {
         snprintf(footer, sizeof(footer), "Trang %d/%d", page_ + 1, PageCount());
     }

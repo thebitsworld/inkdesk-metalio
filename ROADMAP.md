@@ -71,9 +71,13 @@ mean "read the vendor code, write our own".
 
 ## Phase 1: reading (4-6 weeks)
 
-- [ ] Port CrossInk `Epub` (needs an inkdesk `HalStorage` on the SD card and
-      a `Print` shim), hyphenation, margins, TOC, bookmarks. (CrossInk's
-      `Txt` was not worth porting: its paging lives in the UI activity.)
+- [x] EPUB as text (27 November 2026): own converter (ZIP, OPF spine,
+      XHTML to paragraphs), cached on the card, same reader and saved
+      position as TXT. Read "A Little Life" (7.3 MB EPUB) on the device.
+- [ ] EPUB next: headings styled (bold, centred), table of contents from
+      nav/NCX with chapter jumps, italics/bold runs, images; or port
+      CrossInk `lib/Epub` if its layout model is wanted (needs `HalStorage`,
+      `Print`). Hyphenation, margins, bookmarks.
 - [x] Copy books over USB: the SD card as a PC drive from the library
       (checked on the device on 27 November 2026; needed a GPIO36 hold fix,
       see `components/metalio_bsp/README.md`).

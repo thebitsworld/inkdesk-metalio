@@ -1,8 +1,9 @@
 #pragma once
 
-// A plain-text book loaded from the SD card into PSRAM, normalised for the
+// A book loaded from the SD card into PSRAM as plain text, normalised for the
 // page layout: UTF-8 (UTF-16 with BOM is converted), NFC-composed, LF line
-// ends. Reading position is kept in NVS per file path.
+// ends. EPUB files are converted to text (epub_text.h) and the result is
+// cached in /sd/.inkdesk. Reading position is kept in NVS per file path.
 
 #include <cstddef>
 #include <string>
@@ -25,10 +26,15 @@ public:
     void SavePosition(size_t offset) const;
 
 private:
+    bool OpenEpub(const std::string& path);
+
     std::string path_;
     std::string title_;
     std::string text_;
 };
+
+/** True for "*.epub" (any case); TxtBook::Open converts those to text. */
+bool IsEpubPath(const std::string& path);
 
 /** Remember / recall the last opened book (empty when none). */
 void SaveLastBookPath(const std::string& path);

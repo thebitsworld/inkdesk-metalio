@@ -15,7 +15,7 @@ model): a smart, multi-purpose Vietnamese e-reader (see [ROADMAP.md](ROADMAP.md)
 | --- | --- |
 | `components/metalio_bsp/` | Hardware layer taken from CloudZao v2.0.83: EPDiy panel driver + waveforms, TPS65185, TCA9555, touch, keys, frontlight, gauge/charger, RTC, accelerometer, S31 sleep fixes. Provenance and edits: [its README](components/metalio_bsp/README.md) |
 | `components/crossink_text/` | Font and UTF-8 libraries from xteink-pokemon-game (EpdFont, Utf8, uzlib), with small shims instead of Arduino. [README](components/crossink_text/README.md) |
-| `main/` | inkdesk application: library, TXT reader (`text_page.cc`, `reader_view.cc`, `txt_book.cc`), hardware test |
+| `main/` | inkdesk application: library, reader for TXT and EPUB (`text_page.cc`, `reader_view.cc`, `txt_book.cc`, `epub_text.cc`), USB drive screen, hardware test |
 | `tools/fonts/` | Regenerates the built-in fonts with CrossInk's `fontconvert.py` |
 | `tools/host-render/` | Renders reader pages to PNG on the PC, no device needed |
 | `partitions.csv` | 16 MB layout: 2 x 4 MB app slots, 7.8 MB `storage`, NVS, coredump |
@@ -86,8 +86,12 @@ esptool).
 
 ## The app (`main/app_main.cc`)
 
-**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM) into the `books`
-folder on the microSD card (the root folder works too). Up to 8 MB per file.
+**Books:** copy `.txt` files (UTF-8, or UTF-16 with BOM, up to 8 MB) or
+`.epub` files into the `books` folder on the microSD card (the root folder
+works too). An EPUB is converted to text the first time it is opened
+(paragraphs, headings and line breaks kept; images, styles and table layout
+dropped) and the result is cached in `/sd/.inkdesk/`, so later opens are
+fast.
 
 **Copying over USB (no need to take the card out):** in the library, touch
 **Chép qua USB** (top right). The card shows up on the PC as a removable drive
@@ -114,7 +118,8 @@ refresh about 0.73 s, clean refresh about 1.55 s.
 
 ![Reader page rendered on the PC](docs/images/reader-spike-page1.png)
 
-Render the same pages on the PC (WSL): `bash tools/host-render/render.sh`.
+Render the same pages on the PC (WSL): `bash tools/host-render/render.sh [book.txt|book.epub]`
+(`tools/host-render/make_test_epub.py` builds an EPUB with the awkward cases).
 
 **Hardware test:** frame, 16-step gray ramp, black square at
 the logical top-left (orientation); touch draws dots (fast DU); Vol+ redraws,

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Utf8.h"
+#include "epub_text.h"
 #include "fonts.h"
 #include "text_page.h"
 
@@ -21,10 +22,21 @@ extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray
 }
 
 int main(int argc, char** argv) {
-  std::ifstream in(argv[1], std::ios::binary);
-  std::stringstream ss;
-  ss << in.rdbuf();
-  const std::string text = utf8ComposeNfc(ss.str());
+  const std::string path = argv[1];
+  std::string text;
+  if (path.size() > 5 && path.compare(path.size() - 5, 5, ".epub") == 0) {
+    EpubText epub;
+    if (!EpubToText(path, epub)) return 1;
+    text = utf8ComposeNfc(epub.text);
+    FILE* dump = fopen((std::string(argv[2]) + "/text.txt").c_str(), "wb");
+    fprintf(dump, "%s\n%s", epub.title.c_str(), text.c_str());
+    fclose(dump);
+  } else {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    text = utf8ComposeNfc(ss.str());
+  }
   TextPage page(ReaderFont());
   PageStyle style;
   const TextBox box = {40, 48, 684 - 80, 1216 - 48 - 90};

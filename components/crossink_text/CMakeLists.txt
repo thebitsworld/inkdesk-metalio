@@ -10,7 +10,8 @@ idf_component_register(
         "InflateReader/InflateReader.cpp"
         "uzlib/tinflate.c"
         "uzlib/uzlib_checksums.c"
-    INCLUDE_DIRS "EpdFont" "Utf8" "InflateReader" "uzlib" "Memory" "compat" "fonts"
+        "Epub/htmlEntities.cpp"
+    INCLUDE_DIRS "EpdFont" "Utf8" "InflateReader" "uzlib" "Memory" "compat" "fonts" "Epub"
     REQUIRES esp_timer log heap
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function)
