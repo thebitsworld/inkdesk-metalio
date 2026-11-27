@@ -57,6 +57,8 @@ is marked with `inkdesk:` in the source.
   (weak hooks) instead of the LVGL adapter and `PowerPolicy`.
 - `sensor/pcf8563.cc`: the RTC always holds UTC and the system clock is real
   UTC (use `TZ` for local time); the vendor kept a local-time offset in NVS.
+- `periph/metalio_rtc.h/.cc`: `MetalioRtc_SetSystemTime` (the clock set by
+  hand writes the chip too) and `MetalioRtc_TimeValid`.
 - Touch firmware update on boot is off by default (`CONFIG_METALIO_BSP_TOUCH_UPGRADE`).
 - `display/epd_board_metalio_eink4_plus.c`, `epd_board_metalio_eink4_plus_ana_sw_set`:
   releases `gpio_hold` on GPIO36 before driving it. On the owner's unit the

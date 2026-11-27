@@ -2,9 +2,11 @@
 
 #include "battery_icon.h"
 #include "fonts.h"
+#include "metalio_rtc.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
 #include <string>
 
 #include <esp_log.h>
@@ -241,7 +243,7 @@ void ReaderView::DrawFooter(unsigned pct) {
     // descenders at the very edge ghost).
     constexpr int kFooterW = kW - 2 * kChromeX;
     const Settings& cfg = Settings::Get();
-    const int left_choice = cfg.Index(Setting::kFooterLeft);   // % and battery, %, battery, none
+    const int left_choice = cfg.Index(Setting::kFooterLeft);   // % and battery, %, battery, clock and battery, none
     const int right_choice = cfg.Index(Setting::kFooterRight); // chapter, title, pages left, none
     const int bar_choice = cfg.Index(Setting::kFooterBar);     // book, chapter, none
 
@@ -258,7 +260,15 @@ void ReaderView::DrawFooter(unsigned pct) {
         snprintf(text, sizeof(text), "%u%%", pct);
         left_w = ui_.DrawLine(text, kChromeX, kFooterBaseline);
     }
-    if (left_choice == 0 || left_choice == 2) {
+    if (left_choice == 3 && MetalioRtc_TimeValid()) {
+        const time_t now = time(nullptr);
+        struct tm local = {};
+        localtime_r(&now, &local);
+        char text[8];
+        strftime(text, sizeof(text), "%H:%M", &local);
+        left_w = ui_.DrawLine(text, kChromeX, kFooterBaseline);
+    }
+    if (left_choice == 0 || left_choice == 2 || left_choice == 3) {
         const int x = kChromeX + (left_w > 0 ? left_w + 24 : 0);
         const int battery_w = DrawBattery(ui_, x, kFooterBaseline);
         if (battery_w > 0) left_w = x - kChromeX + battery_w;

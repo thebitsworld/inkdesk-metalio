@@ -7,6 +7,8 @@
 #include "power_i2c.h"
 
 #include <atomic>
+#include <ctime>
+#include <sys/time.h>
 #include <driver/i2c_master.h>
 #include <esp_log.h>
 
@@ -81,6 +83,18 @@ void MetalioRtc_Init(void) {
 
 bool MetalioRtc_Ok(void) {
     return Pcf8563::GetInstance().IsReady();
+}
+
+// inkdesk: manual clock setting (the reader has no network time yet).
+bool MetalioRtc_SetSystemTime(int64_t epoch) {
+    struct timeval tv = {};
+    tv.tv_sec = static_cast<time_t>(epoch);
+    if (settimeofday(&tv, nullptr) != 0) return false;
+    return Pcf8563::GetInstance().IsReady() && Pcf8563::GetInstance().SyncSystemToRtc();
+}
+
+bool MetalioRtc_TimeValid(void) {
+    return time(nullptr) > 1735689600; // after 2025-01-01: set from the RTC or by hand
 }
 
 bool MetalioRtc_IrqPending(void) {

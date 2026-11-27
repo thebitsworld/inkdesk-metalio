@@ -3,15 +3,17 @@
 #include "battery_icon.h"
 #include "fonts.h"
 #include "metalio_bsp.h"
+#include "metalio_rtc.h"
 
 #include <cstdio>
+#include <ctime>
 
 namespace {
 
 constexpr int kMarginX = 40;
 constexpr int kHeaderBaseline = 84;
 constexpr int kListTop = 130;
-constexpr int kRowH = 96; // label left, value framed on the right, one line
+constexpr int kRowH = 88; // label left, value framed on the right, one line
 constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
 
 } // namespace
@@ -30,13 +32,24 @@ void SettingsView::Show() {
     ui_.DrawLine(back, bx + 16, kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
     const Settings& s = Settings::Get();
-    for (int i = 0; i < static_cast<int>(Setting::kDeviceCount); ++i) {
-        const auto setting = static_cast<Setting>(i);
+    // One row per device setting, then "Ngày giờ" (a screen of its own).
+    for (int i = 0; i <= static_cast<int>(Setting::kDeviceCount); ++i) {
+        const bool clock_row = i == static_cast<int>(Setting::kDeviceCount);
+        const auto setting = static_cast<Setting>(clock_row ? 0 : i);
         const int top = kListTop + i * kRowH;
         const int base = top + kRowH / 2 + ui_.Ascender() / 2;
-        ui_.DrawLine(s.Label(setting), kMarginX, base);
+        ui_.DrawLine(clock_row ? "Ngày giờ" : s.Label(setting), kMarginX, base);
         char value[48];
-        if (setting == Setting::kBlackDepth && calibrated_vcom_ > 0) {
+        if (clock_row) {
+            if (MetalioRtc_TimeValid()) {
+                const time_t now = time(nullptr);
+                struct tm local = {};
+                localtime_r(&now, &local);
+                strftime(value, sizeof(value), "%d/%m/%Y %H:%M", &local);
+            } else {
+                snprintf(value, sizeof(value), "Chưa đặt");
+            }
+        } else if (setting == Setting::kBlackDepth && calibrated_vcom_ > 0) {
             snprintf(value, sizeof(value), "Theo máy (%d mV)", calibrated_vcom_);
         } else {
             snprintf(value, sizeof(value), "%s", s.ValueText(setting));
@@ -62,6 +75,11 @@ Setting SettingsView::Hit(int x, int y) const {
     const auto s = static_cast<Setting>(row);
     if (s == Setting::kBlackDepth && calibrated_vcom_ > 0) return Setting::kCount;
     return s;
+}
+
+bool SettingsView::HitClock(int x, int y) const {
+    if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return false;
+    return (y - kListTop) / kRowH == static_cast<int>(Setting::kDeviceCount);
 }
 
 bool SettingsView::HitBack(int x, int y) const {

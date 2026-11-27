@@ -15,6 +15,8 @@ public:
     /** Row under a logical touch point, or Setting::kCount if none. */
     Setting Hit(int x, int y) const;
     bool HitBack(int x, int y) const;
+    /** The last row, "Ngày giờ" (opens the clock setting). */
+    bool HitClock(int x, int y) const;
     /** VCOM read from the unit (mV) or 0: the black depth row is then fixed. */
     void SetCalibratedVcom(int mv) { calibrated_vcom_ = mv; }
 

@@ -20,6 +20,7 @@
 #include "bookmarks.h"
 #include "reader_view.h"
 #include "settings_view.h"
+#include "clock_view.h"
 #include "text_page.h"
 #include "txt_book.h"
 
@@ -114,6 +115,9 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       reader.Show(METALIO_REFRESH_GRAY);
     } else if (step == "sleep") {
       reader.ShowSleepScreen("Hôm nay đọc 25 phút");
+    } else if (step == "clock") {
+      ClockView clock;
+      clock.Open();
     } else if (step == "settings") {
       SettingsView view;
       view.Show();

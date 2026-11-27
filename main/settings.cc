@@ -30,9 +30,9 @@ constexpr const char* kLevelTexts[] = {"10%", "20%", "40%", "60%", "80%", "100%"
 constexpr uint8_t kLevels[] = {10, 20, 40, 60, 80, 100};
 constexpr const char* kCleanTexts[] = {"Mỗi 4 trang", "Mỗi 8 trang", "Mỗi 16 trang", "Không"};
 constexpr int kClean[] = {4, 8, 16, 0};
-// Reading footer (CrossInk's status bar, simplified; no clock until the time
-// is set from the network: the RTC's time is not trusted).
-constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin", "Không"};
+// Reading footer (CrossInk's status bar, simplified). The clock shows once
+// the time is set ("Ngày giờ" on the settings screen).
+constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin", "Giờ và pin", "Không"};
 constexpr const char* kFooterRightTexts[] = {"Tên chương", "Tên sách", "Trang còn lại", "Không"};
 constexpr const char* kFooterBarTexts[] = {"Cả sách", "Chương", "Không"};
 constexpr const char* kSleepTexts[] = {"Bìa sách", "Trang đang đọc"};

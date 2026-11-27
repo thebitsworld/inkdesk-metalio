@@ -24,6 +24,8 @@
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
 #include "bookmarks.h"
+#include "clock_view.h"
+#include "metalio_rtc.h"
 #include "fonts.h"
 #include "highlights.h"
 #include "highlights_view.h"
@@ -65,7 +67,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings };
+enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
@@ -282,6 +284,9 @@ public:
         case Mode::Settings:
             if (settings_.HitBack(p.start_x, p.start_y)) {
                 ShowLibrary();
+            } else if (settings_.HitClock(p.start_x, p.start_y)) {
+                mode_ = Mode::Clock;
+                clock_.Open();
             } else if (const Setting s = settings_.Hit(p.start_x, p.start_y); s != Setting::kCount) {
                 Settings::Get().Cycle(s);
                 Apply(s);
@@ -290,6 +295,20 @@ public:
             break;
         case Mode::Usb:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
+            break;
+        case Mode::Clock:
+            switch (clock_.Touch(p.start_x, p.start_y)) {
+            case ClockView::Result::Save:
+                if (!MetalioRtc_SetSystemTime(clock_.Epoch())) ESP_LOGW(TAG, "clock set, RTC chip not written");
+                ESP_LOGI(TAG, "clock set by hand: epoch %lld", static_cast<long long>(clock_.Epoch()));
+                ShowSettings();
+                break;
+            case ClockView::Result::Cancel:
+                ShowSettings();
+                break;
+            case ClockView::Result::None:
+                break;
+            }
             break;
         case Mode::Reader:
             OnReaderTouch(p);
@@ -504,6 +523,9 @@ public:
         case Mode::Settings:
             if (k == kBoot) ShowLibrary();
             break;
+        case Mode::Clock:
+            if (k == kBoot) ShowSettings(); // without saving
+            break;
         case Mode::Toc:
             if (k == kBoot) {
                 mode_ = Mode::Reader;
@@ -657,6 +679,9 @@ private:
         case Mode::Settings:
             settings_.Show();
             break;
+        case Mode::Clock:
+            clock_.Show();
+            break;
         default:
             library_.Show();
             break;
@@ -753,6 +778,7 @@ private:
     NoteEditor note_editor_;
     size_t note_begin_ = 0; // highlight whose note is being edited
     SettingsView settings_;
+    ClockView clock_;
     UsbView usb_;
     TextPage ui_{UiFont()};
     bool light_on_ = false;
@@ -769,6 +795,8 @@ private:
 
 extern "C" void app_main(void) {
     ESP_LOGI(TAG, "inkdesk starting");
+    setenv("TZ", "ICT-7", 1); // Vietnam (GMT+7, no daylight saving); the RTC holds UTC
+    tzset();
     InitNvs();
     if (metalio_bsp_init() != ESP_OK) {
         ESP_LOGE(TAG, "BSP init failed; staying idle so the log can be read");
