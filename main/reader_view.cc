@@ -87,6 +87,7 @@ struct BarButton {
 };
 int BarButtons(bool can_remove, BarButton* out) {
     int n = 0;
+    out[n++] = {"Tra từ", ReaderView::SelectionAction::Lookup};
     out[n++] = {"Tô sáng", ReaderView::SelectionAction::Highlight};
     out[n++] = {"Ghi chú", ReaderView::SelectionAction::Note};
     if (can_remove) out[n++] = {"Xoá", ReaderView::SelectionAction::Remove};
@@ -181,6 +182,7 @@ void ReaderView::Show(metalio_refresh_t refresh) {
         start >= base && start - base <= text.size() && (start < base + text.size() || base + text.size() >= total);
     size_t next = start;
     note_open_ = false;
+    definition_open_ = false;
     page_base_ = base;
     {
         // Highlights and the selection, as offsets into this window.
@@ -213,7 +215,7 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
     if (selecting_) {
         // Action bar instead of the footer: one cell per button.
-        BarButton buttons[4];
+        BarButton buttons[5];
         const int n = BarButtons(can_remove_, buttons);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, METALIO_LOGICAL_H - kBarTop, 15);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, 3, 0);
@@ -642,6 +644,61 @@ void ReaderView::ShowNote(size_t offset) {
     ESP_LOGI(TAG, "note at byte %u", static_cast<unsigned>(offset));
 }
 
+// The dictionary box: the lower part of the page, framed like a note.
+constexpr int kDefTop = METALIO_LOGICAL_H / 2 - 160;
+constexpr int kDefBottom = METALIO_LOGICAL_H - 96;
+constexpr int kDefButtonH = 70;
+
+void ReaderView::ShowDefinition(const std::string& title, const std::string& text, bool can_save, bool saved) {
+    constexpr TextBox page = {kChromeX, kPageTop, kW - 2 * kChromeX, kPageH};
+    const int x0 = page.x - 12, w = page.w + 24, h = kDefBottom - kDefTop;
+    metalio_panel_fill_rect(x0, kDefTop, w, h, 15);
+    Box(x0, kDefTop, w, h, 0);
+    Box(x0 + 1, kDefTop + 1, w - 2, h - 2, 0);
+    const std::string head = EllipsizeLine(ui_, title, page.w - 8);
+    ui_.DrawLine(head.c_str(), page.x + 4, kDefTop + 52);
+    metalio_panel_fill_rect(page.x, kDefTop + 74, page.w, 2, 8);
+    // The entry in the book font, as much as fits above the buttons.
+    PageStyle style = style_;
+    style.first_line_indent = 0;
+    style.justify = false;
+    style.paragraph_gap = 6;
+    const TextBox box = {page.x + 4, kDefTop + 96, page.w - 8, h - 96 - kDefButtonH - 24};
+    const size_t shown = body_.DrawPage(text, 0, box, style);
+    if (shown < text.size()) ui_.DrawLine("…", page.x + page.w - 30, kDefBottom - kDefButtonH - 16);
+    // Buttons: "Lưu từ" (or "Đã lưu") on the left, "Đóng" on the right.
+    const int by = kDefBottom - kDefButtonH - 10;
+    metalio_panel_fill_rect(page.x, by - 8, page.w, 1, 10);
+    save_button_ = can_save;
+    if (can_save || saved) {
+        const char* label = can_save ? "Lưu từ" : "Đã lưu";
+        const int lw = ui_.MeasureLine(label);
+        if (can_save) Box(page.x, by, lw + 40, kDefButtonH - 8, 0);
+        ui_.DrawLine(label, page.x + 20, by + kDefButtonH / 2 + ui_.Ascender() / 2 - 4);
+    }
+    constexpr const char* kClose = "Đóng";
+    ui_.DrawLine(kClose, page.x + page.w - ui_.MeasureLine(kClose) - 20, by + kDefButtonH / 2 + ui_.Ascender() / 2 - 4);
+    metalio_panel_refresh(METALIO_REFRESH_GRAY);
+    note_open_ = true;
+    definition_open_ = true;
+}
+
+bool ReaderView::HitSaveWord(int x, int y) const {
+    return DefinitionOpen() && save_button_ && x < kW / 2 && y >= kDefBottom - kDefButtonH - 24 && y < kDefBottom;
+}
+
+std::string ReaderView::PlainText(size_t begin, size_t end) const {
+    if (book_ == nullptr || end <= begin) return {};
+    size_t base = 0;
+    const std::string& w = book_->Window(begin, end, &base);
+    if (begin < base || end > base + w.size()) return {};
+    std::string s = BookPlainText(w.data() + (begin - base), w.data() + (end - base));
+    for (char& c : s) {
+        if (c == '\n') c = ' ';
+    }
+    return s;
+}
+
 void ReaderView::CloseNote() {
     if (!note_open_) return;
     // The note's window may have replaced the page's: Show reloads it.
@@ -685,7 +742,7 @@ void ReaderView::ShowSelection(size_t begin, size_t end, bool can_remove) {
 
 ReaderView::SelectionAction ReaderView::SelectionHit(int x, int y) const {
     if (!selecting_ || y < kBarTop) return SelectionAction::None;
-    BarButton buttons[4];
+    BarButton buttons[5];
     const int n = BarButtons(can_remove_, buttons);
     const int i = std::min(n - 1, std::max(0, x * n / METALIO_LOGICAL_W));
     return buttons[i].action;

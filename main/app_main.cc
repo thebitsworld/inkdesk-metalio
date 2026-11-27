@@ -25,6 +25,7 @@
 
 #include "bookmarks.h"
 #include "clock_view.h"
+#include "dictionary.h"
 #include "reading_stats.h"
 #include "stats_view.h"
 #include "metalio_rtc.h"
@@ -224,7 +225,10 @@ public:
         Apply(Setting::kCleanEvery);
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
         sd_ok_ = MountSd();
-        if (sd_ok_) stats_.Load();
+        if (sd_ok_) {
+            stats_.Load();
+            dict_.Scan();
+        }
         library_.Scan(sd_ok_);
         const std::string last = LoadLastBookPath();
         if (sd_ok_ && !last.empty() && OpenBook(last)) return;
@@ -437,7 +441,11 @@ public:
         const bool swipe_x = std::abs(dx) >= kSwipeX && std::abs(dx) > std::abs(dy);
         const bool swipe_y = std::abs(dy) >= kSwipeY && std::abs(dy) > std::abs(dx);
         if (reader_.NoteOpen()) {
-            reader_.CloseNote();
+            if (reader_.HitSaveWord(p.start_x, p.start_y)) {
+                SaveWord();
+            } else {
+                reader_.CloseNote();
+            }
         } else if (reader_.MenuOpen()) {
             if (swipe_y && dy > 0) { // pulled down: close
                 reader_.CloseMenu();
@@ -466,6 +474,10 @@ public:
     void OnSelectionTouch(const metalio_touch_point_t& p) {
         const size_t begin = reader_.SelectionBegin(), end = reader_.SelectionEnd();
         switch (reader_.SelectionHit(p.start_x, p.start_y)) {
+        case ReaderView::SelectionAction::Lookup:
+            reader_.EndSelection(false);
+            LookUp(reader_.PlainText(begin, end), begin);
+            return;
         case ReaderView::SelectionAction::Highlight:
             if (!highlights_.Add(begin, end)) ESP_LOGW(TAG, "highlight not saved");
             break;
@@ -493,6 +505,42 @@ public:
             break;
         }
         reader_.EndSelection();
+    }
+
+    // Dictionary (StarDict files in /sd/dict): the entry in a box over the page.
+    void LookUp(const std::string& selection, size_t at) {
+        looked_up_ = Dictionary::Result();
+        looked_up_at_ = at;
+        const std::string word = Dictionary::Clean(selection);
+        if (!dict_.Available()) dict_.Scan(); // copied over USB since boot
+        if (!dict_.Available()) {
+            reader_.ShowDefinition(word, "Chưa có từ điển. Chép từ điển StarDict (các tệp .ifo, .idx, .dict hoặc "
+                                         ".dict.dz) vào thư mục dict trên thẻ nhớ.",
+                                   false, false);
+        } else if (!dict_.Lookup(word, &looked_up_)) {
+            reader_.ShowDefinition(word, "Không có trong từ điển.", false, false);
+        } else {
+            reader_.ShowDefinition(looked_up_.headword + "  ·  " + looked_up_.dictionary, looked_up_.text, true, false);
+        }
+    }
+
+    // "Lưu từ": the word, its first lines and the sentence's book go to a
+    // Markdown word list next to the highlights (/sd/notes/Từ vựng.md).
+    void SaveWord() {
+        if (looked_up_.headword.empty()) return;
+        mkdir(INKDESK_NOTES_DIR, 0775);
+        const std::string path = std::string(INKDESK_NOTES_DIR) + "/Từ vựng.md";
+        struct stat st = {};
+        const bool fresh = stat(path.c_str(), &st) != 0;
+        if (FILE* f = fopen(path.c_str(), "ab")) {
+            if (fresh) fprintf(f, "# Từ vựng\n\n");
+            std::string gist = looked_up_.text.substr(0, looked_up_.text.find('\n'));
+            if (gist.size() > 200) gist = gist.substr(0, 200) + "…";
+            fprintf(f, "- **%s**: %s _(%s)_\n", looked_up_.headword.c_str(), gist.c_str(), book_.Title().c_str());
+            fclose(f);
+            ESP_LOGI(TAG, "word \"%s\" saved to %s", looked_up_.headword.c_str(), path.c_str());
+        }
+        reader_.ShowDefinition(looked_up_.headword + "  ·  " + looked_up_.dictionary, looked_up_.text, false, true);
     }
 
     void CloseNoteEditor() {
@@ -829,6 +877,9 @@ private:
     SettingsView settings_;
     ClockView clock_;
     ReadingStats stats_;
+    Dictionary dict_;
+    Dictionary::Result looked_up_;
+    size_t looked_up_at_ = 0;
     StatsView stats_view_;
     bool was_reading_ = false;
     int seen_turns_ = 0;

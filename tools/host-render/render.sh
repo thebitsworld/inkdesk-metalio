@@ -14,7 +14,8 @@
 # --reader "<steps>" opens the book in ReaderView and runs steps separated by
 # ";": menu, close, next, prev, mark (bookmark), "cycle N" (setting N's next
 # choice), settings (the settings screen), clock (the clock setting), stats (the stats
-# screen, from <outdir>/cache/stats.txt), or "x,y" (a touch on the open menu); the
+# screen, from <outdir>/cache/stats.txt), "define <word>" (dictionaries
+# from <outdir>/dict), or "x,y" (a touch on the open menu); the
 # screen after each step is page-rN.png.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
@@ -89,9 +90,9 @@ S
 gcc -c "$BUILD/hyph.S" -o "$BUILD/hyph.o"
 g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
-  -DINKDESK_NOTES_DIR="\"$OUT/notes\"" \
+  -DINKDESK_NOTES_DIR="\"$OUT/notes\"" -DINKDESK_DICT_DIR="\"$OUT/dict\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
-  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
+  $R/main/hyphenator.cc $R/main/vn_legacy.cc $R/main/highlights.cc $R/main/telex.cc $R/main/suggest.cc $R/main/note_editor.cc $R/main/reader_view.cc $R/main/bookmarks.cc $R/main/settings_view.cc $R/main/clock_view.cc $R/main/reading_stats.cc $R/main/stats_view.cc $R/main/dictionary.cc $R/main/settings.cc $R/main/battery_icon.cc "$BUILD/hyph.o" $ID/src/image_gray.cc "$BUILD/vendor_decoders.o" \
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -lm -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png

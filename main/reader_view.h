@@ -67,6 +67,18 @@ public:
     /** Close the note box (redraws the page). */
     void CloseNote();
 
+    /**
+     * A dictionary entry in the note box (closed the same way): `title` on
+     * top (the word and the dictionary), `text` under it, and a "Lưu từ"
+     * button when `can_save` (else "Đã lưu" if `saved`).
+     */
+    void ShowDefinition(const std::string& title, const std::string& text, bool can_save, bool saved);
+    bool DefinitionOpen() const { return note_open_ && definition_open_; }
+    /** The "Lưu từ" button of the open dictionary entry. */
+    bool HitSaveWord(int x, int y) const;
+    /** Plain text of [begin, end) of the book (no marks), one line. */
+    std::string PlainText(size_t begin, size_t end) const;
+
     /** Bookmarks: a ribbon on marked pages, toggled by ToggleBookmark (may be nullptr). */
     void SetBookmarks(Bookmarks* bookmarks) { bookmarks_ = bookmarks; }
     /** Mark or unmark the page on screen; redraws the corner (or the menu). */
@@ -89,7 +101,7 @@ public:
     bool Selecting() const { return selecting_; }
     size_t SelectionBegin() const { return sel_begin_; }
     size_t SelectionEnd() const { return sel_end_; }
-    enum class SelectionAction { None, Highlight, Note, Remove, Cancel };
+    enum class SelectionAction { None, Lookup, Highlight, Note, Remove, Cancel };
     /** Button of the action bar under a touch; None for the page itself. */
     SelectionAction SelectionHit(int x, int y) const;
     /** Leave selection mode; redraws the page unless another screen follows. */
@@ -119,6 +131,8 @@ private:
     int clean_every_ = 8;
     size_t page_base_ = 0; // window base of the page on screen (note hits are relative to it)
     bool note_open_ = false;
+    bool definition_open_ = false;
+    bool save_button_ = false;
     const Highlights* highlights_ = nullptr;
     bool selecting_ = false;
     bool can_remove_ = false;

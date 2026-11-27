@@ -21,6 +21,7 @@
 #include "reader_view.h"
 #include "settings_view.h"
 #include "clock_view.h"
+#include "dictionary.h"
 #include "reading_stats.h"
 #include "stats_view.h"
 #include "text_page.h"
@@ -117,6 +118,13 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       reader.Show(METALIO_REFRESH_GRAY);
     } else if (step == "sleep") {
       reader.ShowSleepScreen("Hôm nay đọc 25 phút");
+    } else if (step.rfind("define ", 0) == 0) {
+      Dictionary dict;
+      dict.Scan();
+      Dictionary::Result r;
+      const std::string word = step.substr(7);
+      if (dict.Lookup(word, &r)) reader.ShowDefinition(r.headword + "  ·  " + r.dictionary, r.text, true, false);
+      else reader.ShowDefinition(word, "Không có trong từ điển.", false, false);
     } else if (step == "stats") {
       ReadingStats stats;
       stats.Load();
