@@ -101,6 +101,7 @@ void MetalioAccel_Init(void) {
         return;
     }
 
+    if (s_accel_task != nullptr) return; // inkdesk: re-init after standby keeps the task
     if (xTaskCreate(accel_irq_task, "metalio_accel", 3072, nullptr, 5, &s_accel_task) != pdPASS) {
         ESP_LOGE(TAG, "accel task create failed");
     }

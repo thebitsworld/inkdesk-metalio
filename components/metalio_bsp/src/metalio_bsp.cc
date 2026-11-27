@@ -18,6 +18,7 @@ extern "C" {
 #include "metalio_keys.h"
 #include "metalio_power.h"
 #include "metalio_rtc.h"
+#include "s31_sleep.h"
 #include "metalio_touch.h"
 #include "metalio_vibe.h"
 #include "my_waveform.h"
@@ -157,6 +158,10 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
 } // namespace
 
 extern "C" esp_err_t metalio_bsp_init(void) {
+    // Vendor startup order: record the previous sleep trace, then set the
+    // S31 calibration bias that light-sleep wake relies on (s31_sleep.cc).
+    s31_sleep::CaptureReset();
+    s31_sleep::Init();
 #if CONFIG_PM_ENABLE
     esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "panel_cpu", &s_pm_cpu);
     esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "panel_awake", &s_pm_sleep);

@@ -13,8 +13,13 @@
 //   dots (fast DU); Vol+ redraws, Vol- vibrates; BOOT returns to the library.
 // Everywhere: short power press toggles the frontlight; long press (3 s)
 //   sends the vendor power-off pulse. Status is logged every 10 s.
+// Standby: after 5 minutes without touch or keys (not in USB mode or the
+//   hardware test) a band "Đang nghỉ" covers the bottom of the screen and the
+//   device light-sleeps in 60 s slices; the power key wakes it (without
+//   switching the frontlight). After 30 minutes of standby it powers off.
 
 #include "bq27220_gauge.h"
+#include "fonts.h"
 #include "frontlight.h"
 #include "library_view.h"
 #include "metalio_accel.h"
@@ -197,6 +202,22 @@ public:
 
     bool InHardwareTest() const { return mode_ == Mode::HardwareTest; }
 
+    void NoteActivity() { last_activity_ = esp_timer_get_time(); }
+
+    void ToggleLight() {
+        light_on_ = !light_on_;
+        ApplyLight();
+    }
+
+    // Standby after kIdleUs without touch or keys (vendor: fixed 5 minutes).
+    void MaybeStandby() {
+        if (mode_ == Mode::Usb || mode_ == Mode::HardwareTest) {
+            NoteActivity(); // never while the card is on the PC or during the test screen
+            return;
+        }
+        if (esp_timer_get_time() - last_activity_ >= kIdleUs) Standby();
+    }
+
     void Poll() {
         if (mode_ == Mode::Usb) usb_.Poll();
     }
@@ -220,7 +241,7 @@ private:
             book_.OpenText(std::string(sample_vi_txt_start,
                                        static_cast<size_t>(sample_vi_txt_end - sample_vi_txt_start) - 1),
                            "Trang thử chữ");
-        } else if (!book_.Open(path)) {
+        } else if (!book_.Open(path, [this](const std::string& title) { ShowPreparing(title); })) {
             return false;
         }
         if (!path.empty()) SaveLastBookPath(path);
@@ -228,6 +249,101 @@ private:
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
         return true;
+    }
+
+    static constexpr int64_t kIdleUs = 5LL * 60 * 1000 * 1000;
+    static constexpr uint32_t kSliceMs = 60 * 1000;               // vendor: at most 60 s per light-sleep slice
+    static constexpr int64_t kPowerOffUs = 30LL * 60 * 1000 * 1000; // vendor default: power off after 30 min
+
+    void ApplyLight() {
+        Frontlight::GetInstance().SetCct(light_on_ ? FrontlightCct::kWarm : FrontlightCct::kOff);
+        Frontlight::GetInstance().SetBrightness(light_on_ ? 40 : 0);
+    }
+
+    // A band over the bottom of whatever is on screen (the page stays visible).
+    void DrawBanner(const char* text) {
+        constexpr int kH = 96;
+        const int y = METALIO_LOGICAL_H - kH;
+        metalio_panel_fill_rect(0, y, METALIO_LOGICAL_W, kH, 15);
+        metalio_panel_fill_rect(0, y, METALIO_LOGICAL_W, 3, 0);
+        ui_.DrawLine(text, (METALIO_LOGICAL_W - ui_.MeasureLine(text)) / 2, y + kH / 2 + ui_.Ascender() / 2);
+        metalio_panel_refresh_area(METALIO_REFRESH_FULL, 0, y, METALIO_LOGICAL_W, kH);
+    }
+
+    void RedrawCurrent() {
+        switch (mode_) {
+        case Mode::Reader:
+            reader_.Show(METALIO_REFRESH_GRAY);
+            break;
+        case Mode::Toc:
+            toc_.Show();
+            break;
+        default:
+            library_.Show();
+            break;
+        }
+    }
+
+    void Standby() {
+        constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
+        ESP_LOGI(TAG, "idle: standby");
+        DrawBanner(kResting);
+        if (metalio_standby_enter() != ESP_OK) {
+            RedrawCurrent();
+            NoteActivity();
+            return;
+        }
+        int64_t slept = 0;
+        bool power_off_tried = false;
+        while (true) {
+            metalio_wake_t why = METALIO_WAKE_OTHER;
+            const int64_t t0 = esp_timer_get_time();
+            const esp_err_t err = metalio_standby_sleep(kSliceMs, &why);
+            slept += esp_timer_get_time() - t0;
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "standby slice failed: %s", esp_err_to_name(err));
+                vTaskDelay(pdMS_TO_TICKS(1000)); // stay parked and try again
+            }
+            if (why == METALIO_WAKE_POWER_KEY) break;
+            if (slept >= kPowerOffUs && !power_off_tried) {
+                power_off_tried = true;
+                ESP_LOGW(TAG, "standby for %lld min: power off", static_cast<long long>(slept / 60000000));
+                metalio_standby_exit();
+                DrawBanner("Máy đã tắt.");
+                metalio_bsp_power_off_pulse();
+                vTaskDelay(pdMS_TO_TICKS(3000));
+                // Still running (for example on USB power): keep resting.
+                DrawBanner(kResting);
+                if (metalio_standby_enter() != ESP_OK) break;
+            }
+        }
+        metalio_standby_exit();
+        // The press that woke us must not also switch the frontlight.
+        for (int i = 0; i < 150 && MetalioKeys_IsDown(kPower); ++i) vTaskDelay(pdMS_TO_TICKS(20));
+        vTaskDelay(pdMS_TO_TICKS(60));
+        MetalioKeys_TakePowerClick();
+        MetalioAccel_SetAppTracking(true);
+        ESP_LOGI(TAG, "standby: awake after %lld s", static_cast<long long>(slept / 1000000));
+        if (light_on_) ApplyLight();
+        RedrawCurrent();
+        NoteActivity();
+    }
+
+    // Shown while a book is converted to the card the first time it is opened.
+    void ShowPreparing(const std::string& title) {
+        constexpr int kMarginX = 40;
+        metalio_panel_clear();
+        ui_.DrawLine("Đang chuẩn bị sách…", kMarginX, 84);
+        metalio_panel_fill_rect(kMarginX, 114, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
+        PageStyle style;
+        style.justify = false;
+        style.first_line_indent = 0;
+        style.paragraph_gap = 24;
+        const std::string body = title +
+                                 "\nLần đầu mở, sách được chuyển sang dạng đọc nhanh trên thẻ nhớ. Sách lớn có thể "
+                                 "mất nửa phút; những lần sau sách mở ngay.";
+        ui_.DrawPage(body, 0, {kMarginX, 160, METALIO_LOGICAL_W - 2 * kMarginX, 600}, style);
+        metalio_panel_refresh(METALIO_REFRESH_FULL);
     }
 
     void ShowLibrary() {
@@ -246,6 +362,9 @@ private:
     ReaderView reader_;
     TocView toc_;
     UsbView usb_;
+    TextPage ui_{UiFont()};
+    bool light_on_ = false;
+    int64_t last_activity_ = esp_timer_get_time();
 };
 
 } // namespace
@@ -262,12 +381,12 @@ extern "C" void app_main(void) {
     static App app; // large: keep it off the main task stack
     app.Start();
 
-    bool light_on = false;
     bool was_down[4] = {};
     int64_t last_status = 0;
     while (true) {
         metalio_touch_point_t p;
         if (metalio_touch_read(&p)) {
+            app.NoteActivity();
             if (app.InHardwareTest()) {
                 app.OnTouchDown(p);
             } else {
@@ -279,13 +398,15 @@ extern "C" void app_main(void) {
         MetalioKeys_TakeEdge();
         for (int k = 0; k < 3; ++k) { // the power key is handled through its click latch below
             const bool down = MetalioKeys_IsDown(k);
-            if (down && !was_down[k]) app.OnKey(k);
+            if (down && !was_down[k]) {
+                app.NoteActivity();
+                app.OnKey(k);
+            }
             was_down[k] = down;
         }
         if (MetalioKeys_TakePowerClick()) {
-            light_on = !light_on;
-            Frontlight::GetInstance().SetCct(light_on ? FrontlightCct::kWarm : FrontlightCct::kOff);
-            Frontlight::GetInstance().SetBrightness(light_on ? 40 : 0);
+            app.NoteActivity();
+            app.ToggleLight();
         }
         if (MetalioKeys_TakeShutdownPulse()) {
             ESP_LOGW(TAG, "power long press: sending the power-off pulse");
@@ -293,6 +414,7 @@ extern "C" void app_main(void) {
         }
 
         app.Poll();
+        app.MaybeStandby();
         const int64_t now = esp_timer_get_time();
         if (now - last_status > 10 * 1000 * 1000) {
             last_status = now;

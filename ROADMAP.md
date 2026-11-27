@@ -218,11 +218,19 @@ and table of contents (touch the middle of a page); USB drive mode
    from "Chương N:" paragraphs (its NCX has only "Start", no h1-h4). Host
    check `render.sh <book> <out> --check` pages through the whole book and
    compares every break with a full-text layout (passes for it and for 20 MB
-   UTF-8/UTF-16 TXT). Still missing: a "please wait" screen during the
-   first conversion.
-2. No standby/light sleep: the device never sleeps (battery). Vendor
-   sequence: `docs/vendor/power-policy.en.md`, `power_policy/*` and
-   `power_hw.cc` in tag `vendor/v2.0.83`; `s31_sleep` is already linked.
+   UTF-8/UTF-16 TXT). A "Đang chuẩn bị sách…" screen shows during the
+   first conversion (`TxtBook::Open` callback).
+2. **Standby: done, owner checked on the device (27 November 2026).** After
+   5 min without touch/keys (not in USB mode or the hardware test) a band
+   "Đang nghỉ" covers the bottom of the page and `metalio_standby_*`
+   (`components/metalio_bsp/src/metalio_standby.cc`, port of vendor
+   `power_hw_light_sleep_once`) parks SD, TPS, EPD bus, accelerometer INT,
+   cuts P5 and light-sleeps in 60 s slices; the power key wakes it (that
+   press does not switch the frontlight); 30 min of standby sends the
+   power-off pulse. Checked: banner, wake by power key, page redraw, touch
+   and keys after wake; RTC trace `previous_sleep ... phase=9` = clean exit.
+   Not yet checked: standby current (needs a meter), the 30 min power-off
+   on battery and on USB power.
 3. VCOM is the default 1200 mV (per-unit value lives in the Bluetooth chip;
    vendor `panel_vcom.cc` + `metalio_audio.cc` mode 1). Text looks fine.
 4. EPUB: no italics/bold runs, images, footnotes. No hyphenation.
@@ -243,5 +251,12 @@ and table of contents (touch the middle of a page); USB drive mode
   books in `~/testbooks`, not `/tmp`.
 - Running git from Windows on the `\\wsl.localhost` path shows every file as
   changed (mode bits, CRLF): run git inside WSL.
+- Opening COM7 resets the chip (USB-serial reset, `rst:0x17`). During
+  standby the port disappears; reopening it in a loop rebooted the device
+  and looked like a wake. Test standby without the port open, then read the
+  boot line `previous_sleep: cycle=N phase=P` (phase 9 = left standby
+  cleanly, 6 = between slices).
+- New source files in the BSP need `idf.py reconfigure` (sources are
+  globbed).
 - After USB drive mode the COM port can stay "not functioning" until the
   owner taps Xong (and sometimes replugs).

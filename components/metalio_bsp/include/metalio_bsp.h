@@ -36,8 +36,8 @@ typedef struct {
  * Bring up the board in the vendor's order: panel, (touch firmware check),
  * charger and gauge, frontlight, RTC, accelerometer, touch, vibration, keys.
  * Needs NVS initialised first (frontlight and charger settings live there).
- * Not included yet: SD card, Bluetooth-chip audio, VCOM read from the
- * Bluetooth chip, standby (see components/metalio_bsp/README.md).
+ * Not included yet: Bluetooth-chip audio, VCOM read from the Bluetooth chip
+ * (see components/metalio_bsp/README.md).
  */
 esp_err_t metalio_bsp_init(void);
 
@@ -122,6 +122,34 @@ void metalio_usb_disk_status(char* out, size_t size);
 
 /** Ask the power IC to cut power (vendor pulse train on TCA9555 P1.3). */
 void metalio_bsp_power_off_pulse(void);
+
+// ---- Standby (light sleep) -------------------------------------------------------
+
+typedef enum {
+    METALIO_WAKE_POWER_KEY, // the power key was pressed: leave standby
+    METALIO_WAKE_TIMER,     // the slice timer ran out
+    METALIO_WAKE_OTHER,     // shared interrupt without a key press: sleep again
+} metalio_wake_t;
+
+/**
+ * Park the hardware for standby once the last frame is on the panel:
+ * frontlight off, SD card unmounted with its pins held low, panel PMIC
+ * asleep, panel bus held low, accelerometer interrupt released. The panel
+ * keeps its image. No panel refresh, SD access or touch reads until
+ * metalio_standby_exit(). Refused while the USB drive is active.
+ */
+esp_err_t metalio_standby_enter(void);
+
+/**
+ * One light-sleep slice of at most `max_ms` (0: until the power key). Cuts
+ * the P5 rail and wakes on the power key or the timer; `*why` says which.
+ * Everything stays parked afterwards, so slices can follow each other.
+ * The power key's press is left for the key driver (a click follows).
+ */
+esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why);
+
+/** Restore the P5 rail, panel bus, SD card (if it was mounted) and accelerometer. */
+esp_err_t metalio_standby_exit(void);
 
 #ifdef __cplusplus
 }

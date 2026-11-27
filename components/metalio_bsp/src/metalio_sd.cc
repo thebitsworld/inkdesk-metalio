@@ -13,6 +13,12 @@
 #include <cstdlib>
 
 #include <driver/gpio.h>
+#include <esp_private/esp_gpio_reserve.h>
+#include <esp_rom_gpio.h>
+#include <soc/gpio_sig_map.h>
+#if CONFIG_IDF_TARGET_ESP32S31
+#include <soc/cnnt_io_mux_struct.h>
+#endif
 #include <driver/sdmmc_defs.h>
 #include <driver/sdmmc_host.h>
 #include <esp_heap_caps.h>
@@ -174,6 +180,45 @@ sdmmc_card_t* metalio_sd_take_raw_card() {
     }
     ESP_LOGI(TAG, "raw card ready for USB (%u kHz)", static_cast<unsigned>(card->real_freq_khz));
     return card;
+}
+
+// ---- Standby parking (vendor MetalioSd_HoldPinsLow + LatchForSleep) ----------
+
+void metalio_sd_park() {
+    metalio_sd_unmount();
+#if CONFIG_IDF_TARGET_ESP32S31
+    // Release the dedicated SDIO pad routing: pull-ups off, pull-downs on.
+    CNNT_PAD_CTRL.sdio_clk.sdio_clk_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_clk.sdio_clk_fun_wpd = 1;
+    CNNT_PAD_CTRL.sdio_cmd.sdio_cmd_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_cmd.sdio_cmd_fun_wpd = 1;
+    CNNT_PAD_CTRL.sdio_data0.sdio_data0_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_data0.sdio_data0_fun_wpd = 1;
+    CNNT_PAD_CTRL.sdio_data1.sdio_data1_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_data1.sdio_data1_fun_wpd = 1;
+    CNNT_PAD_CTRL.sdio_data2.sdio_data2_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_data2.sdio_data2_fun_wpd = 1;
+    CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpd = 1;
+    CNNT_PAD_CTRL.ctrl.sdio_pad_pin_ctrl_ded_sel = 0;
+#endif
+    const gpio_num_t pins[] = {SDMMC_CLK_PIN, SDMMC_CMD_PIN, SDMMC_D0_PIN, SDMMC_D1_PIN, SDMMC_D2_PIN, SDMMC_D3_PIN};
+    for (gpio_num_t pin : pins) {
+        gpio_hold_dis(pin);
+        esp_gpio_revoke(1ULL << static_cast<unsigned>(pin));
+        esp_rom_gpio_connect_out_signal(pin, SIG_GPIO_OUT_IDX, false, false);
+        gpio_config_t conf = {};
+        conf.pin_bit_mask = 1ULL << static_cast<unsigned>(pin);
+        conf.mode = GPIO_MODE_INPUT_OUTPUT;
+        conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        conf.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&conf);
+        gpio_set_drive_capability(pin, GPIO_DRIVE_CAP_3);
+        gpio_set_level(pin, 0);
+        gpio_hold_en(pin);
+    }
+    ESP_LOGI(TAG, "SD parked: pins held low");
 }
 
 void metalio_sd_release_raw_card(sdmmc_card_t* card) {
