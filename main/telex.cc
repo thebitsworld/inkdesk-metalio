@@ -131,6 +131,10 @@ void TelexComposer::Commit() {
 std::string TelexComposer::Text() const { return committed_ + RenderWord(); }
 
 void TelexComposer::Key(uint32_t c) {
+    if (plain_) { // as typed: committed at once, no word being composed
+        utf8AppendCodepoint(c, committed_);
+        return;
+    }
     if (!IsAsciiLetter(c)) {
         Commit();
         utf8AppendCodepoint(c, committed_);

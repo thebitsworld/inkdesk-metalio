@@ -22,6 +22,7 @@
 #include "settings_view.h"
 #include "book_search.h"
 #include "clock_view.h"
+#include "wifi_view.h"
 #include "library_view.h"
 #include "thumbnail.h"
 #include "sd_fonts.h"
@@ -142,6 +143,12 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
     } else if (step == "thumb") {
       const Thumbnail t = reader.MakeThumbnail(150, 212);
       fprintf(stderr, "READER: thumbnail %dx%d %s\n", t.w, t.h, t.w > 0 && t.Save(book.Path()) ? "saved" : "none");
+    } else if (step == "wifi") {
+      WifiView view;
+      view.ShowList(Wifi::Get().Scan(), "Đã nối: Nha Minh 5G · 192.168.1.23");
+    } else if (step == "transfer") {
+      WifiView view;
+      view.ShowTransfer("http://192.168.1.23", {"Atomic Habits.epub", "Truyện Kiều.txt"}, 3500000);
     } else if (step == "library") {
       LibraryView library;
       library.Scan(true);

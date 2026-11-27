@@ -25,7 +25,10 @@
 
 #include "bookmarks.h"
 #include "book_search.h"
+#include "book_server.h"
 #include "clock_view.h"
+#include "wifi.h"
+#include "wifi_view.h"
 #include "sd_fonts.h"
 #include "dictionary.h"
 #include "reading_stats.h"
@@ -72,7 +75,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats };
+enum class Mode { Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats, Wifi, Transfer };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
@@ -247,6 +250,10 @@ public:
         if (mode_ != Mode::NoteEdit) return;
         switch (note_editor_.ApplyTouch(x, y)) {
         case NoteEditor::Result::Save:
+            if (!wifi_password_for_.empty()) {
+                JoinNetwork(wifi_password_for_, note_editor_.Text());
+                break;
+            }
             if (searching_) {
                 RunSearch(note_editor_.Text());
                 break;
@@ -306,6 +313,8 @@ public:
         case Mode::Settings:
             if (settings_.HitBack(p.start_x, p.start_y)) {
                 ShowLibrary();
+            } else if (settings_.HitWifi(p.start_x, p.start_y)) {
+                OpenWifi();
             } else if (settings_.HitNextPage(p.start_x, p.start_y)) {
                 settings_.NextPageWrapping();
             } else if (settings_.HitClock(p.start_x, p.start_y)) {
@@ -319,6 +328,12 @@ public:
             break;
         case Mode::Usb:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
+            break;
+        case Mode::Wifi:
+            OnWifiTouch(p);
+            break;
+        case Mode::Transfer:
+            if (wifi_view_.HitDone(p.start_x, p.start_y)) StopTransfer();
             break;
         case Mode::Stats:
             if (stats_view_.HitBack(p.start_x, p.start_y)) {
@@ -377,6 +392,104 @@ public:
             break;
         case Mode::HardwareTest:
             break;
+        }
+    }
+
+    // ---- Wi-Fi (Settings › Wi-Fi): networks, sending books, the clock ----
+    std::string WifiStatus() const {
+        Wifi& w = Wifi::Get();
+        if (w.Connected()) return "Đã nối: " + w.SavedSsid() + " · " + w.Ip();
+        const std::string saved = w.SavedSsid();
+        return saved.empty() ? std::string("Chạm một mạng để nối") : "Đã lưu: " + saved;
+    }
+
+    void OpenWifi() {
+        mode_ = Mode::Wifi;
+        wifi_view_.ShowBusy("Đang tìm mạng Wi-Fi…");
+        networks_ = Wifi::Get().Scan();
+        ShowWifiList();
+    }
+
+    void ShowWifiList() {
+        mode_ = Mode::Wifi;
+        wifi_view_.ShowList(networks_, WifiStatus());
+    }
+
+    void JoinNetwork(const std::string& ssid, const std::string& pass) {
+        wifi_password_for_.clear();
+        mode_ = Mode::Wifi;
+        wifi_view_.ShowBusy(("Đang nối " + ssid + "…").c_str());
+        if (Wifi::Get().Connect(ssid, pass)) {
+            if (!MetalioRtc_TimeValid()) Wifi::Get().SyncTime(); // the clock, while we are online
+            ShowWifiList();
+        } else {
+            wifi_view_.ShowList(networks_, "Không nối được " + ssid + " (sai mật khẩu?)");
+        }
+    }
+
+    void OnWifiTouch(const metalio_touch_point_t& p) {
+        Wifi& w = Wifi::Get();
+        if (wifi_view_.HitBack(p.start_x, p.start_y)) {
+            w.Stop();
+            ShowSettings();
+        } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
+            StartTransfer();
+        } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
+            wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
+            const bool ok = (w.Connected() || w.ConnectSaved()) && w.SyncTime();
+            wifi_view_.ShowList(networks_, ok ? "Đã đặt giờ theo mạng." : "Không lấy được giờ (chưa nối mạng?)");
+        } else if (wifi_view_.HitRescan(p.start_x, p.start_y)) {
+            OpenWifi();
+        } else if (const Wifi::Network* n = wifi_view_.HitNetwork(p.start_x, p.start_y)) {
+            if (!n->secure) {
+                JoinNetwork(n->ssid, "");
+            } else {
+                wifi_password_for_ = n->ssid;
+                mode_ = Mode::NoteEdit;
+                password_title_ = "Mật khẩu Wi-Fi";
+                note_editor_.Open("Mạng: " + n->ssid, "", password_title_.c_str(), "Nối ›", true, true);
+                g_presses.Clear();
+            }
+        }
+    }
+
+    void StartTransfer() {
+        Wifi& w = Wifi::Get();
+        if (!w.Connected()) {
+            wifi_view_.ShowBusy("Đang nối Wi-Fi…");
+            if (!w.ConnectSaved()) {
+                wifi_view_.ShowList(networks_, "Chọn một mạng để nối trước.");
+                return;
+            }
+        }
+        if (!server_.Start()) {
+            wifi_view_.ShowList(networks_, "Không mở được máy chủ gửi sách.");
+            return;
+        }
+        mode_ = Mode::Transfer;
+        transfer_url_ = "http://" + w.Ip();
+        shown_received_ = 0;
+        wifi_view_.ShowTransfer(transfer_url_, {}, 0);
+    }
+
+    void StopTransfer() {
+        server_.Stop();
+        Wifi::Get().Stop();
+        // New books, fonts or dictionaries may have arrived.
+        library_.Scan(sd_ok_);
+        SdFonts::Get().Scan();
+        dict_.Scan();
+        ShowLibrary();
+    }
+
+    // While books arrive: keep awake, show each one.
+    void PollTransfer() {
+        if (mode_ != Mode::Transfer) return;
+        NoteActivity();
+        const std::vector<std::string> got = server_.Received();
+        if (got.size() != shown_received_) {
+            shown_received_ = got.size();
+            wifi_view_.ShowTransfer(transfer_url_, got, server_.Bytes());
         }
     }
 
@@ -583,6 +696,11 @@ public:
     }
 
     void CloseNoteEditor() {
+        if (!wifi_password_for_.empty()) { // the password box: back to the networks
+            wifi_password_for_.clear();
+            ShowWifiList();
+            return;
+        }
         searching_ = false;
         mode_ = Mode::Reader;
         reader_.Show(METALIO_REFRESH_CLEAN); // clears what the fast key updates left behind
@@ -672,6 +790,15 @@ public:
         case Mode::Stats:
             if (k == kBoot) ShowLibrary();
             break;
+        case Mode::Wifi:
+            if (k == kBoot) {
+                Wifi::Get().Stop();
+                ShowSettings();
+            }
+            break;
+        case Mode::Transfer:
+            if (k == kBoot) StopTransfer();
+            break;
         case Mode::Toc:
             if (k == kBoot) {
                 mode_ = Mode::Reader;
@@ -726,6 +853,7 @@ public:
         if (mode_ == Mode::Usb) usb_.Poll();
         TrackReading();
         CheckLightSchedule();
+        PollTransfer();
     }
 
     // Reading time: activity while a book is on screen counts (ReadingStats);
@@ -858,6 +986,12 @@ private:
         case Mode::Stats:
             stats_view_.Show(stats_);
             break;
+        case Mode::Wifi:
+            ShowWifiList();
+            break;
+        case Mode::Transfer:
+            wifi_view_.ShowTransfer(transfer_url_, server_.Received(), server_.Bytes());
+            break;
         default:
             library_.Show();
             break;
@@ -878,6 +1012,9 @@ private:
         constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
         ESP_LOGI(TAG, "idle: standby");
         stats_.Pause(); // the time until now is saved; standby does not count
+        server_.Stop(); // no radio in standby
+        Wifi::Get().Stop();
+        if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
         if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
@@ -966,6 +1103,12 @@ private:
     ClockView clock_;
     ReadingStats stats_;
     Dictionary dict_;
+    WifiView wifi_view_;
+    BookServer server_;
+    std::vector<Wifi::Network> networks_;
+    std::string wifi_password_for_; // the network whose password is being typed
+    std::string password_title_, transfer_url_;
+    size_t shown_received_ = 0;
     Dictionary::Result looked_up_;
     size_t looked_up_at_ = 0;
     StatsView stats_view_;

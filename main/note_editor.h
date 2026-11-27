@@ -24,7 +24,7 @@ public:
      * plain line instead (the search box). `title` and `save` label the header.
      */
     void Open(const std::string& quote, const std::string& note, const char* title = "Ghi chú",
-              const char* save = "Lưu ›", bool hint = false);
+              const char* save = "Lưu ›", bool hint = false, bool plain = false);
     /** Draw everything with a full refresh. */
     void Show();
 

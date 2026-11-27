@@ -15,6 +15,8 @@ class TelexComposer {
 public:
     /** Start from existing text (typing appends to it). */
     void Reset(const std::string& text);
+    /** Plain typing (passwords): keys go in as they are, no Telex. */
+    void SetPlain(bool plain) { plain_ = plain; }
 
     /** A typed character: letters go through Telex, anything else ends the word. */
     void Key(uint32_t c);
@@ -51,4 +53,5 @@ private:
     int tone_ = 0;     // 0 none; 1 s acute, 2 f grave, 3 r hook, 4 x tilde, 5 j dot below
     bool raw_ = false; // an undo happened: the rest of the word is typed as is
     std::string keys_; // see WordKeys
+    bool plain_ = false;
 };

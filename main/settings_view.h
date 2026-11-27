@@ -19,6 +19,8 @@ public:
     bool HitBack(int x, int y) const;
     /** The "Ngày giờ" row (opens the clock setting). */
     bool HitClock(int x, int y) const;
+    /** The "Wi-Fi" row (opens the Wi-Fi screen). */
+    bool HitWifi(int x, int y) const;
     /** The footer's page link; NextPageWrapping goes on (back to the first after the last). */
     bool HitNextPage(int x, int y) const;
     void NextPageWrapping();

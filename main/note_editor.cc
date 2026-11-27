@@ -117,7 +117,7 @@ void DrawEnterIcon(int cx, int cy) {
 NoteEditor::NoteEditor() : ui_(UiFont()) {}
 
 void NoteEditor::Open(const std::string& quote, const std::string& note, const char* title, const char* save,
-                      bool hint) {
+                      bool hint, bool plain) {
     quote_ = quote;
     title_ = title;
     save_ = save;
@@ -126,6 +126,7 @@ void NoteEditor::Open(const std::string& quote, const std::string& note, const c
         if (c == '\n') c = ' ';
     }
     telex_.Reset(note);
+    telex_.SetPlain(plain); // passwords: as typed
     shift_ = false;
     caps_ = false;
     layer_ = 0;
