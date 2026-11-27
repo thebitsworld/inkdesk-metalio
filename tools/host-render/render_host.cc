@@ -24,10 +24,13 @@ extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray
 int main(int argc, char** argv) {
   const std::string path = argv[1];
   std::string text;
+  size_t start_at = 0;
   if (path.size() > 5 && path.compare(path.size() - 5, 5, ".epub") == 0) {
     EpubText epub;
     if (!EpubToText(path, epub)) return 1;
-    text = utf8ComposeNfc(epub.text);
+    text = epub.text; // already NFC
+    for (const TocEntry& e : epub.toc) fprintf(stderr, "toc %zu depth %d: %s\n", e.offset, e.depth, e.label.c_str());
+    if (argc > 3) start_at = epub.toc.at(atoi(argv[3])).offset; // render from a TOC entry
     FILE* dump = fopen((std::string(argv[2]) + "/text.txt").c_str(), "wb");
     fprintf(dump, "%s\n%s", epub.title.c_str(), text.c_str());
     fclose(dump);
@@ -37,10 +40,10 @@ int main(int argc, char** argv) {
     ss << in.rdbuf();
     text = utf8ComposeNfc(ss.str());
   }
-  TextPage page(ReaderFont());
+  TextPage page(ReaderFont(), HeadingFont());
   PageStyle style;
   const TextBox box = {40, 48, 684 - 80, 1216 - 48 - 90};
-  size_t start = 0;
+  size_t start = start_at;
   for (int n = 1; n <= 6 && start < text.size(); ++n) {
     for (auto& row : g_fb) for (auto& p : row) p = 15;
     const size_t next = page.DrawPage(text, start, box, style);

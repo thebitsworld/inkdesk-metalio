@@ -33,7 +33,7 @@ std::string Ellipsize(TextPage& font, const std::string& s, int max_w) {
 
 } // namespace
 
-ReaderView::ReaderView() : body_(ReaderFont()), ui_(UiFont()) {}
+ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {}
 
 void ReaderView::Open(const TxtBook* book) {
     book_ = book;
@@ -75,13 +75,15 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     if (index_ + 1 == starts_.size() && next < text.size()) starts_.push_back(next);
     at_end_ = next >= text.size();
 
-    // Footer: percentage read, then the title.
+    // Footer: percentage read, then the current chapter (or the title).
     const unsigned pct = text.empty() ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / text.size());
     char left[24];
     snprintf(left, sizeof(left), "%u%%", pct);
     const int left_w = ui_.DrawLine(left, kPageBox.x, kFooterBaseline);
     const int title_x = kPageBox.x + left_w + 24;
-    const std::string title = Ellipsize(ui_, book_->Title(), kPageBox.x + kPageBox.w - title_x);
+    const TocEntry* chapter = CurrentChapter();
+    const std::string title =
+        Ellipsize(ui_, chapter ? chapter->label : book_->Title(), kPageBox.x + kPageBox.w - title_x);
     ui_.DrawLine(title.c_str(), kPageBox.x + kPageBox.w - ui_.MeasureLine(title.c_str()), kFooterBaseline);
     metalio_panel_fill_rect(kPageBox.x, kFooterBaseline - ui_.Ascender() - 14, kPageBox.w, 1, 8);
     const int64_t t1 = esp_timer_get_time();
@@ -102,4 +104,24 @@ void ReaderView::Turn(int delta) {
     }
     const bool clean = ++turns_ % kCleanEvery == 0;
     Show(clean ? METALIO_REFRESH_CLEAN : METALIO_REFRESH_GRAY);
+}
+
+const TocEntry* ReaderView::CurrentChapter() const {
+    const TocEntry* best = nullptr;
+    const size_t pos = Position();
+    for (const TocEntry& e : book_->Toc()) {
+        if (e.offset <= pos && (best == nullptr || e.offset >= best->offset)) best = &e;
+    }
+    return best;
+}
+
+size_t ReaderView::Position() const {
+    return starts_.empty() ? 0 : starts_[index_];
+}
+
+void ReaderView::JumpTo(size_t offset) {
+    starts_.assign(1, offset);
+    index_ = 0;
+    at_end_ = false;
+    Show(METALIO_REFRESH_CLEAN);
 }

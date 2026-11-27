@@ -4,10 +4,15 @@
 #include "fonts.h"
 
 #include "bitter_14_regular.h"
+#include "bitter_16_bold.h"
 #include "lexenddeca_14_regular.h"
 
 const EpdFontData* ReaderFont() {
     return &bitter_14_regular;
+}
+
+const EpdFontData* HeadingFont() {
+    return &bitter_16_bold;
 }
 
 const EpdFontData* UiFont() {

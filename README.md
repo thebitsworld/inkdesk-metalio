@@ -108,7 +108,10 @@ the hardware test; **Chép qua USB** hands the card to a PC. A built-in
 Vietnamese sample is always listed.
 
 **Reader:** Bitter 14 pt (serif), justified, about 38 characters per line;
-footer with percentage and title. Touch the right half or press Vol- for the
+chapter headings in Bitter 16 bold, centred; footer with percentage and the
+current chapter (or the title). Touch the middle of the page for the table
+of contents (EPUB): touch a chapter to jump there, the header or BOOT to go
+back. Touch the right half or press Vol- for the
 next page, the left half or Vol+ for the previous one; BOOT returns to the
 library. Pages use a GL16 update; every 8th turn is a clean refresh. The
 position is saved in NVS on every turn.

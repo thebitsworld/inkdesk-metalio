@@ -23,6 +23,7 @@ opf = """<?xml version="1.0" encoding="utf-8"?>
     <item id="c1" href="Text/Chapter%201.xhtml" media-type="application/xhtml+xml"/>
     <item id='c2' href='Text/../Text/c2.xhtml#top' media-type='application/xhtml+xml'/>
     <item id="css" href="Styles/s.css" media-type="text/css"/>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
   </manifest>
   <spine><itemref idref="cover"/><itemref idref="c1"/><itemref idref="c2"/></spine>
 </package>"""
@@ -48,9 +49,21 @@ c1 = """<?xml version="1.0" encoding="utf-8"?>
 c2 = """<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><body>
 <h2>Chương 2</h2>
-""" + "\n".join(f"<p>Đoạn số {i}: Trăm năm trong cõi người ta, chữ tài chữ mệnh khéo là ghét nhau. "
+""" + "\n".join(f"<p id=\"p{i}\">Đoạn số {i}: Trăm năm trong cõi người ta, chữ tài chữ mệnh khéo là ghét nhau. "
                   f"Trải qua một cuộc bể dâu, những điều trông thấy mà đau đớn lòng.</p>" for i in range(1, 31)) + """
 </body></html>"""
+
+nav = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="landmarks"><ol><li><a href="Text/cover.xhtml">Bìa (landmark, bỏ qua)</a></li></ol></nav>
+<nav epub:type="toc"><h1>Mục lục</h1><ol>
+  <li><a href="Text/Chapter%201.xhtml">Chương 1: <span>Mở đầu</span></a></li>
+  <li><a href="Text/c2.xhtml">Chương 2</a><ol>
+    <li><a href="Text/c2.xhtml#p10">Đoạn mười</a></li>
+    <li><a href="Text/c2.xhtml#p25">Đoạn hai mươi lăm &amp; tiếp</a></li>
+  </ol></li>
+  <li><a href="Text/missing.xhtml">Không có trong spine</a></li>
+</ol></nav></body></html>"""
 
 with zipfile.ZipFile(out, "w") as z:
     z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
@@ -59,5 +72,6 @@ with zipfile.ZipFile(out, "w") as z:
     z.writestr("OEBPS/Text/cover.xhtml", cover, compress_type=zipfile.ZIP_DEFLATED)
     z.writestr("OEBPS/Text/Chapter 1.xhtml", c1, compress_type=zipfile.ZIP_DEFLATED)
     z.writestr("OEBPS/Text/c2.xhtml", c2, compress_type=zipfile.ZIP_STORED)
+    z.writestr("OEBPS/nav.xhtml", nav, compress_type=zipfile.ZIP_DEFLATED)
     z.writestr("OEBPS/Styles/s.css", "p { text-indent: 1em }", compress_type=zipfile.ZIP_DEFLATED)
 print(out)

@@ -19,6 +19,13 @@ public:
     void Show(metalio_refresh_t refresh);
     void Turn(int delta);
 
+    /** Start a new page at a byte offset (table of contents). */
+    void JumpTo(size_t offset);
+    /** Byte offset of the page on screen. */
+    size_t Position() const;
+    /** Last TOC entry at or before the page on screen, or nullptr. */
+    const TocEntry* CurrentChapter() const;
+
 private:
     bool AddPagesBefore(); // lay out backwards from the first known page start
 

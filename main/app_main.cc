@@ -4,8 +4,11 @@
 // show the library.
 // Library: touch a book to open it; Vol+/Vol- page the list; BOOT opens the
 //   hardware test.
-// Reader: touch right half / Vol- next page, left half / Vol+ previous page;
-//   BOOT returns to the library. Every 8th turn is a clean refresh.
+// Reader: touch right half / Vol- next page, left half / Vol+ previous page,
+//   middle of the page: table of contents; BOOT returns to the library.
+//   Every 8th turn is a clean refresh.
+// Contents: touch a chapter to jump there, the header or BOOT to go back;
+//   Vol+/Vol- page the list.
 // Hardware test: frame, 16-level gray ramp, orientation marker; touch draws
 //   dots (fast DU); Vol+ redraws, Vol- vibrates; BOOT returns to the library.
 // Everywhere: short power press toggles the frontlight; long press (3 s)
@@ -20,6 +23,7 @@
 #include "metalio_touch.h"
 #include "metalio_vibe.h"
 #include "reader_view.h"
+#include "toc_view.h"
 #include "txt_book.h"
 #include "usb_view.h"
 
@@ -42,7 +46,7 @@ extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
-enum class Mode { Library, Reader, HardwareTest, Usb };
+enum class Mode { Library, Reader, Toc, HardwareTest, Usb };
 
 bool MountSd() {
     if (metalio_sd_mount() != ESP_OK) return false;
@@ -120,7 +124,22 @@ public:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
             break;
         case Mode::Reader:
-            reader_.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
+            if (p.start_x > METALIO_LOGICAL_W / 3 && p.start_x < METALIO_LOGICAL_W * 2 / 3 &&
+                p.start_y > METALIO_LOGICAL_H / 4 && p.start_y < METALIO_LOGICAL_H * 3 / 4) {
+                mode_ = Mode::Toc;
+                toc_.Open(&book_.Toc(), reader_.Position());
+            } else {
+                reader_.Turn(p.start_x >= METALIO_LOGICAL_W / 2 ? 1 : -1);
+            }
+            break;
+        case Mode::Toc:
+            if (const TocEntry* e = toc_.Hit(p.start_x, p.start_y)) {
+                mode_ = Mode::Reader;
+                reader_.JumpTo(e->offset);
+            } else if (toc_.HitBack(p.start_x, p.start_y)) {
+                mode_ = Mode::Reader;
+                reader_.Show(METALIO_REFRESH_FULL);
+            }
             break;
         case Mode::HardwareTest:
             break;
@@ -154,6 +173,14 @@ public:
             break;
         case Mode::Usb:
             if (k == kBoot) StopUsb();
+            break;
+        case Mode::Toc:
+            if (k == kBoot) {
+                mode_ = Mode::Reader;
+                reader_.Show(METALIO_REFRESH_FULL);
+            } else {
+                toc_.Page(k == kVolDown ? 1 : -1);
+            }
             break;
         case Mode::HardwareTest:
             if (k == kBoot) {
@@ -217,6 +244,7 @@ private:
     TxtBook book_;
     LibraryView library_;
     ReaderView reader_;
+    TocView toc_;
     UsbView usb_;
 };
 

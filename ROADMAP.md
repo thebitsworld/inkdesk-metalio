@@ -74,8 +74,10 @@ mean "read the vendor code, write our own".
 - [x] EPUB as text (27 November 2026): own converter (ZIP, OPF spine,
       XHTML to paragraphs), cached on the card, same reader and saved
       position as TXT. Read "A Little Life" (7.3 MB EPUB) on the device.
-- [ ] EPUB next: headings styled (bold, centred), table of contents from
-      nav/NCX with chapter jumps, italics/bold runs, images; or port
+- [x] Headings (Bitter 16 bold, centred) and table of contents from the
+      EPUB 3 nav or EPUB 2 NCX, anchors inside chapters, current chapter in
+      the footer; touch the middle of a page to open it (27 November 2026).
+- [ ] EPUB next: italics/bold runs, images, footnotes; or port
       CrossInk `lib/Epub` if its layout model is wanted (needs `HalStorage`,
       `Print`). Hyphenation, margins, bookmarks.
 - [x] Copy books over USB: the SD card as a PC drive from the library
@@ -84,8 +86,11 @@ mean "read the vendor code, write our own".
 - [x] Ghosting on page turns: METALIO_REFRESH_GRAY now runs GL16 over every
       pixel (vendor "Clear" profile) instead of only changed pixels; checked
       on the device on 27 November 2026, plus a clean refresh every 8 turns.
-- [ ] Reader speed: layout + draw takes about 0.5 s per page on a real book
-      (0.1 s on the built-in sample); profile and cache.
+- [x] Reader speed: glyph prewarm was fed the rest of the book and its page
+      slots were never freed (every page after the fourth decoded glyph by
+      glyph); now one page window per page. Opening a second large EPUB ran
+      out of PSRAM (string doubling while the previous book was still
+      loaded): the old book is released first and the text reserved once.
 - [ ] TXT: legacy Vietnamese encodings (Windows-1258, TCVN3/VNI) and files
       larger than 8 MB (stream instead of loading into PSRAM).
 - [ ] Long-press a word: offline English-Vietnamese dictionary on SD;

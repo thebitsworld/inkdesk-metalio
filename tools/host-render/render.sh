@@ -1,7 +1,7 @@
 #!/bin/bash
 # Render reader pages on the PC (no device needed): writes PNGs to the given
 # directory (default /tmp/inkdesk-pages). Run from WSL in the repo.
-#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir]
+#   bash tools/host-render/render.sh [book.txt|book.epub] [outdir] [toc-index]
 # For an EPUB the converted text is also written to <outdir>/text.txt.
 set -e
 T=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +24,7 @@ g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateRea
   $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp $CT/InflateReader/InflateReader.cpp \
   -x c $CT/uzlib/tinflate.c $CT/uzlib/uzlib_checksums.c -o "$BUILD/render_host"
 rm -f "$OUT"/page*.pgm "$OUT"/page*.png
-"$BUILD/render_host" "$TEXT" "$OUT"
+"$BUILD/render_host" "$TEXT" "$OUT" ${3:+"$3"}
 PY=$(ls ~/.espressif/python_env/*/bin/python 2>/dev/null | head -1)
 "${PY:-python3}" - "$OUT" <<'PYEOF'
 import glob, sys

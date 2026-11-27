@@ -7,6 +7,9 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
+
+#include "epub_text.h"
 
 class TxtBook {
 public:
@@ -21,16 +24,20 @@ public:
     const std::string& Text() const { return text_; }
     const std::string& Title() const { return title_; }
     const std::string& Path() const { return path_; }
+    /** Table of contents (EPUB only; empty for TXT). */
+    const std::vector<TocEntry>& Toc() const { return toc_; }
 
     size_t LoadPosition() const;
     void SavePosition(size_t offset) const;
 
 private:
+    void Release();
     bool OpenEpub(const std::string& path);
 
     std::string path_;
     std::string title_;
     std::string text_;
+    std::vector<TocEntry> toc_;
 };
 
 /** True for "*.epub" (any case); TxtBook::Open converts those to text. */

@@ -3,6 +3,7 @@
 #include "InflateReader.h"
 #include "Utf8.h"
 #include "htmlEntities.h"
+#include "text_page.h"
 
 #include <cctype>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 
@@ -70,6 +72,12 @@ public:
             p += 46 + name_len + extra_len + comment_len;
         }
         return !entries_.empty();
+    }
+
+    /** Uncompressed size of an entry, or 0 if it is missing. */
+    size_t Size(const std::string& name) const {
+        const auto it = entries_.find(name);
+        return it == entries_.end() ? 0 : it->second.usize;
     }
 
     bool Read(const std::string& name, std::string& out) const {
@@ -244,8 +252,10 @@ class TextBuilder {
 public:
     explicit TextBuilder(std::string& out) : out_(out) {}
 
+    // Paragraphs are NFC-composed here, so offsets recorded during the
+    // conversion (anchors, TOC) stay valid in the final text.
     void Char(char c) {
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        if (static_cast<unsigned char>(c) < 0x20) { // whitespace and control characters
             pending_space_ = true;
             return;
         }
@@ -258,20 +268,46 @@ public:
     }
     void Break() {
         if (!para_.empty() && out_.size() < kMaxTextBytes) {
-            out_ += para_;
-            out_ += '\n';
+            const std::string composed = utf8ComposeNfc(para_);
+            // Never grow past the capacity reserved up front: a reallocation
+            // of a multi-megabyte string can fail (and abort) on the device.
+            if (out_.size() + composed.size() + sizeof(kHeadingMark) + 1 <= out_.capacity()) {
+                if (heading_) out_ += kHeadingMark;
+                out_ += composed;
+                out_ += '\n';
+            } else {
+                truncated_ = true;
+            }
         }
         para_.clear();
         pending_space_ = false;
+        heading_ = false;
     }
+    void StartHeading() {
+        Break();
+        heading_ = true;
+    }
+    size_t Pos() const { return out_.size(); }
+    static bool Truncated() { return truncated_; }
+    static void ResetTruncated() { truncated_ = false; }
 
 private:
+    static inline bool truncated_ = false;
     std::string& out_;
     std::string para_;
     bool pending_space_ = false;
+    bool heading_ = false;
 };
 
-void XhtmlToText(const std::string& html, std::string& out) {
+bool IsHeadingTag(const std::string& n) {
+    return n == "h1" || n == "h2" || n == "h3" || n == "h4";
+}
+
+using AnchorMap = std::unordered_map<std::string, size_t>;
+
+// `entry` is the chapter's path in the archive; every id="..." is recorded
+// in `anchors` as "entry#id" -> offset of the paragraph it falls in.
+void XhtmlToText(const std::string& html, std::string& out, const std::string& entry, AnchorMap& anchors) {
     TextBuilder tb(out);
     const size_t n = html.size();
     for (size_t i = 0; i < n;) {
@@ -297,6 +333,18 @@ void XhtmlToText(const std::string& html, std::string& out) {
             bool closing = false;
             const std::string name = TagName(html.data() + i + 1, gt - i - 1, &closing);
             const bool self_closing = html[gt - 1] == '/';
+            // Block tags end the current paragraph first, so an id on them
+            // points at the paragraph that follows.
+            if (IsHeadingTag(name) && !closing && !self_closing) {
+                tb.StartHeading();
+            } else if (IsBlockTag(name)) {
+                tb.Break();
+            }
+            if (!closing) {
+                const std::string tag = html.substr(i + 1, gt - i - 1);
+                const std::string id = Attr(tag, "id");
+                if (!id.empty()) anchors.emplace(entry + "#" + id, tb.Pos());
+            }
             i = gt + 1;
             if (!closing && !self_closing &&
                 (name == "head" || name == "script" || name == "style" || name == "svg")) {
@@ -321,7 +369,6 @@ void XhtmlToText(const std::string& html, std::string& out) {
                 i = end == std::string::npos ? n : end;
                 continue;
             }
-            if (IsBlockTag(name)) tb.Break();
             continue;
         }
         if (c == '&') {
@@ -361,6 +408,115 @@ std::string Trim(const std::string& s) {
     return s.substr(b, e - b);
 }
 
+// Text of a label: tags stripped, entities decoded, whitespace collapsed, NFC.
+std::string CleanLabel(const std::string& raw) {
+    std::string text;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '<') {
+            const size_t gt = raw.find('>', i);
+            if (gt == std::string::npos) break;
+            i = gt;
+            text += ' ';
+            continue;
+        }
+        text += raw[i];
+    }
+    text = DecodeText(text);
+    std::string out;
+    bool space = false;
+    for (char c : text) {
+        if (static_cast<unsigned char>(c) <= 0x20) {
+            space = !out.empty();
+            continue;
+        }
+        if (space) out += ' ';
+        space = false;
+        out += c;
+    }
+    return utf8ComposeNfc(out);
+}
+
+struct TocLink {
+    std::string href; // as written, relative to the TOC document
+    std::string label;
+    int depth;
+};
+
+// EPUB 3 navigation document: <nav epub:type="toc"> <ol><li><a href>label</a>.
+std::vector<TocLink> ParseNav(const std::string& doc) {
+    std::vector<TocLink> links;
+    size_t start = std::string::npos;
+    for (size_t p = doc.find('<'); p != std::string::npos; p = doc.find('<', p + 1)) {
+        const size_t gt = doc.find('>', p);
+        if (gt == std::string::npos) break;
+        bool closing = false;
+        const std::string tag = doc.substr(p + 1, gt - p - 1);
+        if (TagName(tag.data(), tag.size(), &closing) != "nav" || closing) continue;
+        if (start == std::string::npos) start = gt + 1; // first nav as a fallback
+        if (Attr(tag, "type").find("toc") != std::string::npos) {
+            start = gt + 1;
+            break;
+        }
+    }
+    if (start == std::string::npos) return links;
+    int depth = 0;
+    for (size_t p = doc.find('<', start); p != std::string::npos; p = doc.find('<', p + 1)) {
+        const size_t gt = doc.find('>', p);
+        if (gt == std::string::npos) break;
+        bool closing = false;
+        const std::string tag = doc.substr(p + 1, gt - p - 1);
+        const std::string name = TagName(tag.data(), tag.size(), &closing);
+        if (name == "nav" && closing) break;
+        if (name == "ol") {
+            depth += closing ? -1 : 1;
+        } else if (name == "a" && !closing) {
+            const size_t end = doc.find("</", gt);
+            size_t close = end;
+            // Labels may contain inline tags: find the matching </a>.
+            while (close != std::string::npos) {
+                bool cl = false;
+                const size_t cgt = doc.find('>', close);
+                if (cgt == std::string::npos) break;
+                if (TagName(doc.data() + close + 1, cgt - close - 1, &cl) == "a" && cl) break;
+                close = doc.find("</", cgt);
+            }
+            if (close == std::string::npos) break;
+            links.push_back({Attr(tag, "href"), CleanLabel(doc.substr(gt + 1, close - gt - 1)), depth > 0 ? depth - 1 : 0});
+            p = close;
+        }
+    }
+    return links;
+}
+
+// EPUB 2 NCX: <navPoint><navLabel><text>label</text></navLabel><content src=.../>.
+std::vector<TocLink> ParseNcx(const std::string& doc) {
+    std::vector<TocLink> links;
+    int depth = 0;
+    std::string label;
+    for (size_t p = doc.find('<'); p != std::string::npos; p = doc.find('<', p + 1)) {
+        const size_t gt = doc.find('>', p);
+        if (gt == std::string::npos) break;
+        bool closing = false;
+        const std::string tag = doc.substr(p + 1, gt - p - 1);
+        const std::string name = TagName(tag.data(), tag.size(), &closing);
+        if (name == "navmap" && closing) break;
+        if (name == "navpoint") {
+            if (closing) {
+                --depth;
+            } else if (tag.back() != '/') {
+                ++depth;
+            }
+        } else if (name == "text" && !closing) {
+            const size_t end = doc.find('<', gt);
+            if (end == std::string::npos) break;
+            label = CleanLabel(doc.substr(gt + 1, end - gt - 1));
+        } else if (name == "content" && !closing && depth > 0) {
+            links.push_back({Attr(tag, "src"), label, depth - 1});
+        }
+    }
+    return links;
+}
+
 } // namespace
 
 bool EpubToText(const std::string& path, EpubText& out) {
@@ -390,9 +546,13 @@ bool EpubToText(const std::string& path, EpubText& out) {
     }
     const std::string opf_dir = DirOf(opf_path);
 
-    // Manifest (id -> href) and spine (ordered idrefs).
-    std::unordered_map<std::string, std::string> manifest;
+    // Manifest (id -> href, type, properties) and spine (ordered idrefs).
+    struct Item {
+        std::string href, type, props;
+    };
+    std::unordered_map<std::string, Item> manifest;
     std::vector<std::string> spine;
+    std::string ncx_id;
     for (size_t p = opf.find('<'); p != std::string::npos; p = opf.find('<', p + 1)) {
         const size_t gt = opf.find('>', p);
         if (gt == std::string::npos) break;
@@ -401,33 +561,111 @@ bool EpubToText(const std::string& path, EpubText& out) {
         const std::string name = TagName(tag.data(), tag.size(), &closing);
         if (closing) continue;
         if (name == "item") {
-            manifest[Attr(tag, "id")] = Attr(tag, "href");
+            manifest[Attr(tag, "id")] = {Attr(tag, "href"), Attr(tag, "media-type"), Attr(tag, "properties")};
         } else if (name == "itemref") {
             spine.push_back(Attr(tag, "idref"));
+        } else if (name == "spine") {
+            ncx_id = Attr(tag, "toc");
         }
     }
     out.title = Trim(ElementText(opf, "title"));
     out.text.clear();
+    // Reserve the whole book once. The XHTML of the spine is an upper bound
+    // for the text (tags and entities only shrink); "+ 4 per KB" covers the
+    // heading marks and newlines that replace tags.
+    size_t html_total = 0;
+    for (const std::string& idref : spine) {
+        const auto it = manifest.find(idref);
+        if (it != manifest.end()) html_total += zip.Size(ResolveHref(opf_dir, it->second.href));
+    }
+    size_t want = html_total + html_total / 256 + 4096;
+    if (want > kMaxTextBytes) want = kMaxTextBytes;
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (want + 512 * 1024 > largest) {
+        ESP_LOGW(TAG, "%s: needs %u KB for the text, largest free block %u KB", path.c_str(),
+                 static_cast<unsigned>(want / 1024), static_cast<unsigned>(largest / 1024));
+        if (largest < 1024 * 1024) return false;
+        want = largest - 512 * 1024; // read what fits; the book is cut short
+    }
+    out.text.reserve(want);
+    TextBuilder::ResetTruncated();
     out.chapters = 0;
+    out.toc.clear();
+    AnchorMap anchors;
+    std::unordered_map<std::string, size_t> file_start;
     for (const std::string& idref : spine) {
         const auto it = manifest.find(idref);
         if (it == manifest.end()) continue;
-        const std::string entry = ResolveHref(opf_dir, it->second);
+        const std::string entry = ResolveHref(opf_dir, it->second.href);
+        file_start.emplace(entry, out.text.size());
         std::string html;
         if (!zip.Read(entry, html)) {
             ESP_LOGW(TAG, "chapter %s unreadable", entry.c_str());
             continue;
         }
         const size_t before = out.text.size();
-        XhtmlToText(html, out.text);
+        XhtmlToText(html, out.text, entry, anchors);
         if (out.text.size() > before) {
             out.text += '\n'; // blank line between chapters
             ++out.chapters;
         }
         if (out.text.size() >= kMaxTextBytes) break;
     }
-    ESP_LOGI(TAG, "\"%s\": %d chapters of %u, %u bytes of text in %lld ms", out.title.c_str(), out.chapters,
-             static_cast<unsigned>(spine.size()), static_cast<unsigned>(out.text.size()),
-             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    if (TextBuilder::Truncated()) ESP_LOGW(TAG, "%s: text cut short (memory)", path.c_str());
+    // Table of contents: EPUB 3 nav, else EPUB 2 NCX, else the headings.
+    std::vector<TocLink> links;
+    std::string toc_dir;
+    for (const auto& [id, item] : manifest) {
+        if (item.props.find("nav") == std::string::npos) continue;
+        const std::string entry = ResolveHref(opf_dir, item.href);
+        std::string doc;
+        if (zip.Read(entry, doc)) {
+            links = ParseNav(doc);
+            toc_dir = DirOf(entry);
+        }
+        break;
+    }
+    if (links.empty()) {
+        for (const auto& [id, item] : manifest) {
+            if (id != ncx_id && item.type != "application/x-dtbncx+xml") continue;
+            const std::string entry = ResolveHref(opf_dir, item.href);
+            std::string doc;
+            if (zip.Read(entry, doc)) {
+                links = ParseNcx(doc);
+                toc_dir = DirOf(entry);
+            }
+            break;
+        }
+    }
+    for (const TocLink& link : links) {
+        if (link.label.empty()) continue;
+        const size_t hash = link.href.find('#');
+        const std::string file = ResolveHref(toc_dir, link.href.substr(0, hash));
+        size_t offset = std::string::npos;
+        if (hash != std::string::npos) {
+            const auto a = anchors.find(file + "#" + PercentDecode(link.href.substr(hash + 1)));
+            if (a != anchors.end()) offset = a->second;
+        }
+        if (offset == std::string::npos) {
+            const auto f = file_start.find(file);
+            if (f != file_start.end()) offset = f->second;
+        }
+        if (offset == std::string::npos || offset >= out.text.size()) continue; // not in the spine
+        out.toc.push_back({offset, link.depth, link.label});
+    }
+    if (out.toc.empty()) {
+        for (size_t p = 0; p < out.text.size();) {
+            const size_t nl = out.text.find('\n', p);
+            const size_t end = nl == std::string::npos ? out.text.size() : nl;
+            if (out.text.compare(p, sizeof(kHeadingMark) - 1, kHeadingMark) == 0) {
+                out.toc.push_back({p, 0, out.text.substr(p + sizeof(kHeadingMark) - 1, end - p - (sizeof(kHeadingMark) - 1))});
+            }
+            p = end + 1;
+        }
+    }
+    ESP_LOGI(TAG, "\"%s\": %d chapters of %u, %u bytes of text, %u TOC entries (%s) in %lld ms",
+             out.title.c_str(), out.chapters, static_cast<unsigned>(spine.size()),
+             static_cast<unsigned>(out.text.size()), static_cast<unsigned>(out.toc.size()),
+             links.empty() ? "headings" : "book", static_cast<long long>((esp_timer_get_time() - t0) / 1000));
     return !out.text.empty();
 }
