@@ -24,6 +24,7 @@
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
 #include "bookmarks.h"
+#include "book_search.h"
 #include "clock_view.h"
 #include "dictionary.h"
 #include "reading_stats.h"
@@ -243,6 +244,10 @@ public:
         if (mode_ != Mode::NoteEdit) return;
         switch (note_editor_.ApplyTouch(x, y)) {
         case NoteEditor::Result::Save:
+            if (searching_) {
+                RunSearch(note_editor_.Text());
+                break;
+            }
             if (!highlights_.SetNote(note_begin_, note_editor_.Text())) ESP_LOGW(TAG, "note not saved");
             CloseNoteEditor();
             break;
@@ -334,9 +339,12 @@ public:
         case Mode::Toc:
             if (const TocEntry* e = toc_.Hit(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
-                reader_.JumpTo(e->offset);
+                if (toc_list_ == TocList::Search) reader_.JumpToParagraphOf(e->offset);
+                else reader_.JumpTo(e->offset);
             } else if (toc_.HitLink(p.start_x, p.start_y)) {
-                if (toc_bookmarks_) { // from the bookmarks to the contents
+                if (toc_list_ == TocList::Search) { // "Tìm lại"
+                    OpenSearch();
+                } else if (toc_bookmarks_) { // from the bookmarks to the contents
                     OpenToc(false);
                 } else {
                     mode_ = Mode::Highlights;
@@ -363,9 +371,30 @@ public:
         }
     }
 
+    // Search: the keyboard for the words, then the places in TocView.
+    void OpenSearch() {
+        searching_ = true;
+        mode_ = Mode::NoteEdit;
+        note_editor_.Open("Gõ từ cần tìm, có dấu hay không đều được", search_query_, "Tìm trong sách", "Tìm ›", true);
+        g_presses.Clear();
+    }
+
+    void RunSearch(const std::string& query) {
+        searching_ = false;
+        search_query_ = query;
+        DrawBanner("Đang tìm…");
+        search_rows_ = SearchBook(book_, query);
+        mode_ = Mode::Toc;
+        toc_list_ = TocList::Search;
+        search_title_ = "‹ " + std::to_string(search_rows_.size()) + (search_rows_.size() >= 200 ? "+" : "") + " chỗ";
+        toc_.Open(&search_rows_, reader_.Position(), search_title_.c_str(), "Tìm lại ›",
+                  "Không tìm thấy trong sách.");
+    }
+
     // The contents or (bookmarks) the bookmarks, in the same list view.
     void OpenToc(bool bookmarks) {
         mode_ = Mode::Toc;
+        toc_list_ = bookmarks ? TocList::Bookmarks : TocList::Contents;
         toc_bookmarks_ = bookmarks;
         if (bookmarks) {
             toc_.Open(&bookmarks_.Rows(), reader_.Position(), "‹ Dấu trang", "Mục lục ›",
@@ -453,6 +482,7 @@ public:
                 const ReaderView::MenuResult r = reader_.MenuTouch(p.start_x, p.start_y);
                 if (r == ReaderView::MenuResult::OpenToc) OpenToc(false);
                 if (r == ReaderView::MenuResult::OpenBookmarks) OpenToc(true);
+                if (r == ReaderView::MenuResult::Search) OpenSearch();
             }
         } else if (swipe_x) {
             reader_.Turn(dx < 0 ? 1 : -1);
@@ -544,6 +574,7 @@ public:
     }
 
     void CloseNoteEditor() {
+        searching_ = false;
         mode_ = Mode::Reader;
         reader_.Show(METALIO_REFRESH_CLEAN); // clears what the fast key updates left behind
     }
@@ -889,6 +920,11 @@ private:
     bool light_on_ = false;
     Bookmarks bookmarks_;
     bool toc_bookmarks_ = false; // the list view shows the bookmarks
+    enum class TocList { Contents, Bookmarks, Search };
+    TocList toc_list_ = TocList::Contents;
+    bool searching_ = false; // the keyboard is the search box
+    std::string search_query_, search_title_;
+    std::vector<TocEntry> search_rows_;
     // Edge drag of the current touch (OnTouchMove): 0 none, 1 brightness, 2 warmth.
     int edge_ = 0;
     bool edge_checked_ = false, edge_active_ = false;

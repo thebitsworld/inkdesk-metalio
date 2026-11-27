@@ -116,8 +116,12 @@ void DrawEnterIcon(int cx, int cy) {
 
 NoteEditor::NoteEditor() : ui_(UiFont()) {}
 
-void NoteEditor::Open(const std::string& quote, const std::string& note) {
+void NoteEditor::Open(const std::string& quote, const std::string& note, const char* title, const char* save,
+                      bool hint) {
     quote_ = quote;
+    title_ = title;
+    save_ = save;
+    hint_ = hint;
     for (char& c : quote_) {
         if (c == '\n') c = ' ';
     }
@@ -277,13 +281,11 @@ void NoteEditor::DrawText(int* changed_top, int* changed_bottom) {
 void NoteEditor::Show() {
     metalio_panel_clear();
     ui_.DrawLine("‹ Huỷ", kMarginX, kHeaderBaseline);
-    constexpr const char* kSave = "Lưu ›";
-    ui_.DrawLine(kSave, kW - kMarginX - ui_.MeasureLine(kSave), kHeaderBaseline);
-    constexpr const char* kTitle = "Ghi chú";
-    ui_.DrawLine(kTitle, (kW - ui_.MeasureLine(kTitle)) / 2, kHeaderBaseline);
+    ui_.DrawLine(save_, kW - kMarginX - ui_.MeasureLine(save_), kHeaderBaseline);
+    ui_.DrawLine(title_, (kW - ui_.MeasureLine(title_)) / 2, kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kHeaderBottom, kW - 2 * kMarginX, 3, 0);
     metalio_panel_fill_rect(kMarginX, kQuoteBaseline - ui_.Ascender() - 4, 6, ui_.Ascender() + 16, 10);
-    const std::string quote = EllipsizeLine(ui_, "“" + quote_ + "”", kW - 2 * kMarginX - 20);
+    const std::string quote = EllipsizeLine(ui_, hint_ ? quote_ : "“" + quote_ + "”", kW - 2 * kMarginX - 20);
     ui_.DrawLine(quote.c_str(), kMarginX + 20, kQuoteBaseline);
     DrawText();
     UpdateSuggestions();

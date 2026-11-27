@@ -20,7 +20,9 @@
 #include "bookmarks.h"
 #include "reader_view.h"
 #include "settings_view.h"
+#include "book_search.h"
 #include "clock_view.h"
+#include "toc_view.h"
 #include "dictionary.h"
 #include "reading_stats.h"
 #include "stats_view.h"
@@ -125,6 +127,14 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       const std::string word = step.substr(7);
       if (dict.Lookup(word, &r)) reader.ShowDefinition(r.headword + "  ·  " + r.dictionary, r.text, true, false);
       else reader.ShowDefinition(word, "Không có trong từ điển.", false, false);
+    } else if (step.rfind("search ", 0) == 0) {
+      static std::vector<TocEntry> rows;
+      rows = SearchBook(book, step.substr(7));
+      fprintf(stderr, "READER: %zu place(s)\n", rows.size());
+      for (size_t i = 0; i < rows.size() && i < 5; ++i) fprintf(stderr, "  %zu %s\n", rows[i].offset, rows[i].label.c_str());
+      static TocView list;
+      list.Open(&rows, reader.Position(), "‹ Kết quả", "Tìm lại ›", "Không tìm thấy trong sách.");
+      if (!rows.empty()) reader.JumpToParagraphOf(rows[0].offset);
     } else if (step == "stats") {
       ReadingStats stats;
       stats.Load();

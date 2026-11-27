@@ -19,7 +19,12 @@ class NoteEditor {
 public:
     NoteEditor();
 
-    void Open(const std::string& quote, const std::string& note);
+    /**
+     * `quote` is shown in quotes under the header; with `hint` true it is a
+     * plain line instead (the search box). `title` and `save` label the header.
+     */
+    void Open(const std::string& quote, const std::string& note, const char* title = "Ghi chú",
+              const char* save = "Lưu ›", bool hint = false);
     /** Draw everything with a full refresh. */
     void Show();
 
@@ -61,6 +66,9 @@ private:
     TextPage ui_;
     TelexComposer telex_;
     std::string quote_;
+    const char* title_ = "Ghi chú";
+    const char* save_ = "Lưu ›";
+    bool hint_ = false;
     bool shift_ = false; // next letter in capitals
     bool caps_ = false;  // every letter in capitals (shift touched twice)
     int layer_ = 0;      // 0 letters, 1 "?123" (digits, common symbols), 2 "=\<" (more symbols)

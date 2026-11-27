@@ -29,7 +29,7 @@ public:
     // and the layout settings; the page above shows each change at once.
     void OpenMenu();
     bool MenuOpen() const { return menu_open_; }
-    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks };
+    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks, Search };
     /** A touch while the menu is open: acts and redraws. */
     MenuResult MenuTouch(int x, int y);
     /** Close the menu and redraw the page. */
@@ -50,6 +50,8 @@ public:
 
     /** Start a new page at a byte offset (table of contents). */
     void JumpTo(size_t offset);
+    /** Start a new page at the paragraph holding `offset` (a search result). */
+    void JumpToParagraphOf(size_t offset) { JumpTo(ParagraphStart(offset)); }
     /** Byte offset of the page on screen. */
     size_t Position() const;
     /** Last TOC entry at or before the page on screen, or nullptr. */

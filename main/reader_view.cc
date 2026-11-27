@@ -50,8 +50,9 @@ constexpr int kRowX = 24; // the rows of four buttons use more of the width
 // Bookmark ribbon at the top right of the page, and its touch zone.
 constexpr int kRibbonX = kW - 64, kRibbonW = 28, kRibbonH = 42;
 constexpr int kCornerW = 110, kCornerH = 100;
-// Bookmark button of the menu, right of the chapter row.
+// Bookmark and search buttons of the menu, right of the chapter row.
 constexpr int kMenuMarkX = kW - kChromeX - 44;
+constexpr int kMenuSearchX = kMenuMarkX - 64;
 
 // A ribbon hanging from y: a band with a notch cut at its foot.
 void DrawRibbon(int x, int y, int w, int h, bool filled) {
@@ -71,6 +72,18 @@ void DrawRibbon(int x, int y, int w, int h, bool filled) {
         }
     }
     if (!filled) metalio_panel_fill_rect(x, y, w, 2, 0);
+}
+
+// A magnifying glass: a ring and a handle, centred on cx, cy.
+void DrawSearchIcon(int cx, int cy) {
+    constexpr int kR = 12, kT = 3;
+    for (int dy = -kR; dy <= kR; ++dy) {
+        for (int dx = -kR; dx <= kR; ++dx) {
+            const int d = dx * dx + dy * dy;
+            if (d <= kR * kR && d > (kR - kT) * (kR - kT)) metalio_panel_pixel(cx - 4 + dx, cy - 4 + dy, 0);
+        }
+    }
+    for (int i = 0; i < 12; ++i) metalio_panel_fill_rect(cx + 3 + i, cy + 3 + i, 4, 4, 0);
 }
 
 void Box(int x, int y, int w, int h, uint8_t gray) {
@@ -324,7 +337,8 @@ void ReaderView::DrawMenu(unsigned pct) {
     if (bookmarks_ != nullptr && bookmarks_->Enabled()) {
         DrawRibbon(kMenuMarkX + 8, kMenuChapterBase - 34, 26, 40, marked);
     }
-    const int right_x = kMenuMarkX - 16 - rw;
+    DrawSearchIcon(kMenuSearchX + 20, kMenuChapterBase - 14);
+    const int right_x = kMenuSearchX - 16 - rw;
     ui_.DrawLine(right, right_x, kMenuChapterBase);
     const TocEntry* chapter = CurrentChapter();
     const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), right_x - 24 - kChromeX);
@@ -546,7 +560,12 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         return MenuResult::Stay;
     }
     if (y < kMenuBarY - kMenuBarTouch) { // the chapter row: its right end is the bookmark button
-        if (x >= kMenuMarkX - 24) ToggleBookmark();
+        if (x >= kMenuMarkX - 12) {
+            ToggleBookmark();
+        } else if (x >= kMenuSearchX - 16) {
+            menu_open_ = false;
+            return MenuResult::Search;
+        }
         return MenuResult::Stay;
     }
     const int cell = (kW - 2 * kRowX) / 4;
