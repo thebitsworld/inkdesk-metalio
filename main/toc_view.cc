@@ -26,8 +26,12 @@ int TocView::PageCount() const {
     return std::max(1, (n + kRows - 1) / kRows);
 }
 
-void TocView::Open(const std::vector<TocEntry>* toc, size_t position) {
+void TocView::Open(const std::vector<TocEntry>* toc, size_t position, const char* title, const char* link,
+                   const char* empty) {
     toc_ = toc;
+    title_ = title;
+    link_ = link;
+    empty_ = empty;
     current_ = -1;
     for (int i = 0; i < static_cast<int>(toc->size()); ++i) {
         if ((*toc)[i].offset <= position && (current_ < 0 || (*toc)[i].offset >= (*toc)[current_].offset)) current_ = i;
@@ -45,14 +49,13 @@ void TocView::Page(int delta) {
 
 void TocView::Show() {
     metalio_panel_clear();
-    ui_.DrawLine("‹ Mục lục", kMarginX, kHeaderBaseline);
-    constexpr const char* kHighlights = "Tô sáng ›";
-    ui_.DrawLine(kHighlights, METALIO_LOGICAL_W - kMarginX - ui_.MeasureLine(kHighlights), kHeaderBaseline);
+    ui_.DrawLine(title_, kMarginX, kHeaderBaseline);
+    ui_.DrawLine(link_, METALIO_LOGICAL_W - kMarginX - ui_.MeasureLine(link_), kHeaderBaseline);
     metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     const int n = static_cast<int>(toc_->size());
     if (n == 0) {
-        ui_.DrawLine("Sách này không có mục lục.", kMarginX, kListTop + kRowH / 2 + ui_.Ascender() / 2);
+        ui_.DrawLine(empty_, kMarginX, kListTop + kRowH / 2 + ui_.Ascender() / 2);
     }
     const int first = page_ * kRows;
     const int last = std::min(n, first + kRows);
@@ -86,6 +89,6 @@ bool TocView::HitBack(int x, int y) const {
     return y < kListTop - 16 && x < METALIO_LOGICAL_W / 2;
 }
 
-bool TocView::HitHighlights(int x, int y) const {
+bool TocView::HitLink(int x, int y) const {
     return y < kListTop - 16 && x >= METALIO_LOGICAL_W / 2;
 }

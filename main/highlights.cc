@@ -86,6 +86,8 @@ std::vector<std::string> SplitTabs(const std::string& line) {
 
 } // namespace
 
+std::string BookPlainText(const char* p, const char* end) { return PlainText(p, end); }
+
 std::string SafeFileName(const std::string& title) {
     std::string out;
     for (unsigned char c : title) {

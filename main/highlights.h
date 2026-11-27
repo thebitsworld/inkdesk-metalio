@@ -63,3 +63,6 @@ private:
 
 /** A file name from a book title: no path separators or characters FAT refuses. */
 std::string SafeFileName(const std::string& title);
+
+/** Book text without style, note and picture marks (newlines kept). */
+std::string BookPlainText(const char* p, const char* end);

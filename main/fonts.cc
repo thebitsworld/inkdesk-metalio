@@ -24,6 +24,22 @@
 #include "bitter_20_italic.h"
 #include "bitter_20_regular.h"
 #include "bitter_22_bold.h"
+#include "lexend_12_bold.h"
+#include "lexend_12_italic.h"
+#include "lexend_12_regular.h"
+#include "lexend_14_bold.h"
+#include "lexend_14_italic.h"
+#include "lexend_14_regular.h"
+#include "lexend_16_bold.h"
+#include "lexend_16_italic.h"
+#include "lexend_16_regular.h"
+#include "lexend_18_bold.h"
+#include "lexend_18_italic.h"
+#include "lexend_18_regular.h"
+#include "lexend_20_bold.h"
+#include "lexend_20_italic.h"
+#include "lexend_20_regular.h"
+#include "lexend_22_bold.h"
 #include "lexenddeca_14_regular.h"
 
 namespace {
@@ -36,34 +52,43 @@ const ReaderFontSet kSets[] = {
     {18, &bitter_18_regular, &bitter_18_italic, &bitter_18_bold, &bitter_18_bolditalic, &bitter_20_bold},
     {20, &bitter_20_regular, &bitter_20_italic, &bitter_20_bold, &bitter_20_bolditalic, &bitter_22_bold},
 };
+// Lexend Deca (sans): no bold italic built in, bold stands for it.
+const ReaderFontSet kSansSets[] = {
+    {12, &lexend_12_regular, &lexend_12_italic, &lexend_12_bold, &lexend_12_bold, &lexend_14_bold},
+    {14, &lexend_14_regular, &lexend_14_italic, &lexend_14_bold, &lexend_14_bold, &lexend_16_bold},
+    {16, &lexend_16_regular, &lexend_16_italic, &lexend_16_bold, &lexend_16_bold, &lexend_18_bold},
+    {18, &lexend_18_regular, &lexend_18_italic, &lexend_18_bold, &lexend_18_bold, &lexend_20_bold},
+    {20, &lexend_20_regular, &lexend_20_italic, &lexend_20_bold, &lexend_20_bold, &lexend_22_bold},
+};
 
 } // namespace
 
-const ReaderFontSet& ReaderFonts(int size) {
-    for (const ReaderFontSet& s : kSets) {
-        if (s.size == size) return s;
+const ReaderFontSet& ReaderFonts(int family, int size) {
+    const ReaderFontSet* sets = family == 1 ? kSansSets : kSets;
+    for (int i = 0; i < 5; ++i) {
+        if (sets[i].size == size) return sets[i];
     }
-    return kSets[1];
+    return sets[1];
 }
 
 const EpdFontData* ReaderFont() {
-    return ReaderFonts(14).regular;
+    return ReaderFonts(0, 14).regular;
 }
 
 const EpdFontData* ReaderItalicFont() {
-    return ReaderFonts(14).italic;
+    return ReaderFonts(0, 14).italic;
 }
 
 const EpdFontData* ReaderBoldFont() {
-    return ReaderFonts(14).bold;
+    return ReaderFonts(0, 14).bold;
 }
 
 const EpdFontData* ReaderBoldItalicFont() {
-    return ReaderFonts(14).bold_italic;
+    return ReaderFonts(0, 14).bold_italic;
 }
 
 const EpdFontData* HeadingFont() {
-    return ReaderFonts(14).heading;
+    return ReaderFonts(0, 14).heading;
 }
 
 const EpdFontData* UiFont() {

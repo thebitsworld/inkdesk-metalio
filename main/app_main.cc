@@ -23,6 +23,7 @@
 //   device light-sleeps in 60 s slices; the power key wakes it (without
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
+#include "bookmarks.h"
 #include "fonts.h"
 #include "highlights.h"
 #include "highlights_view.h"
@@ -42,6 +43,7 @@
 #include "txt_book.h"
 #include "usb_view.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
@@ -250,11 +252,12 @@ public:
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
         return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
-               !reader_.MenuOpen();
+               !reader_.MenuOpen() && !edge_active_;
     }
 
     // `long_press`: held at least kLongPressUs; p.x/p.y is where it was let go.
     void OnTouchRelease(const metalio_touch_point_t& p, bool long_press) {
+        if (EndEdgeDrag()) return; // the touch set the light
         if (mode_ == Mode::Reader && reader_.Selecting()) {
             OnSelectionTouch(p);
             return;
@@ -295,9 +298,13 @@ public:
             if (const TocEntry* e = toc_.Hit(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
                 reader_.JumpTo(e->offset);
-            } else if (toc_.HitHighlights(p.start_x, p.start_y)) {
-                mode_ = Mode::Highlights;
-                highlights_view_.Open(&highlights_, &book_, reader_.Position());
+            } else if (toc_.HitLink(p.start_x, p.start_y)) {
+                if (toc_bookmarks_) { // from the bookmarks to the contents
+                    OpenToc(false);
+                } else {
+                    mode_ = Mode::Highlights;
+                    highlights_view_.Open(&highlights_, &book_, reader_.Position());
+                }
             } else if (toc_.HitBack(p.start_x, p.start_y)) {
                 mode_ = Mode::Reader;
                 reader_.Show(METALIO_REFRESH_FULL);
@@ -319,6 +326,73 @@ public:
         }
     }
 
+    // The contents or (bookmarks) the bookmarks, in the same list view.
+    void OpenToc(bool bookmarks) {
+        mode_ = Mode::Toc;
+        toc_bookmarks_ = bookmarks;
+        if (bookmarks) {
+            toc_.Open(&bookmarks_.Rows(), reader_.Position(), "‹ Dấu trang", "Mục lục ›",
+                      "Chưa có dấu trang: chạm góc trên bên phải trang.");
+        } else {
+            toc_.Open(&book_.Toc(), reader_.Position());
+        }
+    }
+
+    // Light from the page's edges (as dpReader): a vertical drag that starts
+    // within kEdge px of the left edge sets the brightness (up: brighter;
+    // from off it switches the light on, down to 0 off), of the right edge
+    // the warmth (up: warmer). Applied while the finger moves, saved at lift.
+    static constexpr int kEdge = 48;
+    static constexpr int kEdgeRange = 600; // px of drag for 0..100 %
+
+    void OnTouchMove(const metalio_touch_point_t& p) {
+        if (!edge_checked_) {
+            edge_checked_ = true;
+            edge_ = 0;
+            const bool page = mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen();
+            if (page && p.start_x < kEdge) edge_ = 1;
+            if (page && p.start_x >= METALIO_LOGICAL_W - kEdge) edge_ = 2;
+            const Settings& cfg = Settings::Get();
+            edge_from_ = edge_ == 1 ? (light_on_ ? cfg.LightLevel() : 0) : cfg.LightWarmth();
+            edge_value_ = edge_from_;
+        }
+        if (edge_ == 0) return;
+        const int dx = p.x - p.start_x, dy = p.y - p.start_y;
+        if (!edge_active_ && (std::abs(dy) < 16 || std::abs(dy) <= std::abs(dx))) return;
+        if (edge_ == 2 && !light_on_) return; // warmth only with the light on
+        edge_active_ = true;
+        const int v = std::clamp(edge_from_ - dy * 100 / kEdgeRange, 0, 100);
+        if (v == edge_value_) return;
+        edge_value_ = v;
+        Frontlight& fl = Frontlight::GetInstance();
+        if (edge_ == 2) {
+            fl.SetWarmth(static_cast<uint8_t>(v));
+        } else if (v > 0) {
+            if (!light_on_) {
+                light_on_ = true;
+                fl.SetWarmth(static_cast<uint8_t>(Settings::Get().LightWarmth()));
+            }
+            fl.SetBrightness(static_cast<uint8_t>(v));
+        } else {
+            light_on_ = false;
+            ApplyLight();
+        }
+    }
+
+    /** End of a touch: true if it was an edge drag (then it does nothing else). */
+    bool EndEdgeDrag() {
+        const bool active = edge_active_;
+        if (active) {
+            Settings& cfg = Settings::Get();
+            if (edge_ == 2) cfg.SetLightWarmth(edge_value_);
+            else if (edge_value_ > 0) cfg.SetLightLevel(edge_value_);
+            ESP_LOGI(TAG, "light from the edge: %s %d%%", edge_ == 2 ? "warmth" : "brightness", edge_value_);
+        }
+        edge_checked_ = edge_active_ = false;
+        edge_ = 0;
+        return active;
+    }
+
     // A touch while words are selected: a bar button, or anywhere else to cancel.
     // Reading page (as CrossInk and dpReader): swipe left/right turns the
     // page, a vertical swipe opens the menu; a tap on the left third goes
@@ -334,15 +408,17 @@ public:
         } else if (reader_.MenuOpen()) {
             if (swipe_y && dy > 0) { // pulled down: close
                 reader_.CloseMenu();
-            } else if (!swipe_x && !swipe_y &&
-                       reader_.MenuTouch(p.start_x, p.start_y) == ReaderView::MenuResult::OpenToc) {
-                mode_ = Mode::Toc;
-                toc_.Open(&book_.Toc(), reader_.Position());
+            } else if (!swipe_x && !swipe_y) {
+                const ReaderView::MenuResult r = reader_.MenuTouch(p.start_x, p.start_y);
+                if (r == ReaderView::MenuResult::OpenToc) OpenToc(false);
+                if (r == ReaderView::MenuResult::OpenBookmarks) OpenToc(true);
             }
         } else if (swipe_x) {
             reader_.Turn(dx < 0 ? 1 : -1);
         } else if (swipe_y) {
             reader_.OpenMenu();
+        } else if (ReaderView::HitBookmarkCorner(p.start_x, p.start_y) && bookmarks_.Enabled()) {
+            reader_.ToggleBookmark();
         } else if (const size_t note = reader_.NoteAt(p.start_x, p.start_y); note != static_cast<size_t>(-1)) {
             reader_.ShowNote(note);
         } else if (p.start_x < kW / 3) {
@@ -532,6 +608,8 @@ private:
         }
         if (!path.empty()) SaveLastBookPath(path);
         highlights_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
+        bookmarks_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
+        reader_.SetBookmarks(&bookmarks_);
         mode_ = Mode::Reader;
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
@@ -543,8 +621,13 @@ private:
 
     void ApplyLight() {
         const Settings& cfg = Settings::Get();
-        Frontlight::GetInstance().SetCct(light_on_ ? cfg.LightColor() : FrontlightCct::kOff);
-        Frontlight::GetInstance().SetBrightness(light_on_ ? cfg.LightLevel() : 0);
+        Frontlight& fl = Frontlight::GetInstance();
+        if (light_on_) {
+            fl.SetWarmth(static_cast<uint8_t>(cfg.LightWarmth()));
+        } else {
+            fl.SetCct(FrontlightCct::kOff);
+        }
+        fl.SetBrightness(light_on_ ? cfg.LightLevel() : 0);
     }
 
     // A band over the bottom of whatever is on screen (the page stays visible).
@@ -665,6 +748,12 @@ private:
     UsbView usb_;
     TextPage ui_{UiFont()};
     bool light_on_ = false;
+    Bookmarks bookmarks_;
+    bool toc_bookmarks_ = false; // the list view shows the bookmarks
+    // Edge drag of the current touch (OnTouchMove): 0 none, 1 brightness, 2 warmth.
+    int edge_ = 0;
+    bool edge_checked_ = false, edge_active_ = false;
+    int edge_from_ = 0, edge_value_ = 0;
     int64_t last_activity_ = esp_timer_get_time();
 };
 
@@ -716,6 +805,7 @@ extern "C" void app_main(void) {
                 const int64_t down_at = esp_timer_get_time();
                 bool buzzed = false;
                 while (metalio_touch_read(&p)) {
+                    app.OnTouchMove(p);
                     if (!buzzed && app.WantsLongPress() && esp_timer_get_time() - down_at >= kLongPressUs) {
                         MetalioVibe_Pulse();
                         buzzed = true;

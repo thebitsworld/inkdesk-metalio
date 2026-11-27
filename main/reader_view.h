@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "bookmarks.h"
 #include "highlights.h"
 #include "metalio_bsp.h"
 #include "settings.h"
@@ -28,7 +29,7 @@ public:
     // and the layout settings; the page above shows each change at once.
     void OpenMenu();
     bool MenuOpen() const { return menu_open_; }
-    enum class MenuResult { Stay, Closed, OpenToc };
+    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks };
     /** A touch while the menu is open: acts and redraws. */
     MenuResult MenuTouch(int x, int y);
     /** Close the menu and redraw the page. */
@@ -55,6 +56,13 @@ public:
     bool NoteOpen() const { return note_open_; }
     /** Close the note box (redraws the page). */
     void CloseNote();
+
+    /** Bookmarks: a ribbon on marked pages, toggled by ToggleBookmark (may be nullptr). */
+    void SetBookmarks(Bookmarks* bookmarks) { bookmarks_ = bookmarks; }
+    /** Mark or unmark the page on screen; redraws the corner (or the menu). */
+    void ToggleBookmark();
+    /** The top right corner of the page, where the ribbon is (touch: toggle). */
+    static bool HitBookmarkCorner(int x, int y);
 
     /** Highlights drawn on the pages (may be nullptr). */
     void SetHighlights(const Highlights* highlights) { highlights_ = highlights; }
@@ -91,6 +99,8 @@ private:
     PageStyle style_;
     TextBox box_;
     bool menu_open_ = false;
+    Bookmarks* bookmarks_ = nullptr;
+    size_t page_end_ = 0; // first byte after the page on screen
     std::vector<size_t> starts_; // byte offset of each page seen so far
     size_t index_ = 0;
     bool at_end_ = false;

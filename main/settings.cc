@@ -38,10 +38,12 @@ constexpr const char* kSpacingTexts[] = {"1,0", "1,1", "1,2", "1,35", "1,5", "1,
 constexpr int kSpacings[] = {100, 110, 120, 135, 150, 170};
 constexpr const char* kMarginTexts[] = {"12", "24", "40", "56", "72"};
 constexpr int kMargins[] = {12, 24, 40, 56, 72};
-constexpr const char* kAlignTexts[] = {"Căn đều", "Căn trái"};
+constexpr const char* kAlignTexts[] = {"Đều", "Trái"};
 constexpr const char* kIndentTexts[] = {"Có", "Không"};
 constexpr const char* kGapTexts[] = {"Không", "Nhỏ", "Vừa", "Lớn"};
 constexpr int kGaps[] = {0, 10, 20, 32};
+constexpr const char* kFamilyTexts[] = {"Bitter", "Lexend"}; // serif, sans
+constexpr int kWarmthOf[] = {100, 0, 50}; // kColorTexts: warm, cool, both
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -57,6 +59,7 @@ const Spec kSpecs[] = {
     SPEC("align", "Căn lề", 0, kAlignTexts),
     SPEC("indent", "Thụt đầu dòng", 0, kIndentTexts),
     SPEC("paragap", "Cách đoạn", 1, kGapTexts),
+    SPEC("family", "Kiểu chữ", 0, kFamilyTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -83,6 +86,9 @@ void Settings::Load() {
         uint8_t v = 0;
         if (nvs_get_u8(h, kSpecs[i].key, &v) == ESP_OK && v < kSpecs[i].count) index_[i] = v;
     }
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "lightpct", &v) == ESP_OK && v <= 100) light_level_ = v;
+    if (nvs_get_u8(h, "warmth", &v) == ESP_OK && v <= 100) light_warmth_ = v;
     nvs_close(h);
 }
 
@@ -90,6 +96,31 @@ void Settings::Cycle(Setting s) {
     const int i = static_cast<int>(s);
     index_[i] = (index_[i] + 1) % kSpecs[i].count;
     Save(i);
+    // A choice on the settings screen replaces what an edge swipe set.
+    if (s == Setting::kLightLevel) SetLightLevel(kLevels[index_[i]]);
+    if (s == Setting::kLightColor) SetLightWarmth(kWarmthOf[index_[i]]);
+}
+
+void Settings::SetLightLevel(int percent) {
+    light_level_ = std::min(100, std::max(0, percent));
+    SaveU8("lightpct", light_level_);
+}
+
+int Settings::LightWarmth() const {
+    return light_warmth_ >= 0 ? light_warmth_ : kWarmthOf[Index(Setting::kLightColor)];
+}
+
+void Settings::SetLightWarmth(int percent) {
+    light_warmth_ = std::min(100, std::max(0, percent));
+    SaveU8("warmth", light_warmth_);
+}
+
+void Settings::SaveU8(const char* key, int value) {
+    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, key, static_cast<uint8_t>(value));
+    nvs_commit(h);
+    nvs_close(h);
 }
 
 bool Settings::Step(Setting s, int delta) {
@@ -103,7 +134,8 @@ bool Settings::Step(Setting s, int delta) {
 
 ReaderLayout Settings::Layout() const {
     return {kSizes[Index(Setting::kFontSize)], kSpacings[Index(Setting::kLineSpacing)], kMargins[Index(Setting::kMargin)],
-            Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)]};
+            Index(Setting::kAlign) == 0, Index(Setting::kIndent) == 0, kGaps[Index(Setting::kParagraphGap)],
+            Index(Setting::kFontFamily)};
 }
 
 void Settings::Save(int i) {
@@ -143,7 +175,7 @@ FrontlightCct Settings::LightColor() const {
 }
 
 uint8_t Settings::LightLevel() const {
-    return kLevels[Index(Setting::kLightLevel)];
+    return light_level_ >= 0 ? light_level_ : kLevels[Index(Setting::kLightLevel)];
 }
 
 int Settings::CleanEvery() const {

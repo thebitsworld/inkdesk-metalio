@@ -42,7 +42,34 @@ constexpr int kMinusX = kPlusX - kValueW - kStepBoxW;
 
 // The three stepper rows and the three cycling buttons of the menu.
 constexpr Setting kStepRows[] = {Setting::kFontSize, Setting::kLineSpacing, Setting::kMargin};
-constexpr Setting kToggles[] = {Setting::kAlign, Setting::kIndent, Setting::kParagraphGap};
+constexpr Setting kToggles[] = {Setting::kAlign, Setting::kIndent, Setting::kParagraphGap, Setting::kFontFamily};
+constexpr int kToggleCount = 4;
+constexpr int kRowX = 24; // the rows of four buttons use more of the width
+// Bookmark ribbon at the top right of the page, and its touch zone.
+constexpr int kRibbonX = kW - 64, kRibbonW = 28, kRibbonH = 42;
+constexpr int kCornerW = 110, kCornerH = 100;
+// Bookmark button of the menu, right of the chapter row.
+constexpr int kMenuMarkX = kW - kChromeX - 44;
+
+// A ribbon hanging from y: a band with a notch cut at its foot.
+void DrawRibbon(int x, int y, int w, int h, bool filled) {
+    const int notch = w / 2;
+    for (int row = 0; row < h; ++row) {
+        const int cut = row > h - notch ? row - (h - notch) : 0; // notch depth on this row
+        if (filled) {
+            metalio_panel_fill_rect(x, y + row, notch - cut, 1, 0);
+            metalio_panel_fill_rect(x + notch + cut, y + row, w - notch - cut, 1, 0);
+        } else {
+            metalio_panel_fill_rect(x, y + row, 2, 1, 0);
+            metalio_panel_fill_rect(x + w - 2, y + row, 2, 1, 0);
+            if (cut > 0) {
+                metalio_panel_fill_rect(x + notch - cut, y + row, 2, 1, 0);
+                metalio_panel_fill_rect(x + notch + cut - 1, y + row, 2, 1, 0);
+            }
+        }
+    }
+    if (!filled) metalio_panel_fill_rect(x, y, w, 2, 0);
+}
 
 void Box(int x, int y, int w, int h, uint8_t gray) {
     metalio_panel_fill_rect(x, y, w, 2, gray);
@@ -78,7 +105,7 @@ ReaderView::ReaderView() : body_(ReaderFont(), HeadingFont()), ui_(UiFont()) {
 }
 
 void ReaderView::SetLayout(const ReaderLayout& layout) {
-    const ReaderFontSet& fonts = ReaderFonts(layout.font_size);
+    const ReaderFontSet& fonts = ReaderFonts(layout.family, layout.font_size);
     body_.SetFonts(fonts.regular, fonts.heading);
     body_.SetStyleFonts(fonts.italic, fonts.bold, fonts.bold_italic);
     const int line = fonts.regular->advanceY;
@@ -170,6 +197,9 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     }
     if (readable) {
         next = base + body_.DrawPage(text, start - base, box_, style_);
+        if (bookmarks_ != nullptr && bookmarks_->Has(start, std::max(next, start + 1))) {
+            DrawRibbon(kRibbonX, 0, kRibbonW, kRibbonH, true);
+        }
         if (index_ + 1 == starts_.size() && next < total) starts_.push_back(next);
         at_end_ = next >= total;
     } else {
@@ -177,6 +207,7 @@ void ReaderView::Show(metalio_refresh_t refresh) {
         at_end_ = true; // no next page to go to
     }
 
+    page_end_ = std::max(next, start + 1);
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
     if (selecting_) {
         // Action bar instead of the footer: one cell per button.
@@ -232,10 +263,14 @@ void ReaderView::DrawMenu(unsigned pct) {
     char right[16];
     snprintf(right, sizeof(right), "%u%%", pct);
     const int rw = ui_.MeasureLine(right);
-    ui_.DrawLine(right, kW - kChromeX - rw, kMenuChapterBase);
+    const bool marked = bookmarks_ != nullptr && bookmarks_->Has(Position(), page_end_);
+    if (bookmarks_ != nullptr && bookmarks_->Enabled()) {
+        DrawRibbon(kMenuMarkX + 8, kMenuChapterBase - 34, 26, 40, marked);
+    }
+    const int right_x = kMenuMarkX - 16 - rw;
+    ui_.DrawLine(right, right_x, kMenuChapterBase);
     const TocEntry* chapter = CurrentChapter();
-    const std::string title =
-        EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), kW - 2 * kChromeX - rw - 24);
+    const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), right_x - 24 - kChromeX);
     ui_.DrawLine(title.c_str(), kChromeX, kMenuChapterBase);
     constexpr int kTrackW = kW - 2 * kChromeX;
     metalio_panel_fill_rect(kChromeX, kMenuBarY - 2, kTrackW, 4, 10);
@@ -253,10 +288,10 @@ void ReaderView::DrawMenu(unsigned pct) {
     }
 
     // ‹ Chương | Mục lục | Chương ›
-    const char* nav[] = {"‹ Chương", "Mục lục", "Chương ›"};
-    const int cell = (kW - 2 * kChromeX) / 3;
-    for (int i = 0; i < 3; ++i) {
-        const int x = kChromeX + i * cell;
+    const char* nav[] = {"‹ Chương", "Mục lục", "Dấu trang", "Chương ›"};
+    const int cell = (kW - 2 * kRowX) / 4;
+    for (int i = 0; i < 4; ++i) {
+        const int x = kRowX + i * cell;
         Box(x + 4, kMenuNavTop + 6, cell - 8, kMenuRowH - 12, 6);
         const int w = ui_.MeasureLine(nav[i]);
         ui_.DrawLine(nav[i], x + (cell - w) / 2, kMenuNavTop + kMenuRowH / 2 + ui_.Ascender() / 2);
@@ -281,17 +316,36 @@ void ReaderView::DrawMenu(unsigned pct) {
     }
 
     // Three buttons that cycle: alignment, indent, paragraph spacing.
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kToggleCount; ++i) {
         const Setting s = kToggles[i];
-        const int x = kChromeX + i * cell;
+        const int x = kRowX + i * cell;
         Box(x + 4, kMenuToggleTop + 6, cell - 8, kMenuRowH + 20, 6);
         // Label small on top, value under it.
         const char* label = s == Setting::kAlign ? "Căn lề" : s == Setting::kIndent ? "Thụt dòng" : cfg.Label(s);
-        const std::string l = EllipsizeLine(ui_, label, cell - 24);
+        const std::string l = EllipsizeLine(ui_, label, cell - 4);
         ui_.DrawLine(l.c_str(), x + (cell - ui_.MeasureLine(l.c_str())) / 2, kMenuToggleTop + 46);
         const char* v = cfg.ValueText(s);
         ui_.DrawLine(v, x + (cell - ui_.MeasureLine(v)) / 2, kMenuToggleTop + 92);
     }
+}
+
+bool ReaderView::HitBookmarkCorner(int x, int y) {
+    return x >= kW - kCornerW && y < kCornerH;
+}
+
+void ReaderView::ToggleBookmark() {
+    if (bookmarks_ == nullptr || !bookmarks_->Enabled()) return;
+    bookmarks_->Toggle(Position(), page_end_);
+    const bool marked = bookmarks_->Has(Position(), page_end_);
+    ESP_LOGI(TAG, "bookmark %s at byte %u", marked ? "added" : "removed", static_cast<unsigned>(Position()));
+    if (menu_open_) {
+        Show(METALIO_REFRESH_GRAY);
+        return;
+    }
+    // Only the ribbon changes: redraw and refresh that corner.
+    metalio_panel_fill_rect(kRibbonX - 2, 0, kRibbonW + 4, kRibbonH + 2, 15);
+    if (marked) DrawRibbon(kRibbonX, 0, kRibbonW, kRibbonH, true);
+    metalio_panel_refresh_area(METALIO_REFRESH_GRAY, kRibbonX - 2, 0, kRibbonW + 4, kRibbonH + 2);
 }
 
 void ReaderView::OpenMenu() {
@@ -344,19 +398,23 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         Show(METALIO_REFRESH_GRAY);
         return MenuResult::Stay;
     }
-    const int cell = (kW - 2 * kChromeX) / 3;
-    const int col = std::min(2, std::max(0, (x - kChromeX) / cell));
+    if (y < kMenuBarY - kMenuBarTouch) { // the chapter row: its right end is the bookmark button
+        if (x >= kMenuMarkX - 24) ToggleBookmark();
+        return MenuResult::Stay;
+    }
+    const int cell = (kW - 2 * kRowX) / 4;
+    const int col = std::min(3, std::max(0, (x - kRowX) / cell));
     if (y >= kMenuNavTop && y < kMenuNavTop + kMenuRowH) {
-        if (col == 1) {
+        if (col == 1 || col == 2) {
             menu_open_ = false;
-            return MenuResult::OpenToc;
+            return col == 1 ? MenuResult::OpenToc : MenuResult::OpenBookmarks;
         }
         // Previous chapter: the start of this one, or of the one before when
         // already there; next: the first chapter after the page.
         const size_t pos = Position();
         const TocEntry* target = nullptr;
         for (const TocEntry& e : book_->Toc()) {
-            if (col == 2 && e.offset > pos && (target == nullptr || e.offset < target->offset)) target = &e;
+            if (col == 3 && e.offset > pos && (target == nullptr || e.offset < target->offset)) target = &e;
             if (col == 0 && e.offset < pos && (target == nullptr || e.offset > target->offset)) target = &e;
         }
         if (target == nullptr) return MenuResult::Stay;

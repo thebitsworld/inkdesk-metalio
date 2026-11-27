@@ -414,9 +414,8 @@ and table of contents (touch the middle of a page); USB drive mode
      `--note` takes UTF-8 symbols and walks the three layers.
    - To check on the device: is the bar easy to hit (y 724-796, x split in 3), does an update stay one refresh, are the
      words the right ones while typing without marks.
-11. Reader: layout settings, menu, touch gestures (28 November 2026; built
-   and host-rendered, **not flashed yet: COM9 was gone (device asleep or
-   unplugged); flash, then have the owner check. Start here next time.**)
+11. Reader: layout settings, menu, touch gestures (28 November 2026; flashed
+   as commit a9acaf2, owner to check; item 12 builds on it).
    References studied (in WSL `~/ref`, shallow clones): CrossInk
    (uxjulia/CrossInk), CrossPoint (crosspoint-reader/crosspoint-reader),
    its touch port crosspoint-reader-papers3, dpReader31 (docs only, closed
@@ -450,6 +449,29 @@ and table of contents (touch the middle of a page); USB drive mode
      left/right edge (dpReader), status bar choices, go to % keypad,
      bookmarks, a sans font (Lexend) for reading, per-book overrides
      (CrossInk), word/letter spacing, refresh-every setting in the menu.
+12. Edge light, bookmarks, sans font (28 November 2026; built and
+   host-rendered, **not flashed: COM9 gone again (standby after 5 min);
+   flash when the owner wakes the device, then have them check. Start here
+   next time.**)
+   - Light from the page edges (dpReader): a vertical drag starting within
+     48 px of the left edge sets brightness, of the right edge warmth
+     (`Frontlight::SetWarmth`, 0 cool .. 100 warm), 600 px for the full
+     range, live while the finger moves (`App::OnTouchMove` from the hold
+     loop), saved at lift (`Settings::SetLightLevel/SetLightWarmth`, NVS
+     "lightpct"/"warmth"; the settings screen's colour/level choices set
+     them again). Up from off switches the light on, down to 0 off; warmth
+     only with the light on. A tap at the edge still turns the page.
+   - Bookmarks (`main/bookmarks.cc`, `<cache>/<key>.bm`: offset, time, first
+     60 characters): a ribbon at the top right of a marked page; touch the
+     top right corner (110 x 100 px) or the ribbon button in the menu's
+     chapter row to toggle. The menu's nav row is now "‹ Chương | Mục lục |
+     Dấu trang | Chương ›"; the list reuses TocView (title/link/empty text
+     are parameters now; "Mục lục ›" goes to the contents).
+   - Font family: Bitter or Lexend Deca (12-20 pt, regular/italic/bold;
+     bold stands for bold italic; heading = bold of the next size), a fourth
+     cycle button in the menu. `make-reader-fonts.sh` takes FAMILY/PREFIX.
+     App 2.7 MB, 35 % free: further fonts should come from the SD card.
+   - Host: `--reader` steps also take `mark`.
 
 **Gotchas learned this session**
 - EPDiy and CrossInk both define `EpdGlyph`/`EpdFont`: app code must not

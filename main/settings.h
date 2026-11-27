@@ -22,6 +22,7 @@ enum class Setting : int {
     kAlign,
     kIndent,
     kParagraphGap,
+    kFontFamily,
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this
 };
@@ -34,6 +35,7 @@ struct ReaderLayout {
     bool justify;
     bool indent;       // first-line indent
     int paragraph_gap; // pixels after a paragraph
+    int family;        // 0 Bitter (serif), 1 Lexend Deca (sans)
     bool operator==(const ReaderLayout&) const = default;
 };
 
@@ -58,11 +60,22 @@ public:
     int64_t PowerOffAfterUs() const;
     FrontlightCct LightColor() const;
     uint8_t LightLevel() const;
+    /**
+     * Light as set by a swipe on the page's left (brightness) or right
+     * (warmth: 0 cool .. 100 warm) edge, 0-100, saved. Choosing "Màu đèn
+     * nền" or "Độ sáng đèn nền" on the settings screen sets them again.
+     */
+    void SetLightLevel(int percent);
+    int LightWarmth() const;
+    void SetLightWarmth(int percent);
     int CleanEvery() const; // 0: never
     ReaderLayout Layout() const;
 
 private:
     Settings();
     void Save(int i);
+    void SaveU8(const char* key, int value);
     int index_[static_cast<int>(Setting::kCount)];
+    int light_level_ = -1;  // -1: from the kLightLevel choice
+    int light_warmth_ = -1; // -1: from the kLightColor choice
 };

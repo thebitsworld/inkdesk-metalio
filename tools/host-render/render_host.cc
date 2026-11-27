@@ -17,6 +17,7 @@
 #include "metalio_bsp.h"
 #include "Utf8.h"
 #include "note_editor.h"
+#include "bookmarks.h"
 #include "reader_view.h"
 #include "text_page.h"
 #include "txt_book.h"
@@ -84,6 +85,9 @@ static std::string NoteTest(const std::string& quote, const char* keys, const st
 // --reader: ReaderView as on the device (menu, layout settings, jumps).
 static int ReaderTest(const TxtBook& book, const char* steps, const std::string& out) {
   ReaderView reader;
+  Bookmarks bookmarks;
+  bookmarks.Load(book.Path(), &book);
+  reader.SetBookmarks(&bookmarks);
   reader.Open(&book);
   reader.Show(METALIO_REFRESH_GRAY);
   int n = 0;
@@ -100,6 +104,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
     else if (step == "close") reader.CloseMenu();
     else if (step == "next") reader.Turn(1);
     else if (step == "prev") reader.Turn(-1);
+    else if (step == "mark") reader.ToggleBookmark();
     else if (sscanf(step.c_str(), "%d,%d", &x, &y) == 2) {
       const ReaderView::MenuResult r = reader.MenuTouch(x, y);
       if (r == ReaderView::MenuResult::OpenToc) fprintf(stderr, "READER: table of contents asked\n");
