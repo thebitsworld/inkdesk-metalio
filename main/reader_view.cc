@@ -1,5 +1,7 @@
 #include "reader_view.h"
 
+#include "ui.h"
+
 #include "battery_icon.h"
 #include "fonts.h"
 #include "sd_fonts.h"
@@ -30,14 +32,16 @@ constexpr int kChromeX = 40; // footer, menu and note box keep this margin whate
 
 // Reader menu sheet (y from kMenuTop to the bottom), rows top to bottom.
 constexpr int kW = METALIO_LOGICAL_W, kH = METALIO_LOGICAL_H;
-constexpr int kMenuTop = 560;
+constexpr int kMenuTop = 476; // one row higher for the text tone (darkness, contrast)
 constexpr int kMenuChapterBase = kMenuTop + 56;   // chapter title and percentage
 constexpr int kMenuBarY = kMenuTop + 104;         // progress track (touch it to jump)
 constexpr int kMenuBarTouch = 44;                 // touch band around the track
 constexpr int kMenuNavTop = kMenuTop + 150;       // "‹ Chương" | "Mục lục" | "Chương ›"
 constexpr int kMenuRowH = 84;
 constexpr int kMenuStepTop = kMenuNavTop + kMenuRowH + 12; // size, spacing, margin rows
-constexpr int kMenuToggleTop = kMenuStepTop + 3 * kMenuRowH + 8;
+constexpr int kMenuToneTop = kMenuStepTop + 3 * kMenuRowH;  // Độ đậm | Tương phản
+constexpr int kMenuToggleTop = kMenuToneTop + kMenuRowH + 8;
+constexpr int kToneBoxW = 50, kToneValueW = 42;              // the tone row's − value +
 constexpr int kStepBoxW = 92;                     // the − and + boxes
 constexpr int kPlusX = kW - kChromeX - kStepBoxW;
 constexpr int kValueW = 120;
@@ -45,8 +49,15 @@ constexpr int kMinusX = kPlusX - kValueW - kStepBoxW;
 
 // The three stepper rows and the three cycling buttons of the menu.
 constexpr Setting kStepRows[] = {Setting::kFontSize, Setting::kLineSpacing, Setting::kMargin};
-constexpr Setting kToggles[] = {Setting::kAlign, Setting::kIndent, Setting::kParagraphGap, Setting::kFontFamily};
-constexpr int kToggleCount = 4;
+constexpr Setting kToggles[] = {Setting::kAlign, Setting::kIndent, Setting::kParagraphGap, Setting::kFontFamily,
+                                Setting::kTextSmooth};
+constexpr int kToggleCount = 5;
+constexpr Setting kToneRow[] = {Setting::kTextDarkness, Setting::kTextContrast};
+
+// Where the tone row's half `i` has its − and + boxes.
+int ToneEnd(int i) { return i == 0 ? kW / 2 - 20 : kW - kChromeX; }
+int ToneMinusX(int i) { return ToneEnd(i) - 2 * kToneBoxW - kToneValueW; }
+int TonePlusX(int i) { return ToneEnd(i) - kToneBoxW; }
 constexpr int kRowX = 24; // the rows of four buttons use more of the width
 // Bookmark ribbon at the top right of the page, and its touch zone.
 constexpr int kRibbonX = kW - 64, kRibbonW = 28, kRibbonH = 42;
@@ -413,19 +424,33 @@ void ReaderView::DrawMenu(unsigned pct) {
         ui_.DrawLine(v, kMinusX + kStepBoxW + (kValueW - ui_.MeasureLine(v)) / 2, base);
     }
 
-    // Three buttons that cycle: alignment, indent, paragraph spacing.
+    // The text's tone: Độ đậm  − v +   |   Tương phản  − v +
+    for (int i = 0; i < 2; ++i) {
+        const Setting s = kToneRow[i];
+        const int top = kMenuToneTop;
+        const int mx = ToneMinusX(i), px = TonePlusX(i), cy = top + kMenuRowH / 2;
+        ui::Text(UiSize::kSmall, i == 0 ? "Độ đậm" : "Tương phản", i == 0 ? kChromeX : kW / 2 - 8, cy + 9);
+        const bool at_min = cfg.Index(s) == 0, at_max = cfg.Index(s) == cfg.Choices(s) - 1;
+        Box(mx, top + 12, kToneBoxW, kMenuRowH - 24, at_min ? 11 : 0);
+        Box(px, top + 12, kToneBoxW, kMenuRowH - 24, at_max ? 11 : 0);
+        metalio_panel_fill_rect(mx + kToneBoxW / 2 - 11, cy - 2, 22, 4, at_min ? 11 : 0);
+        metalio_panel_fill_rect(px + kToneBoxW / 2 - 11, cy - 2, 22, 4, at_max ? 11 : 0);
+        metalio_panel_fill_rect(px + kToneBoxW / 2 - 2, cy - 11, 4, 22, at_max ? 11 : 0);
+        ui::TextCenter(UiSize::kSmallBold, cfg.ValueText(s), mx + kToneBoxW + kToneValueW / 2, cy + 9);
+    }
+
+    // Five buttons that cycle: alignment, indent, paragraph spacing, font, smoothing.
+    const int tcell = (kW - 2 * kRowX) / kToggleCount;
     for (int i = 0; i < kToggleCount; ++i) {
         const Setting s = kToggles[i];
-        const int x = kRowX + i * cell;
-        Box(x + 4, kMenuToggleTop + 6, cell - 8, kMenuRowH + 20, 6);
+        const int x = kRowX + i * tcell;
+        Box(x + 4, kMenuToggleTop + 6, tcell - 8, kMenuRowH + 20, 6);
         // Label small on top, value under it.
-        const char* label = s == Setting::kAlign ? "Căn lề" : s == Setting::kIndent ? "Thụt dòng" : cfg.Label(s);
-        const std::string l = EllipsizeLine(ui_, label, cell - 4);
-        ui_.DrawLine(l.c_str(), x + (cell - ui_.MeasureLine(l.c_str())) / 2, kMenuToggleTop + 46);
-        const std::string v = s == Setting::kFontFamily && !cfg.FontName().empty()
-                                  ? EllipsizeLine(ui_, cfg.FontName(), cell - 12)
-                                  : std::string(cfg.ValueText(s));
-        ui_.DrawLine(v.c_str(), x + (cell - ui_.MeasureLine(v.c_str())) / 2, kMenuToggleTop + 92);
+        const char* label = s == Setting::kAlign ? "Căn lề" : s == Setting::kIndent ? "Thụt dòng"
+                          : s == Setting::kTextSmooth ? "Làm mịn" : cfg.Label(s);
+        ui::TextCenter(UiSize::kCaption, label, x + tcell / 2, kMenuToggleTop + 44, ui::kInk2, ui::kWhite, tcell - 10);
+        const std::string v = s == Setting::kFontFamily && !cfg.FontName().empty() ? cfg.FontName() : std::string(cfg.ValueText(s));
+        ui::TextCenter(UiSize::kSmallBold, v, x + tcell / 2, kMenuToggleTop + 90, ui::kBlack, ui::kWhite, tcell - 12);
     }
 }
 
@@ -621,11 +646,18 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         return MenuResult::Stay;
     }
     bool changed = false;
-    if (y >= kMenuStepTop && y < kMenuStepTop + 3 * kMenuRowH) {
+    const int tcell = (kW - 2 * kRowX) / kToggleCount;
+    const int tcol = std::min(kToggleCount - 1, std::max(0, (x - kRowX) / tcell));
+    if (y >= kMenuToneTop && y < kMenuToneTop + kMenuRowH) {
+        const int half = x < kW / 2 ? 0 : 1;
+        const Setting s = kToneRow[half];
+        if (x >= TonePlusX(half) - 10) changed = cfg.Step(s, +1);
+        else if (x >= ToneMinusX(half) - 16 && x < ToneMinusX(half) + kToneBoxW + 10) changed = cfg.Step(s, -1);
+    } else if (y >= kMenuStepTop && y < kMenuStepTop + 3 * kMenuRowH) {
         const Setting s = kStepRows[(y - kMenuStepTop) / kMenuRowH];
         if (x >= kPlusX - 16) changed = cfg.Step(s, +1);
         else if (x >= kMinusX - 24 && x < kMinusX + kStepBoxW + 8) changed = cfg.Step(s, -1);
-    } else if (y >= kMenuToggleTop && kToggles[col] == Setting::kFontFamily) {
+    } else if (y >= kMenuToggleTop && kToggles[tcol] == Setting::kFontFamily) {
         // Bitter -> Lexend -> each family on the card -> Bitter.
         const std::vector<std::string>& card = SdFonts::Get().Families();
         const auto at = std::find(card.begin(), card.end(), cfg.FontName());
@@ -643,11 +675,12 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         }
         changed = true;
     } else if (y >= kMenuToggleTop) {
-        cfg.Cycle(kToggles[col]);
+        cfg.Cycle(kToggles[tcol]);
         changed = true;
     }
     if (changed) {
         SetLayout(cfg.Layout());
+        body_.SetTone(cfg.TextDarkness(), cfg.TextContrast(), cfg.TextSmooth()); // the page shows it at once
         Show(METALIO_REFRESH_GRAY);
     }
     return MenuResult::Stay;

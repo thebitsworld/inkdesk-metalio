@@ -13,7 +13,6 @@ using namespace ui;
 namespace {
 
 constexpr int kHeight = 700;
-constexpr int kToneH = 196; // the book text section, over a book
 constexpr int kStep = 10; // % a −/+ press moves
 
 } // namespace
@@ -42,8 +41,7 @@ void QuickPanel::Slider(int y, const std::string& label, const std::string& valu
 
 void QuickPanel::Draw(const State& s) {
     state_ = s;
-    const int extra = s.reading ? kToneH : 0;
-    bottom_ = kHeight + extra;
+    bottom_ = kHeight;
     Fill({0, 0, kW, bottom_}, kWhite);
     // Time and the day.
     char time_text[16] = "--:--", day[64] = "";
@@ -78,27 +76,7 @@ void QuickPanel::Draw(const State& s) {
                         {Icon::kWifi, s.wifi_on ? "Wi-Fi bật" : "Wi-Fi", s.wifi_on},
                         {Icon::kUsb, "USB", false},
                         {Icon::kSleep, "Nghỉ", false}};
-    dark_step_ = contrast_step_ = smooth_row_ = {};
-    if (s.reading) {
-        const int y = 440;
-        Text(UiSize::kCaption, "CHỮ TRONG SÁCH", kPad, y + 18, kInk2);
-        const int half = (kW - 2 * kPad - 24) / 2;
-        auto signed_text = [](int v) {
-            char b[8];
-            snprintf(b, sizeof(b), v > 0 ? "+%d" : (v < 0 ? "−%d" : "%d"), v < 0 ? -v : v);
-            return std::string(b);
-        };
-        Text(UiSize::kSmall, "Độ đậm", kPad, y + 58);
-        dark_step_ = {kPad, y + 70, half, 60};
-        Stepper(dark_step_, signed_text(s.darkness));
-        Text(UiSize::kSmall, "Tương phản", kPad + half + 24, y + 58);
-        contrast_step_ = {kPad + half + 24, y + 70, half, 60};
-        Stepper(contrast_step_, signed_text(s.contrast));
-        smooth_row_ = {kPad, y + 140, kW - 2 * kPad, 52};
-        Text(UiSize::kSmall, "Làm mịn chữ", kPad, smooth_row_.CenterY() + 9);
-        Toggle(smooth_row_.Right() - 76, smooth_row_.CenterY() - 20, s.smooth);
-    }
-    const int gap = 14, tw = (kW - 2 * kPad - 3 * gap) / 4, ty = 452 + extra, th = 132;
+    const int gap = 14, tw = (kW - 2 * kPad - 3 * gap) / 4, ty = 452, th = 132;
     for (int i = 0; i < 4; ++i) {
         const Rect r{kPad + i * (tw + gap), ty, tw, th};
         tiles_[i] = r;
@@ -114,11 +92,6 @@ void QuickPanel::Draw(const State& s) {
     if (s.wifi_on && !s.wifi_note.empty()) Text(UiSize::kCaption, s.wifi_note, kPad, ty + th + 34, kInk2, kWhite, kW - 2 * kPad);
     RoundFill({kW / 2 - 45, bottom_ - 34, 90, 8}, 4, kInk3);
     HLine(0, bottom_ - 3, kW, 3, kBlack);
-}
-
-void QuickPanel::ShowOverPage(const State& s) {
-    Draw(s);
-    metalio_panel_refresh(METALIO_REFRESH_GRAY);
 }
 
 void QuickPanel::Show(const State& s) {
@@ -155,15 +128,6 @@ QuickPanel::Event QuickPanel::Touch(int x, int y, Gesture g) {
         value_ = std::clamp(state_.warmth + (warm_more_.Hit(x, y, 8) ? kStep : -kStep), 0, 100);
         return Event::kWarmth;
     }
-    if (const int d = HitStepper(dark_step_, x, y); d != 0) {
-        value_ = std::clamp(state_.darkness + d, -5, 5);
-        return value_ == state_.darkness ? Event::kNone : Event::kDarkness;
-    }
-    if (const int d = HitStepper(contrast_step_, x, y); d != 0) {
-        value_ = std::clamp(state_.contrast + d, -5, 5);
-        return value_ == state_.contrast ? Event::kNone : Event::kContrast;
-    }
-    if (smooth_row_.Hit(x, y, 6)) return Event::kSmooth;
     static const Event kTiles[4] = {Event::kLight, Event::kWifi, Event::kUsb, Event::kSleep};
     for (int i = 0; i < 4; ++i) {
         if (tiles_[i].Hit(x, y, 6)) return kTiles[i];

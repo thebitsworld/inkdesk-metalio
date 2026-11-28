@@ -89,8 +89,9 @@ gray edges). `TextPage::SetTone` maps each 2-bit glyph coverage to a gray:
 contrast steepens the edges around half ink, darkness moves them (and at
 the light end lightens the strokes); from +3 the strokes also get a pixel
 wider (faux bold, same spacing), since two edge grays alone change little at
-this resolution. Over a book, the quick panel has the three as well and
-draws the page again under itself with each change. Book text only; the interface keeps
+this resolution. The reading menu (swipe up or tap the middle of the page)
+has them too: a row "Độ đậm" / "Tương phản" −/+ and "Làm mịn" among its
+buttons; the page above it is drawn again with each change. Book text only; the interface keeps
 the fonts' own tone.
 
 ## Controls by number of choices (Settings)

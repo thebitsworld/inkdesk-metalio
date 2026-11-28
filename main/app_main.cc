@@ -2313,10 +2313,6 @@ private:
         Wifi& w = Wifi::Get();
         s.wifi_on = w.Connected();
         s.wifi_note = w.Connected() ? w.SavedSsid() + " · " + w.Ip() : "";
-        s.reading = quick_under_ == Mode::Reader;
-        s.darkness = cfg.TextDarkness();
-        s.contrast = cfg.TextContrast();
-        s.smooth = cfg.TextSmooth();
         return s;
     }
 
@@ -2335,18 +2331,7 @@ private:
     void OnQuickTouch(const metalio_touch_point_t& p, Gesture g) {
         Settings& cfg = Settings::Get();
         Frontlight& fl = Frontlight::GetInstance();
-        const QuickPanel::Event ev = quick_.Touch(p.start_x, p.start_y, g);
-        if (ev == QuickPanel::Event::kDarkness || ev == QuickPanel::Event::kContrast || ev == QuickPanel::Event::kSmooth) {
-            // The book's text tone: the page drawn again under the panel, one refresh for both.
-            if (ev == QuickPanel::Event::kDarkness) cfg.Set(Setting::kTextDarkness, quick_.Value() + 5);
-            else if (ev == QuickPanel::Event::kContrast) cfg.Set(Setting::kTextContrast, quick_.Value() + 5);
-            else cfg.Set(Setting::kTextSmooth, cfg.TextSmooth() ? 1 : 0);
-            Apply(Setting::kTextDarkness);
-            reader_.Show(METALIO_REFRESH_GRAY, false);
-            quick_.ShowOverPage(QuickState());
-            return;
-        }
-        switch (ev) {
+        switch (quick_.Touch(p.start_x, p.start_y, g)) {
         case QuickPanel::Event::kNone:
             return;
         case QuickPanel::Event::kClose:
@@ -2399,10 +2384,6 @@ private:
             mode_ = quick_under_;
             Standby();
             return;
-        case QuickPanel::Event::kDarkness:
-        case QuickPanel::Event::kContrast:
-        case QuickPanel::Event::kSmooth:
-            return; // handled above
         }
         quick_.Update(QuickState());
     }
