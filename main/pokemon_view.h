@@ -26,8 +26,11 @@ public:
     };
 
     // ---- Choosing the first companion ----
-    /** Step 1: four cards, `selected` (0..3, -1 none) framed; `full` for a clean refresh. */
-    void ShowChoose(int selected, bool full = true);
+    /**
+     * Step 1: four cards, `selected` (0..3, -1 none) framed; `full` for a clean refresh. `import_offer`:
+     * a save file waits on the card, and a "Nhận save" link (kOption 0) is shown.
+     */
+    void ShowChoose(int selected, bool full = true, bool import_offer = false);
     /** Step 2: Đực / Cái (options 0 / 1) for `species`. */
     void ShowGender(uint16_t species);
     /** Step 3: "Đặt biệt danh" / "Dùng tên loài" (options 0 / 1). */
@@ -64,11 +67,13 @@ public:
         uint16_t hp = 0, max_hp = 0;
         std::string status;
         uint16_t stats[5] = {}; // HP, attack, defense, special, speed
+        uint8_t iv[5] = {};     // the same order
         struct Move {
             std::string name, type;
             int pp = 0, max_pp = 0;
         };
         std::vector<Move> moves;
+        std::vector<std::string> notes; // short lines under the moves (where it was met, how it evolves)
         std::vector<std::string> buttons; // kOption 0..n-1
         bool leader = false;
     };

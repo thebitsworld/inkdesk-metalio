@@ -699,13 +699,13 @@ void PokemonBattle::OpponentTurnAfter(const std::string& line) {
     AfterOpponentOnlyTurn(r);
 }
 
-bool PokemonBattle::UseMedicine(uint8_t item_id, int target) {
+bool PokemonBattle::UseMedicine(uint8_t item_id, int target, int move_slot) {
     if (end_ != End::None || must_switch_ || Locked() || slot_ < 0 || target < 0 || target >= snap_.partyCount) return false;
     SavePlayer();
     const bool active = target == slot_;
     const PokemonRecord who = snap_.party[target];
     // `active`: a confusion on the fighter is live and may be cured; anywhere else it is stale.
-    if (game_.useConsumableAndConsumeItem(who.recordId, item_id, ConsumableUse{-1, active}) != UseConsumableOutcome::Applied) {
+    if (game_.useConsumableAndConsumeItem(who.recordId, item_id, ConsumableUse{move_slot, active}) != UseConsumableOutcome::Applied) {
         return false;
     }
     Refresh();

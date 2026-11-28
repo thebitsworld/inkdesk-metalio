@@ -89,8 +89,11 @@ public:
     }
     /** Send out party member `slot`; voluntary switches cost the turn. */
     bool Switch(int slot);
-    /** Use a medicine on party member `target` (the one fighting or another); costs the turn. */
-    bool UseMedicine(uint8_t item_id, int target);
+    /**
+     * Use a medicine on party member `target` (the one fighting or another); costs the turn.
+     * `move_slot`: the move an Ether fills (-1 for every other item).
+     */
+    bool UseMedicine(uint8_t item_id, int target, int move_slot = -1);
     /** Use an X Attack, Guard Spec. ... on the fighter; costs the turn. */
     bool UseBoost(uint8_t item_id);
 

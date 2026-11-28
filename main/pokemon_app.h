@@ -47,9 +47,10 @@ public:
     struct Prefs {
         bool home = false;    // the companion on the Hôm nay tab (in place of the word card)
         bool effects = true;  // move effects in battles
+        int box_order = 0;    // the PC box's order: 0 catch date, 1 Pokédex number, 2 name (pokemon::PcOrder)
     };
     static Prefs LoadPrefs();
-    static void SavePrefs(const Prefs& p);
+    static bool SavePrefs(const Prefs& p); // false: the card could not be written
 
     // What the Hôm nay tab shows of the game (show false: nothing).
     struct HomeInfo {
@@ -84,10 +85,17 @@ private:
         Card, Hof, Reset1, Reset2,       // trainer card, Hall of Fame, resetting the save
         Settings, ImportAsk,             // settings, replacing the save with a file from the card
         Battle, BattleEnd,
+        PartyMove,                       // a new place in the party for the Pokémon in the summary
     };
-    enum class BattleMenu { Main, Moves, Balls, Switch, Bag, Target }; // Target: who gets the medicine
+    // Target: who gets the medicine; Slot: which of its moves an Ether fills.
+    enum class BattleMenu { Main, Moves, Balls, Switch, Bag, Target, Slot };
 
     // ---- Screens ----
+    void ShowChoose(); // the first companion, offering a save from the card when one waits there
+    void ShowNext();   // after an event or a battle: the items received, the next event, or the main screen
+    void ShowPartyMove();
+    void AskImport(bool from_choose); // replace (or, before any starter, receive) the save from the card's file
+    void BattleMedicine(int target); // the battle bag's medicine for party member `target` (asks the move for an Ether)
     void ShowHub();
     void ShowParty();
     void ShowSummary();
@@ -101,6 +109,7 @@ private:
     void ShowEvent();
     void ShowMoveLearn();
     void Show(const std::string& title, const std::string& text, Screen next); // a message, then `next`
+    void AfterMessage(); // the message is closed: on to `message_next_`
     void ShowBattle(bool full = false);
     void ShowBattleEnd();
     void ShowNotice();
@@ -168,5 +177,7 @@ private:
     std::vector<uint8_t> bag_items_;       // the items listed in the bag / offered in a battle
     bool clear_received_ = false;          // the message on screen lists items to clear on OK
     uint8_t battle_item_ = 0;              // the medicine being used in a battle
+    int battle_target_ = 0;                // the party member it goes to
+    bool import_from_choose_ = false;      // the save import was asked from the first-companion screen
     Prefs prefs_{};
 };

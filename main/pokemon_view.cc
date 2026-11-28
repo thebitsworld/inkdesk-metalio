@@ -145,7 +145,7 @@ const char* PokemonView::GenderName(pokemon::Gender g) {
 
 // ---- Step 1: the four cards -----------------------------------------------------
 
-void PokemonView::ShowChoose(int selected, bool full) {
+void PokemonView::ShowChoose(int selected, bool full, bool import_offer) {
     has_cards_ = true;
     has_back_ = true;
     option_count_ = 0;
@@ -184,6 +184,13 @@ void PokemonView::ShowChoose(int selected, bool full) {
         if (!evo.empty()) TextCenter(UiSize::kBody, evo, kW / 2, grid_bottom + 44, kInk2);
     }
 
+    if (import_offer) { // a save from another reader waits at the card's root
+        const Rect r{kPad, kH - 214, kW - 2 * kPad, 74};
+        options_[0] = r;
+        option_count_ = 1;
+        RoundFrame(r, 37, 2, kInk2);
+        TextMiddle(UiSize::kBodyBold, "Nhận save từ máy khác", r, true, kInk2);
+    }
     confirm_ = {kPad, kH - 120, kW - 2 * kPad, 88};
     if (selected >= 0) {
         const pokemon::SpeciesData* s = pokemon::speciesData(kStarters[selected]);
@@ -386,8 +393,9 @@ void PokemonView::ShowSummary(const Summary& sm) {
         const int cx = kPad + i * cell + cell / 2;
         TextCenter(UiSize::kCaption, kStatNames[i], cx, y + 16, kInk3, kWhite, cell - 4);
         TextCenter(UiSize::kLargeBold, std::to_string(sm.stats[i]), cx, y + 56, kBlack);
+        TextCenter(UiSize::kCaption, "IV " + std::to_string(sm.iv[i]), cx, y + 84, kInk3, kWhite, cell - 4);
     }
-    y += 76;
+    y += 100;
     HLine(kPad, y, kW - 2 * kPad);
     y += 8;
     for (const Summary::Move& m : sm.moves) {
@@ -397,7 +405,10 @@ void PokemonView::ShowSummary(const Summary& sm) {
         HLine(kPad, y + 60, kW - 2 * kPad);
         y += 62;
     }
-    if (sm.moves.empty()) Text(UiSize::kSmall, "Chưa biết chiêu nào.", kPad + 8, y + 36, kInk3);
+    if (sm.moves.empty()) {
+        Text(UiSize::kSmall, "Chưa biết chiêu nào.", kPad + 8, y + 36, kInk3);
+        y += 62;
+    }
 
     // Buttons, two to a row, at the bottom.
     option_count_ = static_cast<int>(std::min<size_t>(sm.buttons.size(), 8));
@@ -405,6 +416,14 @@ void PokemonView::ShowSummary(const Summary& sm) {
     constexpr int kBtnH = 78, kGap = 12;
     const int w = (kW - 2 * kPad - kGap) / 2;
     int by = kH - 20 - rows_n * (kBtnH + kGap) + kGap;
+
+    // The notes, as many as fit over the buttons.
+    int ny = y + 8 + Ascender(UiSize::kSmall);
+    for (const std::string& note : sm.notes) {
+        if (ny + 8 > by) break;
+        Text(UiSize::kSmall, note, kPad + 8, ny, kInk2, kWhite, kW - 2 * kPad - 16);
+        ny += LineHeight(UiSize::kSmall) + 2;
+    }
     for (int i = 0; i < option_count_; ++i) {
         const bool last_odd = i == option_count_ - 1 && option_count_ % 2 == 1;
         const Rect r{kPad + (last_odd ? 0 : (i % 2) * (w + kGap)), by + (i / 2) * (kBtnH + kGap), last_odd ? kW - 2 * kPad : w, kBtnH};

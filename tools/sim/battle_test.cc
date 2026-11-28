@@ -194,6 +194,29 @@ int main(int argc, char** argv) {
         CHECK(won >= 1);
     }
 
+    // 6b. An Ether in a battle fills the move it is given (when reading has brought one).
+    {
+        constexpr uint8_t kEther = 25;
+        PokemonSnapshot s;
+        Game().loadSnapshot(s);
+        const size_t bag = kEther - EVOLUTION_ITEM_COUNT - 1;
+        if (bag < s.state.bagCounts.size() && s.state.bagCounts[bag] > 0 && WaitForEvent(PendingEventKind::Encounter)) {
+            Heal();
+            PokemonBattle b;
+            CHECK(b.StartWild(Front()));
+            b.Fight(0);
+            if (b.end() == PokemonBattle::End::None && !b.must_switch() && !b.Locked()) {
+                const uint8_t before = b.player().moves[0].currentPp;
+                CHECK(b.UseMedicine(kEther, b.party_slot(), 0));
+                std::printf("ether: slot 0 pp %u -> %u\n", before, b.player().moves[0].currentPp);
+                CHECK(b.player().moves[0].currentPp > before || b.end() != PokemonBattle::End::None);
+            }
+            if (b.end() == PokemonBattle::End::None) { uint32_t c = 0; Game().resolveEncounter(EncounterChoice::Pass, c); }
+        } else {
+            std::printf("ether: none in the bag (ok)\n");
+        }
+    }
+
     // 7. Every move out of PP: a 0-PP slot does nothing, only the Struggle sentinel (what ForcedSlot
     //    returns then) attacks. This is why FIGHT must not pass the 0-PP slot.
     {
@@ -219,6 +242,11 @@ int main(int argc, char** argv) {
         std::printf("struggle: event=%d, opponent hp %u -> %u\n", (int)struggle.player.event, before, o.currentHp);
         CHECK(struggle.player.event != BattleLogEvent::MoveHadNoPp);
     }
+
+    // The save as one file, for UI runs that need more than a starter (tools/sim: import it on the first screen).
+    uint32_t bytes = 0;
+    CHECK(exportSaveBundle("/pokemon-save.bin", bytes));
+    std::printf("exported %u bytes to %s/pokemon-save.bin\n", bytes, root.c_str());
 
     std::printf("pokemon_battle host test OK\n");
     return 0;
