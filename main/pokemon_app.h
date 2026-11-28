@@ -61,6 +61,10 @@ public:
     };
     static HomeInfo Home(bool sd_ok);
 
+    /** For tests (the simulator's monkey): which screen is up, and whether a battle is on. */
+    int ScreenIndex() const { return static_cast<int>(screen_); }
+    bool InBattle() const { return battle_ != nullptr; }
+
     /** The row's note in Thêm: the companion's level, or an invitation. */
     static std::string ExploreNote(bool sd_ok);
     /** Something is waiting (an encounter, a trainer, an item, an evolution): a mark on the Thêm row. */

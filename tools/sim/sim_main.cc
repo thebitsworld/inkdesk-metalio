@@ -17,6 +17,7 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -309,6 +310,45 @@ public:
         }
     }
 
+    // Script `monkey N`: N random actions (taps all over, swipes, BOOT, reading, the keyboard), to
+    // shake out crashes and dead ends. The same --seed gives the same run.
+    void Monkey(int steps, unsigned seed) {
+        std::mt19937 rng(seed);
+        int seen[64] = {};
+        int stuck = 0;
+        auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+        for (int i = 0; i < steps; ++i) {
+            if (mode_ == Mode::Typing) { // finish the keyboard one way or the other
+                FinishTyping(pick(2) == 0, pick(3) == 0 ? "" : "Monkey");
+                continue;
+            }
+            const int r = pick(100);
+            // Half of the taps land in the lower half, where the buttons of prompts and battles are.
+            if (r < 72) Touch(pick(684), pick(2) ? 700 + pick(516) : pick(1216), Gesture::kTap);
+            else if (r < 80) Back();
+            else if (r < 85) Touch(342, 600, pick(2) ? Gesture::kSwipeLeft : Gesture::kSwipeRight);
+            else if (r < 89) CreditMinutes(30);
+            else if (r < 93) Turn(1 + pick(5));
+            else if (r < 96) ShowToday();
+            else if (r < 99) ShowExplore();
+            else if (mode_ == Mode::Pokemon) Back();
+            Tick();
+            if (mode_ == Mode::Pokemon && app_.ScreenIndex() < 64) ++seen[app_.ScreenIndex()];
+            // Every so often: BOOT must lead out of the game (a battle is left with Run, not BOOT).
+            if (i % 250 == 249 && mode_ == Mode::Pokemon && !app_.InBattle()) {
+                const int from = app_.ScreenIndex();
+                for (int k = 0; k < 15 && mode_ == Mode::Pokemon; ++k) Back();
+                if (mode_ == Mode::Pokemon && mode_ != Mode::Typing) {
+                    std::fprintf(stderr, "MONKEY STUCK: BOOT x15 from screen %d stays in screen %d\n", from, app_.ScreenIndex());
+                    ++stuck;
+                }
+            }
+        }
+        std::fprintf(stderr, "MONKEY screens:");
+        for (int k = 0; k < 64; ++k) if (seen[k]) std::fprintf(stderr, " %d:%d", k, seen[k]);
+        std::fprintf(stderr, "\nMONKEY stuck: %d\n", stuck);
+    }
+
     Mode mode() const { return mode_; }
 
 private:
@@ -330,6 +370,7 @@ private:
 // ---- Script steps and the event loop -------------------------------------------------------
 
 std::string g_shots = "/tmp/inkdesk-sim";
+static unsigned g_seed = 1;
 
 static bool RunStep(Sim& sim, const std::string& step) {
     std::istringstream in(step);
@@ -364,6 +405,9 @@ static bool RunStep(Sim& sim, const std::string& step) {
     } else if (cmd == "time") {
         in >> a;
         sim.AdvanceClock(a);
+    } else if (cmd == "monkey") {
+        in >> a;
+        sim.Monkey(a, g_seed);
     } else if (cmd == "fxshots") {
         g_fx_shots = true;
     } else if (cmd == "today") {
@@ -416,6 +460,7 @@ int main(int argc, char** argv) {
         else if (a == "--eink") g_eink = true;
     }
     std::srand(seed);
+    g_seed = seed;
     pokemon::initPokemonStorage(METALIO_SD_MOUNT);
     metalio_panel_clear();
 

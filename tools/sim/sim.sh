@@ -23,7 +23,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 mkdir -p "$SD/books" "$SD/.inkdesk/cache" "$SHOTS"
 OUT=$SD/.inkdesk
-CACHE=$HOME/.cache/inkdesk-sim
+# SIM_FLAGS (e.g. "-fsanitize=address,undefined -g") builds a separate copy with them.
+CACHE=$HOME/.cache/inkdesk-sim${SIM_FLAGS:+-san}
 BUILD=$CACHE/gen
 OBJ=$CACHE/obj
 PREV=$(mktemp -d)
@@ -165,7 +166,7 @@ CXXSRCS=(
 )
 CSRCS=("$CT/uzlib/tinflate.c" "$CT/uzlib/uzlib_checksums.c")
 PRE=("$BUILD/hyph.o" "$BUILD/vendor_decoders.o" "$BUILD/qrcodegen.o")
-FLAGS="-std=gnu++20 -O1 -w -MMD -MP -I$R/components/pokemon_core/src -I$BUILD/gen -DCROSSINK_ENABLE_POKEMON=1 -DPOKEMON_SERVICE_HOST_TEST=1 \
+FLAGS="-std=gnu++20 -O1 -w -MMD -MP ${SIM_FLAGS:-} -I$R/components/pokemon_core/src -I$BUILD/gen -DCROSSINK_ENABLE_POKEMON=1 -DPOKEMON_SERVICE_HOST_TEST=1 \
   -I$R/components/pokemon_store/src -I$R/components/pokemon_store/include -I$SDLROOT/usr/include/SDL2 -I$SDLROOT/usr/include/x86_64-linux-gnu \
   -I$BUILD/inc -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main \
   -I$R/components/stb_truetype -I$DK -I$R/components/qrcodegen -I$ID/include -I$ID/src \
@@ -186,7 +187,7 @@ MK=$CACHE/Makefile
     OBJS="$OBJS $o"
     printf '%s: %s\n\tgcc -O1 -w -I%s -c $< -o $@\n' "$o" "$s" "$CT/uzlib"
   done
-  printf '%s: %s %s\n\tg++ $^ -l:libSDL2-2.0.so.0 -lm -o $@\n' "$CACHE/sim" "$OBJS" "${PRE[*]}"
+  printf '%s: %s %s\n\tg++ $^ %s -l:libSDL2-2.0.so.0 -lm -o $@\n' "$CACHE/sim" "$OBJS" "${PRE[*]}" "${SIM_FLAGS:-}"
 } > "$MK"
 make -s -j"$(nproc)" -f "$MK"
 

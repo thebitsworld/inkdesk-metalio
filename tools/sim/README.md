@@ -69,3 +69,17 @@ random numbers each run), `--sd DIR`, `--book FILE`, `--shots DIR`.
 | `type TEXT` / `cancel` | finish the on-screen keyboard with TEXT, or cancel it |
 
 Example: `bash tools/sim/sim.sh --seed 7 --script "explore; tap 300,1040; shot choose"`
+
+## Shaking out bugs
+
+`monkey N` (script step) does N random actions: taps (half of them in the lower
+half, where buttons are), swipes, BOOT, reading minutes, page turns, tab
+changes, and finishes the keyboard when it is up. It reports how often each
+Pokémon screen came up and checks every 250 actions that BOOT leads out of the
+game (outside a battle, which is left with Run). `tools/sim/monkey.sh` runs it
+under AddressSanitizer and UBSan (`SIM_FLAGS`, built in a separate cache) on
+several seeds, each from a fresh card with a starter and some reading:
+
+```bash
+STEPS=4000 SEEDS="1 2 3 4" bash tools/sim/monkey.sh
+```
