@@ -276,6 +276,12 @@ $("install").addEventListener("click", () => run("Đang cài", async () => {
     files.push({ data: firmware["partition-table.bin"], address: ADDR.table });
     files.push({ data: blank, address: ADDR.nvs });
   }
+  if (!full) {
+    // An update keeps NVS: the bootloader (it rolls back an update that did not start) and the initial
+    // otadata go with the app, so the app written to ota_0 boots even after an update without the cable.
+    files.push({ data: firmware["bootloader.bin"], address: ADDR.bootloader });
+    files.push({ data: firmware["ota_data_initial.bin"], address: ADDR.otadata });
+  }
   files.push({ data: app, address: ADDR.app });
   await writeAndReset(files, full ? { mode: "dio", freq: "80m", size: "16MB" } : {});
   state(full ? "Đã cài inkdesk. Máy đang khởi động lại." : "Đã cập nhật inkdesk. Máy đang khởi động lại.", "ok");

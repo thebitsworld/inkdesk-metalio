@@ -33,12 +33,13 @@ public:
         kDeskAgent, // type the PC agent's address
         kDeskOpen,  // show Desk now
         kHaptic,    // the key tick's strength changed
+        kUpdate,    // the firmware update screen
         kTouchHaptic, // the touch tick's strength changed
     };
 
     /** States shown on the first level (the app knows them). */
     struct Status {
-        std::string wifi, sync, opds, clock, desk_city, desk_agent;
+        std::string wifi, sync, opds, clock, desk_city, desk_agent, version;
     };
     void SetStatus(const Status& s) { status_ = s; }
     /** VCOM read from the unit (mV) or 0: the black depth is then fixed. */

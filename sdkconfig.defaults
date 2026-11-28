@@ -45,3 +45,6 @@ CONFIG_TINYUSB_MSC_BUFSIZE=8192
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+
+# Updates without the cable: a new image stays only once it ran properly (main/updater.h).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

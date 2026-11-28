@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 #include <dirent.h>
 #include <mutex>
 #include <sys/stat.h>
@@ -56,7 +57,7 @@ bool IsBookName(const std::string& name) {
         return lower.size() > n && lower.compare(lower.size() - n, n, e) == 0;
     };
     return ends(".epub") || ends(".txt") || ends(".cpfont") || ends(".ttf") || ends(".otf") || ends(".ifo") ||
-           ends(".idx") || ends(".dict") || ends(".dz");
+           ends(".idx") || ends(".dict") || ends(".dz") || ends(".bin");
 }
 
 // Fonts and dictionaries go to their own folders; books to /sd/books.
@@ -81,9 +82,9 @@ h1{font-size:22px}.box{border:2px dashed #888;border-radius:8px;padding:24px;tex
 button{font-size:16px;padding:8px 16px;margin-top:12px}li{margin:6px 0}
 .del{margin-left:8px;font-size:13px;padding:2px 8px}#log{white-space:pre-line;color:#333}</style></head>
 <body><h1>Gửi sách vào inkdesk</h1>
-<div class="box"><input type="file" id="f" multiple accept=".epub,.txt,.cpfont,.ttf,.otf,.ifo,.idx,.dict,.dz">
+<div class="box"><input type="file" id="f" multiple accept=".epub,.txt,.cpfont,.ttf,.otf,.ifo,.idx,.dict,.dz,.bin">
 <br><button onclick="send()">Gửi</button><p id="log"></p></div>
-<p>Sách .epub, .txt vào thư mục books; phông .cpfont vào fonts; từ điển StarDict vào dict.</p>
+<p>Sách .epub, .txt vào thư mục books; phông .cpfont vào fonts; từ điển StarDict vào dict; firmware .bin thành inkdesk-update.bin (Cài đặt › Cập nhật phần mềm).</p>
 <h2>Sách trên máy</h2><ul id="books"></ul>
 <script>
 async function send(){const files=document.getElementById('f').files,log=document.getElementById('log');
@@ -139,7 +140,10 @@ esp_err_t PutUpload(httpd_req_t* req) {
     if (name.empty() || !IsBookName(name)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "not a book");
     const std::string dir = FolderFor(name);
     mkdir(dir.c_str(), 0775);
-    const std::string path = dir + "/" + name, tmp = path + ".part";
+    // A firmware (.bin) becomes the update file at the card's root (Settings › Cập nhật phần mềm).
+    const bool firmware = name.size() > 4 && strcasecmp(name.c_str() + name.size() - 4, ".bin") == 0;
+    const std::string path = firmware ? std::string(METALIO_SD_MOUNT) + "/inkdesk-update.bin" : dir + "/" + name;
+    const std::string tmp = path + ".part";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (f == nullptr) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
     static char buf[16 * 1024];

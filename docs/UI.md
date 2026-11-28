@@ -114,3 +114,16 @@ A change redraws only its row (GL16 partial refresh).
 - Host preview: `bash tools/host-render/render.sh <book> <outdir> --reader "<steps>"`
   with steps `home`, `library`, `libhold`, `liblist`, `explore`, `settings`,
   `stap x,y`, `sswipe`, `sback`, `quick`, `uikit`.
+
+## Firmware update (Cài đặt › Cập nhật phần mềm, `updater`)
+
+As Tenor Reader: the image goes to the OTA slot not running, is checked
+(ESP image, SHA-256, chip, project "inkdesk") and boots once; it is kept
+when that boot drew its first screen, read the card, has touch and ran 15 s,
+else the bootloader goes back (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) and
+the device says so once. Refused under 30% battery without the charger.
+Sources: "/sd/inkdesk-update.bin" (copied over USB, or any .bin sent on
+the Wi-Fi page), or an address typed on the device (downloaded to that
+file). The cable (`flash.ps1`, the web installer's update) now writes the
+bootloader and the initial otadata with the app, NVS kept, so the app in
+ota_0 boots even after an update without the cable.

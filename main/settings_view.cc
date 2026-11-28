@@ -36,6 +36,7 @@ const Entry kEntries[] = {
     {nullptr, "Thư viện mạng", -1, SettingsView::Event::kOpds},
     {nullptr, "Ngày giờ", -1, SettingsView::Event::kClock},
     {nullptr, "Desk", 6, SettingsView::Event::kNone},
+    {nullptr, "Cập nhật phần mềm", -1, SettingsView::Event::kUpdate},
 };
 constexpr int kEntryCount = sizeof(kEntries) / sizeof(kEntries[0]);
 
@@ -203,6 +204,7 @@ void SettingsView::DrawTop() {
             case Event::kSync: value = status_.sync; break;
             case Event::kOpds: value = status_.opds; break;
             case Event::kClock: value = status_.clock; break;
+            case Event::kUpdate: value = status_.version; break;
             default: break;
             }
         }

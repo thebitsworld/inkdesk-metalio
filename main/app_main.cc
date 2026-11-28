@@ -59,6 +59,7 @@
 #include "home_view.h"
 #include "quick_panel.h"
 #include "safe_file.h"
+#include "updater.h"
 #include "desk_service.h"
 #include "desk_view.h"
 #include "key_map.h"
@@ -74,6 +75,7 @@
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -96,6 +98,7 @@ enum class Mode {
     LibHold,    // the sheet of a held book over the library
     Quick,      // the quick panel over another screen (quick_under_)
     Desk,       // Desk's pages (clock, month, PC, Pomodoro)
+    Update,     // firmware update (Settings › Cập nhật phần mềm)
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -248,7 +251,7 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl };
     void Start() {
         Settings::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
@@ -256,6 +259,10 @@ public:
         if (KeyMap::Get().Haptic() > 0) MetalioVibe_SetIntensity(static_cast<uint8_t>(KeyMap::Get().Haptic()));
         KoSync::Get().Load();
         DeskService::Get().Load();
+        // A firmware waiting to be accepted (just updated), or one that was not.
+        pending_firmware_ = updater::PendingVerify();
+        if (pending_firmware_) ESP_LOGW(TAG, "firmware %s on trial: accepted after 15 s running", updater::RunningVersion().c_str());
+        rolled_back_from_ = updater::RolledBackVersion();
         // Building a .ttf font size takes seconds: say so.
         SdFonts::Get().SetBusyCallback([this](const std::string& m) { DrawBanner(m.c_str()); });
         Apply(Setting::kBlackDepth);
@@ -367,6 +374,9 @@ public:
             break;
         case Mode::Quick: // handled above
             break;
+        case Mode::Update:
+            OnUpdateTouch(p, g);
+            break;
         case Mode::Desk:
             if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
             break;
@@ -393,6 +403,10 @@ public:
                 break;
             case SettingsView::Event::kHaptic:
                 KeyTick();
+                break;
+            case SettingsView::Event::kUpdate:
+                update_status_.clear();
+                ShowUpdate();
                 break;
             case SettingsView::Event::kTouchHaptic:
                 TouchTick();
@@ -648,6 +662,10 @@ public:
         case Typing::DeskAgent:
             if (save) DeskService::Get().SetAgent(text);
             ShowSettings();
+            break;
+        case Typing::UpdateUrl:
+            if (save) updater::SetUrl(text);
+            ShowUpdate();
             break;
         case Typing::None:
             break;
@@ -1539,6 +1557,9 @@ public:
         case Mode::Quick:
             CloseQuick();
             break;
+        case Mode::Update:
+            if (k == kBoot) ShowSettings();
+            break;
         case Mode::Desk:
             if (k == kBoot) GoTab(tab_);
             else desk_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight, DeskData());
@@ -1611,6 +1632,7 @@ public:
 
     void Poll() {
         if (mode_ == Mode::Usb) usb_.Poll();
+        CheckNewFirmware();
         PollDesk();
         TrackReading();
         CheckLightSchedule();
@@ -1653,6 +1675,7 @@ private:
         DeskService& ds = DeskService::Get();
         st.desk_city = !ds.City().empty() ? ds.City() : (ds.Place().empty() ? "Theo mạng" : ds.Place() + " (theo mạng)");
         st.desk_agent = ds.Agent().empty() ? "Chưa nhập" : ds.Agent();
+        st.version = updater::RunningVersion();
         settings_.SetStatus(st);
         settings_.Show();
     }
@@ -1800,6 +1823,9 @@ private:
             break;
         case Mode::Desk:
             ShowDesk();
+            break;
+        case Mode::Update:
+            ShowUpdate();
             break;
         default:
             ShowLibrary();
@@ -2318,6 +2344,130 @@ private:
         else desk_.Tick(DeskData());
     }
 
+    // ---- Firmware update ----
+    // A new firmware is accepted once this boot drew its first screen, read
+    // the card, has touch and ran 15 s (Tenor Reader 1.0.8's rule); one that
+    // did not get there was rolled back by the bootloader: said once.
+    void CheckNewFirmware() {
+        if (pending_firmware_ && esp_timer_get_time() >= 15 * 1000000LL && sd_ok_ && metalio_bsp_status().touch) {
+            pending_firmware_ = false;
+            updater::MarkGood();
+            DrawBanner(("Đã cập nhật lên " + updater::RunningVersion()).c_str());
+        }
+        if (!rolled_back_from_.empty()) {
+            nvs_handle_t h;
+            std::string said;
+            if (nvs_open("update", NVS_READWRITE, &h) == ESP_OK) {
+                char buf[40];
+                size_t len = sizeof(buf);
+                if (nvs_get_str(h, "badsaid", buf, &len) == ESP_OK) said = buf;
+                if (said != rolled_back_from_) {
+                    nvs_set_str(h, "badsaid", rolled_back_from_.c_str());
+                    nvs_commit(h);
+                }
+                nvs_close(h);
+            }
+            if (said != rolled_back_from_) {
+                ESP_LOGW(TAG, "firmware %s did not start properly: back on %s", rolled_back_from_.c_str(),
+                         updater::RunningVersion().c_str());
+                DrawBanner(("Bản " + rolled_back_from_ + " không chạy được, đã quay về bản cũ").c_str());
+            }
+            rolled_back_from_.clear();
+        }
+    }
+
+    void ShowUpdate() {
+        mode_ = Mode::Update;
+        size_t bytes = 0;
+        char file[64] = "không có";
+        if (updater::CardFileSize(&bytes)) snprintf(file, sizeof(file), "có · %.1f MB", bytes / (1024.0 * 1024.0));
+        const std::string url = updater::Url();
+        panel_.Show("Cập nhật phần mềm", update_status_,
+                    {{"Đang chạy", updater::RunningVersion() + " · " + updater::BuildDate()},
+                     {"inkdesk-update.bin trên thẻ", file},
+                     {"Địa chỉ tải", url.empty() ? std::string("(chạm để nhập)") : url}},
+                    "Chép inkdesk.bin vào gốc thẻ nhớ với tên inkdesk-update.bin (qua USB hoặc Gửi sách), "
+                    "hoặc nhập địa chỉ tải. Bản mới chỉ được giữ khi máy khởi động lên và chạy 15 giây; nếu không, "
+                    "máy tự quay về bản đang chạy. Cần pin từ 30% hoặc cắm sạc.",
+                    {"Cài từ thẻ", "Tải và cài"});
+    }
+
+    void OnUpdateTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (panel_.HitBack(p.start_x, p.start_y) || g == Gesture::kEdgeBack) {
+            ShowSettings();
+            return;
+        }
+        if (g != Gesture::kTap) return;
+        if (panel_.HitRow(p.start_x, p.start_y) == 2) {
+            StartTyping(Typing::UpdateUrl, "Địa chỉ tải firmware", "http(s)://…/inkdesk.bin", updater::Url(), "Lưu ›", true);
+            return;
+        }
+        const int button = panel_.HitButton(p.start_x, p.start_y);
+        if (button < 0) return;
+        std::string error;
+        if (!updater::BatteryOk(&error)) {
+            update_status_ = error;
+            ShowUpdate();
+            return;
+        }
+        constexpr const char* kTitle = "Cập nhật phần mềm";
+        if (button == 1) {
+            const std::string url = updater::Url();
+            if (url.empty()) {
+                update_status_ = "Nhập địa chỉ tải trước.";
+                ShowUpdate();
+                return;
+            }
+            if (!EnsureOnline(kTitle)) {
+                update_status_ = "Chưa nối được Wi-Fi.";
+                ShowUpdate();
+                return;
+            }
+            panel_.ShowBusy(kTitle, "Đang tải…");
+            int shown = -1;
+            const bool ok = HttpDownload(url, {}, updater::CardFile(), [&](size_t done, size_t total) {
+                NoteActivity();
+                const int pct = total ? static_cast<int>(done * 100 / total) : -1;
+                if (pct / 10 == shown / 10 && pct >= 0) return;
+                shown = pct;
+                char t[48];
+                if (pct >= 0) snprintf(t, sizeof(t), "Đang tải… %d%%", pct);
+                else snprintf(t, sizeof(t), "Đang tải… %u KB", static_cast<unsigned>(done / 1024));
+                panel_.UpdateBusy(t);
+            }, &error);
+            Wifi::Get().Stop();
+            if (!ok) {
+                update_status_ = "Không tải được: " + error;
+                ShowUpdate();
+                return;
+            }
+        } else if (size_t bytes = 0; !updater::CardFileSize(&bytes)) {
+            update_status_ = "Không thấy inkdesk-update.bin ở gốc thẻ.";
+            ShowUpdate();
+            return;
+        }
+        panel_.ShowBusy(kTitle, "Đang ghi firmware… đừng tắt máy");
+        int shown = -1;
+        const bool ok = updater::InstallFile(updater::CardFile(), [&](size_t done, size_t total) {
+            NoteActivity();
+            const int pct = total ? static_cast<int>(done * 100 / total) : 0;
+            if (pct / 10 == shown / 10) return;
+            shown = pct;
+            char t[48];
+            snprintf(t, sizeof(t), "Đang ghi… %d%%", pct);
+            panel_.UpdateBusy(t);
+        }, &error);
+        if (!ok) {
+            update_status_ = error;
+            ShowUpdate();
+            return;
+        }
+        panel_.UpdateBusy("Đã cài xong. Máy khởi động lại…");
+        stats_.Pause();
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        esp_restart();
+    }
+
     // ---- The quick panel ----
     bool QuickAllowed() const {
         return mode_ != Mode::NoteEdit && mode_ != Mode::Usb && mode_ != Mode::Quick &&
@@ -2417,6 +2567,9 @@ private:
     HomeView home_;
     QuickPanel quick_;
     DeskView desk_;
+    bool pending_firmware_ = false;   // this boot runs a new firmware on trial
+    std::string rolled_back_from_;    // a new firmware that was rolled back (said once)
+    std::string update_status_;       // the update screen's message
     int64_t desk_minute_ = -1;      // the minute Desk shows
     int64_t desk_turn_check_ = 0;   // esp_timer time of the last orientation check
     int desk_turn_seen_ = 0;        // the orientation that check saw

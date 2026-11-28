@@ -1,5 +1,5 @@
 # Flash the WSL build of inkdesk from Windows.
-#   powershell -ExecutionPolicy Bypass -File tools\flash\flash.ps1 -Port COM5          # app only
+#   powershell -ExecutionPolicy Bypass -File tools\flash\flash.ps1 -Port COM5          # bootloader, otadata, app (settings kept)
 #   powershell -ExecutionPolicy Bypass -File tools\flash\flash.ps1 -Port COM5 -Full    # bootloader + table + app
 # Use -Full the first time (the partition table differs from dpReader and the
 # vendor firmware) and whenever partitions.csv changes. -Full also erases NVS
@@ -23,6 +23,12 @@ if ($Full) {
         0xf000 (Join-Path $Build "ota_data_initial.bin") `
         0x20000 (Join-Path $Build "inkdesk.bin")
 } else {
-    python -m esptool @common write-flash 0x20000 (Join-Path $Build "inkdesk.bin")
+    # The bootloader (it rolls back an update that did not start) and the
+    # initial otadata with the app: after an update without the cable the
+    # device may boot ota_1, and this app goes to ota_0. NVS is kept.
+    python -m esptool @common write-flash `
+        0x2000 (Join-Path $Build "bootloader\bootloader.bin") `
+        0xf000 (Join-Path $Build "ota_data_initial.bin") `
+        0x20000 (Join-Path $Build "inkdesk.bin")
 }
 if ($LASTEXITCODE -ne 0) { throw "write-flash failed" }
