@@ -41,6 +41,9 @@
 #include "lexend_20_regular.h"
 #include "lexend_22_bold.h"
 #include "lexenddeca_14_regular.h"
+#include "lexend_10_regular.h"
+#include "lexend_digits_36.h"
+#include "lexend_digits_96.h"
 
 namespace {
 
@@ -93,4 +96,21 @@ const EpdFontData* HeadingFont() {
 
 const EpdFontData* UiFont() {
     return &lexenddeca_14_regular;
+}
+
+const EpdFontData* UiFontOf(UiSize size) {
+    switch (size) {
+    case UiSize::kCaption: return &lexend_10_regular;
+    case UiSize::kSmall: return &lexend_12_regular;
+    case UiSize::kSmallBold: return &lexend_12_bold;
+    case UiSize::kBody: return &lexend_14_regular;
+    case UiSize::kBodyBold: return &lexend_14_bold;
+    case UiSize::kLarge: return &lexend_16_regular;
+    case UiSize::kLargeBold: return &lexend_18_bold;
+    case UiSize::kTitle: return &lexend_20_bold;
+    case UiSize::kHuge: return &lexend_22_bold;
+    case UiSize::kDigits: return &lexend_digits_36;
+    case UiSize::kClock: return &lexend_digits_96;
+    }
+    return &lexend_14_regular;
 }

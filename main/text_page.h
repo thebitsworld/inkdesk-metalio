@@ -148,6 +148,12 @@ public:
     int LineHeight() const;
     int Ascender() const;
 
+    /** Colours of the text (gray 0 black .. 15 white): white on black for buttons, gray for notes. */
+    void SetInk(uint8_t ink, uint8_t paper = 15) {
+        ink_ = ink;
+        paper_ = paper;
+    }
+
 private:
     struct Word;
     size_t Layout(const std::string& text, size_t start, const TextBox& box, const PageStyle& style, bool draw);
@@ -178,4 +184,5 @@ private:
     std::vector<NoteHit> note_hits_;
     std::vector<WordHit> word_hits_;
     std::vector<Mark> marks_;
+    int ink_ = 0, paper_ = 15;
 };

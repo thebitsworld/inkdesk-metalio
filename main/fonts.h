@@ -27,3 +27,19 @@ const ReaderFontSet& ReaderFonts(int family, int size);
 
 /** Interface text (library, footer, messages): Lexend Deca 14 pt (OFL). */
 const EpdFontData* UiFont();
+
+/** Sizes of the interface (Lexend Deca, OFL). The digit sizes hold only "0-9 : % ° - – ." and a space. */
+enum class UiSize {
+    kCaption,   // 10 pt: section labels, notes
+    kSmall,     // 12 pt: secondary lines, tab labels
+    kSmallBold, // 12 pt bold
+    kBody,      // 14 pt: rows
+    kBodyBold,  // 14 pt bold
+    kLarge,     // 16 pt
+    kLargeBold, // 18 pt bold: card titles
+    kTitle,     // 20 pt bold: screen titles
+    kHuge,      // 22 pt bold
+    kDigits,    // 36 pt bold digits: the clock on Hôm nay, temperatures
+    kClock,     // 96 pt bold digits: the Desk clock
+};
+const EpdFontData* UiFontOf(UiSize size);

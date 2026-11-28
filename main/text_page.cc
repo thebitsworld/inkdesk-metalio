@@ -183,7 +183,11 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
             } else {
                 v = ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
             }
-            if (v) metalio_panel_pixel(left + sx, top + sy, kCoverageToGray[v]);
+            if (v) {
+                // Coverage between the paper and the ink (black on white by default).
+                const int dark = 15 - kCoverageToGray[v]; // 0..15
+                metalio_panel_pixel(left + sx, top + sy, static_cast<uint8_t>(paper_ + (ink_ - paper_) * dark / 15));
+            }
         }
     }
     return g->width;
