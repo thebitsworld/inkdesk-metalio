@@ -209,7 +209,7 @@ bool ReaderView::AddPagesBefore() {
     return true;
 }
 
-void ReaderView::Show(metalio_refresh_t refresh) {
+void ReaderView::Show(metalio_refresh_t refresh, bool push) {
     const int64_t t0 = esp_timer_get_time();
     const size_t total = book_->Size();
     const size_t start = starts_[index_];
@@ -271,7 +271,7 @@ void ReaderView::Show(metalio_refresh_t refresh) {
     }
     const int64_t t1 = esp_timer_get_time();
 
-    metalio_panel_refresh(refresh);
+    if (push) metalio_panel_refresh(refresh);
     book_->SavePosition(starts_[index_]);
     ESP_LOGI(TAG, "page at byte %u (%u%%): read %lld ms, layout+draw %lld ms, refresh %lld ms",
              static_cast<unsigned>(starts_[index_]), pct, static_cast<long long>((t_read - t0) / 1000),

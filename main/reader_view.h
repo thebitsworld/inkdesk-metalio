@@ -50,7 +50,8 @@ public:
 
     /** Start showing `book` at its saved position (the book must outlive the view). */
     void Open(const TxtBook* book);
-    void Show(metalio_refresh_t refresh);
+    /** Draw the page; `push` false leaves it in the framebuffer (something goes over it first). */
+    void Show(metalio_refresh_t refresh, bool push = true);
     void Turn(int delta);
 
     /** The start of the next (dir > 0) or this/previous chapter (dir < 0); false if none. */

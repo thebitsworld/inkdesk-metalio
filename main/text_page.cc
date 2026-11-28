@@ -180,12 +180,16 @@ void TextPage::SetTone(int darkness, int contrast, bool smooth) {
             d = 0.5f + (d - 0.5f) * (1.0f + 0.2f * contrast);
             d += 0.07f * darkness;
         } else if (darkness < 0) {
-            d += 0.04f * darkness; // lighter strokes at the light end
+            d += 0.06f * darkness; // lighter strokes at the light end
         }
         d = std::clamp(d, 0.0f, 1.0f);
         if (!smooth) d = d >= 0.5f ? 1.0f : 0.0f;
         dark_[v] = static_cast<uint8_t>(std::lround(d * 15));
     }
+    // The edge grays alone change little at this resolution: from +3 the
+    // strokes also get a pixel wider (each pixel takes the darker of itself
+    // and its left neighbour), a faux bold that keeps the spacing.
+    embolden_ = darkness >= 3 ? 1 : 0;
 }
 
 int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
@@ -194,15 +198,17 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
     if (bitmap == nullptr) return 0;
     const int left = x + g->left;
     const int top = baseline - g->top;
+    auto coverage = [&](int sx, int sy) {
+        if (sx < 0 || sx >= g->width) return 0;
+        const int pos = sy * g->width + sx;
+        if (cur_->is2Bit) return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
+        return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
+    };
+    const int width = g->width + embolden_;
     for (int sy = 0; sy < g->height; ++sy) {
-        for (int sx = 0; sx < g->width; ++sx) {
-            const int pos = sy * g->width + sx;
-            int v;
-            if (cur_->is2Bit) {
-                v = (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
-            } else {
-                v = ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
-            }
+        for (int sx = 0; sx < width; ++sx) {
+            int v = coverage(sx, sy);
+            for (int e = 1; e <= embolden_; ++e) v = std::max(v, coverage(sx - e, sy));
             if (v) {
                 // Coverage between the paper and the ink (black on white by default).
                 const int dark = dark_[v]; // 0..15 (SetTone)

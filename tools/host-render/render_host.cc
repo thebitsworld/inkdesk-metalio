@@ -354,6 +354,11 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       s.warmth = 70;
       s.wifi_on = step == "quick";
       s.wifi_note = "Nha Minh 5G · 192.168.1.23";
+      s.reading = true;
+      s.darkness = 3;
+      s.smooth = true;
+      reader.SetTone(3, 0, true);
+      reader.Show(METALIO_REFRESH_GRAY);
       panel.Show(s);
     } else if (step == "home" || step == "homeempty") {
       HomeView view;

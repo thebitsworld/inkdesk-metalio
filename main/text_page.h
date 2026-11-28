@@ -193,4 +193,5 @@ private:
     std::vector<Mark> marks_;
     int ink_ = 0, paper_ = 15;
     uint8_t dark_[4] = {0, 5, 10, 15}; // how dark each 2-bit coverage is drawn, 0..15 (SetTone)
+    int embolden_ = 0;                 // px added to each stroke to the right (SetTone: darkness +3..+5)
 };

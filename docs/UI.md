@@ -87,7 +87,10 @@ As Tenor Reader (reader.tenor.vn, 1.0.7): "Độ đậm chữ" and "Tương ph�
 chữ" from −5 to +5 (0 as the fonts were made) and "Làm mịn chữ" (off: no
 gray edges). `TextPage::SetTone` maps each 2-bit glyph coverage to a gray:
 contrast steepens the edges around half ink, darkness moves them (and at
-the light end lightens the strokes). Book text only; the interface keeps
+the light end lightens the strokes); from +3 the strokes also get a pixel
+wider (faux bold, same spacing), since two edge grays alone change little at
+this resolution. Over a book, the quick panel has the three as well and
+draws the page again under itself with each change. Book text only; the interface keeps
 the fonts' own tone.
 
 ## Controls by number of choices (Settings)
