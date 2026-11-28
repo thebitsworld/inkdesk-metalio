@@ -33,7 +33,7 @@ public:
     };
     enum class Event { kNone, kExit, kChanged };
 
-    /** Draw `page` (rotation 0 portrait; 1 or 3 landscape: the main page only). Full refresh. */
+    /** Draw the page (rotation 0 portrait, 2 upside down; 1 or 3 landscape: the main page only). Full refresh. */
     void Show(const Data& d, int rotation);
     /** The minute changed: the clock (main) or the timer (Pomodoro) again, a quick refresh. */
     void Tick(const Data& d);
@@ -41,6 +41,7 @@ public:
     Page CurrentPage() const { return page_; }
     void SetPage(Page p) { page_ = p; }
     int Rotation() const { return rotation_; }
+    bool Landscape() const { return rotation_ == 1 || rotation_ == 3; }
 
 private:
     void Draw(const Data& d);

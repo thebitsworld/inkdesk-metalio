@@ -2052,7 +2052,10 @@ private:
     // device stands: flat or upright is portrait, on its side landscape.
     int DeskRotation() const {
         const int choice = Settings::Get().Index(Setting::kDeskOrient);
-        if (choice == 1) return 0;
+        if (choice == 1) { // portrait, either way up
+            int gx = 0, gy = 0, gz = 0;
+            return MetalioAccel_GetAppGravity(&gx, &gy, &gz) && gx < -400 ? 2 : 0;
+        }
         int gx = 0, gy = 0, gz = 0;
         const bool known = MetalioAccel_GetAppGravity(&gx, &gy, &gz);
         int rotation = desk_.Rotation(); // flat or unclear: as it is
@@ -2064,7 +2067,7 @@ private:
             // (owner's log of 28 November 2026).
             const int ax = std::abs(gx), ay = std::abs(gy);
             if (ay > 400 && ay * 2 > ax * 3) rotation = gy > 0 ? 1 : 3;
-            else if (ax > 400 && ax * 2 > ay * 3) rotation = 0;
+            else if (ax > 400 && ax * 2 > ay * 3) rotation = gx > 0 ? 0 : 2; // standing on its head: turned round
         }
         if (rotation != desk_.Rotation() || !known) {
             ESP_LOGI(TAG, "desk: gravity %d,%d,%d (%s) -> rotation %d", gx, gy, gz, known ? "fresh" : "none", rotation);
@@ -2178,7 +2181,7 @@ private:
     // ---- The quick panel ----
     bool QuickAllowed() const {
         return mode_ != Mode::NoteEdit && mode_ != Mode::HardwareTest && mode_ != Mode::Usb && mode_ != Mode::Quick &&
-               !(mode_ == Mode::Desk && desk_.Rotation() != 0) &&
+               !(mode_ == Mode::Desk && desk_.Rotation() != 0) && // the panel reads touches the right way up only
                !(mode_ == Mode::Reader && (reader_.Selecting() || reader_.NoteOpen()));
     }
 

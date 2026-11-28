@@ -548,7 +548,7 @@ void DeskView::DrawPomodoro() {
 void DeskView::Draw(const Data& d) {
     metalio_panel_set_rotation(rotation_);
     metalio_panel_clear();
-    if (rotation_ != 0) {
+    if (Landscape()) {
         DrawLandscape(d);
     } else {
         switch (page_) {
@@ -570,7 +570,7 @@ void DeskView::Show(const Data& d, int rotation) {
 
 void DeskView::Tick(const Data& d) {
     Draw(d);
-    if (rotation_ != 0 || page_ == Page::kMain) {
+    if (Landscape() || page_ == Page::kMain) {
         // The clock and the status line; the hour gets a full update (no ghosts).
         const struct tm t = LocalNow();
         if (t.tm_min == 0) metalio_panel_refresh(METALIO_REFRESH_FULL);
@@ -582,12 +582,19 @@ void DeskView::Tick(const Data& d) {
 }
 
 DeskView::Event DeskView::Touch(int x, int y, Gesture g, const Data& d) {
-    if (rotation_ != 0) return g == Gesture::kTap ? Event::kExit : Event::kNone;
+    if (Landscape()) return g == Gesture::kTap ? Event::kExit : Event::kNone;
+    if (rotation_ == 2) {
+        // Upside down: the touch panel still reads the right way up.
+        x = kW - 1 - x;
+        y = kH - 1 - y;
+        if (g == Gesture::kSwipeLeft) g = Gesture::kSwipeRight;
+        else if (g == Gesture::kSwipeRight) g = Gesture::kSwipeLeft;
+    }
     if (g == Gesture::kSwipeLeft || g == Gesture::kSwipeRight) {
         const int n = static_cast<int>(Page::kCount);
         page_ = static_cast<Page>((static_cast<int>(page_) + (g == Gesture::kSwipeLeft ? 1 : n - 1)) % n);
         if (page_ != Page::kMonth) month_offset_ = 0;
-        Show(d, 0);
+        Show(d, rotation_);
         return Event::kChanged;
     }
     if (g != Gesture::kTap) return Event::kNone;
@@ -597,7 +604,7 @@ DeskView::Event DeskView::Touch(int x, int y, Gesture g, const Data& d) {
     case Page::kMonth:
         if (prev_month_.Hit(x, y, 12) || next_month_.Hit(x, y, 12)) {
             month_offset_ += next_month_.Hit(x, y, 12) ? 1 : -1;
-            Show(d, 0);
+            Show(d, rotation_);
             return Event::kChanged;
         }
         return Event::kNone;

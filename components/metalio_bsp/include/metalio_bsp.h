@@ -76,8 +76,8 @@ esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w
 
 /**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:
- * 0 portrait (684 x 1216, the default), 1 landscape turned clockwise, 3
- * counter-clockwise (1216 x 684). For Desk's landscape face; set 0 again
+ * 0 portrait (684 x 1216, the default), 1 landscape turned clockwise, 2
+ * portrait upside down, 3 landscape counter-clockwise (1216 x 684). For Desk's landscape face; set 0 again
  * before drawing anything else.
  */
 void metalio_panel_set_rotation(int quarter_turns);

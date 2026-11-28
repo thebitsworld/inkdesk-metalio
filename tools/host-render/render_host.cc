@@ -51,9 +51,9 @@
 static uint8_t g_fb[1216][684];
 
 static int g_rotation = 0; // as metalio_bsp.cc: 0 portrait, 1 / 3 landscape
-extern "C" int metalio_panel_width(void) { return g_rotation ? 1216 : 684; }
-extern "C" int metalio_panel_height(void) { return g_rotation ? 684 : 1216; }
-extern "C" void metalio_panel_set_rotation(int q) { g_rotation = q == 1 || q == 3 ? q : 0; }
+extern "C" int metalio_panel_width(void) { return g_rotation % 2 ? 1216 : 684; }
+extern "C" int metalio_panel_height(void) { return g_rotation % 2 ? 684 : 1216; }
+extern "C" void metalio_panel_set_rotation(int q) { g_rotation = q >= 1 && q <= 3 ? q : 0; }
 extern "C" int metalio_panel_rotation(void) { return g_rotation; }
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
   if (x < 0 || y < 0 || x >= metalio_panel_width() || y >= metalio_panel_height()) return;
@@ -65,6 +65,9 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
     const int cx = x;
     x = y;
     y = 1215 - cx;
+  } else if (g_rotation == 2) {
+    x = 683 - x;
+    y = 1215 - y;
   }
   g_fb[y][x] = gray;
 }

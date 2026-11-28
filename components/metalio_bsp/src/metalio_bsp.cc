@@ -71,16 +71,23 @@ public:
 };
 
 // inkdesk: the canvas can be turned a quarter either way (Desk's landscape
-// face): 0 portrait, 1 landscape turned clockwise, 3 counter-clockwise.
+// face): 0 portrait, 1 landscape turned clockwise, 2 portrait upside
+// down, 3 landscape counter-clockwise.
 int s_rotation = 0;
 
-int CanvasW() { return s_rotation == 0 ? METALIO_LOGICAL_W : METALIO_LOGICAL_H; }
-int CanvasH() { return s_rotation == 0 ? METALIO_LOGICAL_H : METALIO_LOGICAL_W; }
+bool Landscape() { return s_rotation == 1 || s_rotation == 3; }
+int CanvasW() { return Landscape() ? METALIO_LOGICAL_H : METALIO_LOGICAL_W; }
+int CanvasH() { return Landscape() ? METALIO_LOGICAL_W : METALIO_LOGICAL_H; }
 
 // A rectangle of the turned canvas in portrait coordinates.
 void CanvasToPortrait(int& x, int& y, int& w, int& h) {
     if (s_rotation == 0) return;
     const int cx = x, cy = y, cw = w, ch = h;
+    if (s_rotation == 2) {
+        x = METALIO_LOGICAL_W - cx - cw;
+        y = METALIO_LOGICAL_H - cy - ch;
+        return;
+    }
     if (s_rotation == 1) {
         x = METALIO_LOGICAL_W - cy - ch;
         y = cx;
@@ -248,13 +255,16 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
         const int cx = x;
         x = y;
         y = METALIO_LOGICAL_H - 1 - cx;
+    } else if (s_rotation == 2) {
+        x = METALIO_LOGICAL_W - 1 - x;
+        y = METALIO_LOGICAL_H - 1 - y;
     }
     epd_draw_pixel(y, METALIO_LOGICAL_W - 1 - x, static_cast<uint8_t>((gray & 0x0F) << 4),
                    metalio_panel_framebuffer());
 }
 
 extern "C" void metalio_panel_set_rotation(int quarter_turns) {
-    s_rotation = quarter_turns == 1 || quarter_turns == 3 ? quarter_turns : 0;
+    s_rotation = quarter_turns >= 1 && quarter_turns <= 3 ? quarter_turns : 0;
 }
 
 extern "C" int metalio_panel_rotation(void) {
