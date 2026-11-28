@@ -386,6 +386,9 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
         remove((out + "/notes/Từ vựng.md").c_str());
       }
       view.Show(d);
+    } else if (int d = 0, c = 0, sm = 1; sscanf(step.c_str(), "tone %d,%d,%d", &d, &c, &sm) == 3) {
+      reader.SetTone(d, c, sm != 0); // the page again with this tone
+      reader.Show(METALIO_REFRESH_GRAY);
     } else if (step == "uikit") {
       UiKitGallery();
     }

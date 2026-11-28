@@ -2,8 +2,7 @@
 //
 // Boot: mount the SD card, reopen the last book at its saved position, or
 // show the library.
-// Library: touch a book to open it; Vol+/Vol- page the list; BOOT opens the
-//   hardware test.
+// Library: touch a book to open it; Vol+/Vol- page the list; BOOT: Hôm nay.
 // Reader: touch right half / Vol- next page, left half / Vol+ previous page,
 //   middle of the page: table of contents; BOOT returns to the library.
 //   Every 8th turn is a clean refresh. Hold a word (0.6 s, it buzzes) and
@@ -14,12 +13,9 @@
 // Contents: touch a chapter to jump there, the header or BOOT to go back;
 //   "Tô sáng" (top right) lists the book's highlights; Vol+/Vol- page the list.
 // Highlights: touch one to go to it; the header or BOOT goes back.
-// Hardware test: frame, 16-level gray ramp, orientation marker; touch draws
-//   dots (fast DU); Vol+ redraws, Vol- vibrates; BOOT returns to the library.
 // Everywhere: short power press toggles the frontlight; long press (3 s)
 //   sends the vendor power-off pulse. Status is logged every 10 s.
-// Standby: after 5 minutes without touch or keys (not in USB mode or the
-//   hardware test) a band "Đang nghỉ" covers the bottom of the screen and the
+// Standby: after 5 minutes without touch or keys (not in USB mode) a band "Đang nghỉ" covers the bottom of the screen and the
 //   device light-sleeps in 60 s slices; the power key wakes it (without
 //   switching the frontlight). After 30 minutes of standby it powers off.
 
@@ -84,14 +80,12 @@
 
 #define TAG "inkdesk"
 
-extern const char sample_vi_txt_start[] asm("_binary_sample_vi_txt_start");
-extern const char sample_vi_txt_end[] asm("_binary_sample_vi_txt_end");
 
 namespace {
 
 enum Key { kBoot = 0, kVolUp = 1, kVolDown = 2, kPower = 3 };
 enum class Mode {
-    Library, Reader, Toc, Highlights, NoteEdit, HardwareTest, Usb, Settings, Clock, Stats, Wifi, Transfer,
+    Library, Reader, Toc, Highlights, NoteEdit, Usb, Settings, Clock, Stats, Wifi, Transfer,
     Kosync,     // the KOReader sync account (Wi-Fi screen)
     SyncChoice, // a book's place here and on the server differ: pick one
     Opds,       // online libraries: the catalogues, then a feed's entries
@@ -210,21 +204,6 @@ void InitNvs() {
     ESP_ERROR_CHECK(err);
 }
 
-void DrawTestScreen() {
-    metalio_panel_clear();
-    const int margin = 24;
-    const int w = METALIO_LOGICAL_W, h = METALIO_LOGICAL_H;
-    metalio_panel_fill_rect(margin, margin, w - 2 * margin, 6, 0);
-    metalio_panel_fill_rect(margin, h - margin - 6, w - 2 * margin, 6, 0);
-    metalio_panel_fill_rect(margin, margin, 6, h - 2 * margin, 0);
-    metalio_panel_fill_rect(w - margin - 6, margin, 6, h - 2 * margin, 0);
-    const int ramp_x = margin + 40, ramp_w = w - 2 * (margin + 40), ramp_y = 120, step_h = 40;
-    for (int g = 0; g < 16; ++g) {
-        metalio_panel_fill_rect(ramp_x, ramp_y + g * step_h, ramp_w, step_h, static_cast<uint8_t>(g));
-    }
-    metalio_panel_fill_rect(margin + 20, margin + 20, 60, 60, 0); // logical top-left marker
-}
-
 void LogStatus() {
     // Sampled by the BSP's battery monitor task.
     const metalio_battery_t battery = metalio_battery();
@@ -280,6 +259,7 @@ public:
         SdFonts::Get().SetBusyCallback([this](const std::string& m) { DrawBanner(m.c_str()); });
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
+        Apply(Setting::kTextDarkness);
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
         sd_ok_ = MountSd();
         if (sd_ok_) {
@@ -506,8 +486,6 @@ public:
                 mode_ = Mode::Toc;
                 toc_.Show();
             }
-            break;
-        case Mode::HardwareTest:
             break;
         }
     }
@@ -1358,13 +1336,6 @@ public:
         reader_.Show(METALIO_REFRESH_CLEAN); // clears what the fast key updates left behind
     }
 
-    void OnTouchDown(const metalio_touch_point_t& p) {
-        if (mode_ != Mode::HardwareTest) return;
-        const int r = 10;
-        metalio_panel_fill_rect(p.x - r, p.y - r, 2 * r, 2 * r, 0);
-        metalio_panel_refresh_area(METALIO_REFRESH_FAST, p.x - r, p.y - r, 2 * r, 2 * r);
-    }
-
     // +1 forward / -1 back for a volume key in a book ("Phím âm lượng").
     static int KeyDirection(int k) {
         const int forward = k == kVolDown ? 1 : -1;
@@ -1468,7 +1439,7 @@ public:
             RunAction(long_press ? km.Long(kInputs[key]) : km.Short(kInputs[key]));
             return;
         }
-        if (mode_ == Mode::NoteEdit || mode_ == Mode::HardwareTest || mode_ == Mode::Usb) return;
+        if (mode_ == Mode::NoteEdit || mode_ == Mode::Usb) return;
         // Elsewhere (the owner's layout): left back one level, held Hôm nay;
         // middle to the left (previous page), right to the right.
         if (key == 0) {
@@ -1535,13 +1506,8 @@ public:
     void OnKey(int k) {
         switch (mode_) {
         case Mode::Library:
-            if (k == kBoot) {
-                mode_ = Mode::HardwareTest;
-                DrawTestScreen();
-                metalio_panel_refresh(METALIO_REFRESH_CLEAN);
-            } else {
-                library_.Page(k == kVolDown ? 1 : -1);
-            }
+            if (k == kBoot) BackOneLevel(); // Hôm nay
+            else library_.Page(k == kVolDown ? 1 : -1);
             break;
         case Mode::Reader:
             if (reader_.Selecting()) {
@@ -1623,20 +1589,8 @@ public:
         case Mode::NoteEdit:
             if (k == kBoot) CloseNoteEditor(); // without saving
             break;
-        case Mode::HardwareTest:
-            if (k == kBoot) {
-                ShowLibrary();
-            } else if (k == kVolUp) {
-                DrawTestScreen();
-                metalio_panel_refresh(METALIO_REFRESH_CLEAN);
-            } else {
-                MetalioVibe_Pulse();
-            }
-            break;
         }
     }
-
-    bool InHardwareTest() const { return mode_ == Mode::HardwareTest; }
 
     void NoteActivity() { last_activity_ = esp_timer_get_time(); }
 
@@ -1647,7 +1601,7 @@ public:
 
     // Standby after the configured idle time without touch or keys (vendor: 5 minutes).
     void MaybeStandby() {
-        if (mode_ == Mode::Usb || mode_ == Mode::HardwareTest || (mode_ == Mode::Desk && metalio_battery().charging)) {
+        if (mode_ == Mode::Usb || (mode_ == Mode::Desk && metalio_battery().charging)) {
             NoteActivity(); // never while the card is on the PC, the test screen or Desk on the charger
             return;
         }
@@ -1728,6 +1682,11 @@ private:
         case Setting::kFontFamily:
             reader_.SetLayout(cfg.Layout()); // the book is laid out again when shown
             break;
+        case Setting::kTextDarkness:
+        case Setting::kTextContrast:
+        case Setting::kTextSmooth:
+            reader_.SetTone(cfg.TextDarkness(), cfg.TextContrast(), cfg.TextSmooth());
+            break;
         default: // standby and power-off times are read when used
             break;
         }
@@ -1749,16 +1708,12 @@ private:
     }
 
     bool OpenBook(const std::string& path) {
-        if (path == LibraryView::kSample) {
-            book_.OpenText(std::string(sample_vi_txt_start,
-                                       static_cast<size_t>(sample_vi_txt_end - sample_vi_txt_start) - 1),
-                           "Trang thử chữ");
-        } else if (!book_.Open(path, [this](const std::string& title) { ShowPreparing(title); })) {
+        if (path.empty() || !book_.Open(path, [this](const std::string& title) { ShowPreparing(title); })) {
             return false;
         }
         if (!path.empty()) SaveLastBookPath(path);
-        highlights_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
-        bookmarks_.Load(path == LibraryView::kSample ? std::string() : path, &book_);
+        highlights_.Load(path, &book_);
+        bookmarks_.Load(path, &book_);
         reader_.SetBookmarks(&bookmarks_);
         UpdateSyncButton();
         mode_ = Mode::Reader;
@@ -2344,7 +2299,7 @@ private:
 
     // ---- The quick panel ----
     bool QuickAllowed() const {
-        return mode_ != Mode::NoteEdit && mode_ != Mode::HardwareTest && mode_ != Mode::Usb && mode_ != Mode::Quick &&
+        return mode_ != Mode::NoteEdit && mode_ != Mode::Usb && mode_ != Mode::Quick &&
                !(mode_ == Mode::Desk && desk_.Rotation() != 0) && // the panel reads touches the right way up only
                !(mode_ == Mode::Reader && (reader_.Selecting() || reader_.NoteOpen()));
     }
@@ -2568,9 +2523,8 @@ extern "C" void app_main(void) {
                     vTaskDelay(pdMS_TO_TICKS(10));
                 }
                 app.OnTouchKey(key, buzzed);
-            } else if (app.TouchTick(), app.InHardwareTest()) {
-                app.OnTouchDown(p);
             } else {
+                app.TouchTick();
                 // Act on release; a long hold buzzes once when it starts to count.
                 const int64_t down_at = esp_timer_get_time();
                 bool buzzed = false;

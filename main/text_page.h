@@ -148,6 +148,13 @@ public:
     int LineHeight() const;
     int Ascender() const;
 
+    /**
+     * How dark the glyphs' edges and strokes are drawn (Tenor Reader's "Độ đậm",
+     * "Tương phản chữ", "Làm mịn chữ"): darkness and contrast -5..+5, 0 as
+     * the fonts were made; without smoothing a pixel is black or nothing.
+     */
+    void SetTone(int darkness, int contrast, bool smooth);
+
     /** Colours of the text (gray 0 black .. 15 white): white on black for buttons, gray for notes. */
     void SetInk(uint8_t ink, uint8_t paper = 15) {
         ink_ = ink;
@@ -185,4 +192,5 @@ private:
     std::vector<WordHit> word_hits_;
     std::vector<Mark> marks_;
     int ink_ = 0, paper_ = 15;
+    uint8_t dark_[4] = {0, 5, 10, 15}; // how dark each 2-bit coverage is drawn, 0..15 (SetTone)
 };

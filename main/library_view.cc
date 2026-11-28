@@ -77,10 +77,9 @@ void LibraryView::Scan(bool sd_mounted) {
         }
         std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) { return a.title < b.title; });
     }
-    entries_.push_back({kSample, "Trang thử chữ (có sẵn)", 0, -1});
     RefreshProgress();
     page_ = 0;
-    ESP_LOGI(TAG, "%u books (sd %s)", static_cast<unsigned>(entries_.size() - 1), sd_mounted ? "mounted" : "missing");
+    ESP_LOGI(TAG, "%u books (sd %s)", static_cast<unsigned>(entries_.size()), sd_mounted ? "mounted" : "missing");
 }
 
 void LibraryView::RefreshProgress() {
@@ -306,7 +305,7 @@ void LibraryView::Show() {
     } else if (page.empty()) {
         Text(UiSize::kBody, query_.empty() ? "Không có sách nào ở đây." : "Không thấy sách có tên này.", kPad, list_top_ + 60);
     }
-    if (sd_mounted_ && entries_.size() == 1) {
+    if (sd_mounted_ && entries_.empty()) {
         Text(UiSize::kSmall, "Chép tệp .txt/.epub vào thư mục books trên thẻ nhớ.", kPad, kListBottom - 20, kInk2);
     }
     if (Grid()) DrawGrid(page);

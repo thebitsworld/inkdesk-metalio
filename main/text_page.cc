@@ -7,6 +7,7 @@
 #include "metalio_bsp.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstring>
 #include <vector>
@@ -168,6 +169,25 @@ int TextPage::MeasureWord(const char* begin, const char* end, int* style) const 
     return fp4::toPixel(pen);
 }
 
+void TextPage::SetTone(int darkness, int contrast, bool smooth) {
+    darkness = std::clamp(darkness, -5, 5);
+    contrast = std::clamp(contrast, -5, 5);
+    dark_[0] = 0;
+    for (int v = 1; v <= 3; ++v) {
+        float d = (15 - kCoverageToGray[v]) / 15.0f; // the fonts' own: 1/3, 2/3, 1
+        if (v < 3) {
+            // Contrast steepens (or flattens) the edges around half ink; darkness moves them.
+            d = 0.5f + (d - 0.5f) * (1.0f + 0.2f * contrast);
+            d += 0.07f * darkness;
+        } else if (darkness < 0) {
+            d += 0.04f * darkness; // lighter strokes at the light end
+        }
+        d = std::clamp(d, 0.0f, 1.0f);
+        if (!smooth) d = d >= 0.5f ? 1.0f : 0.0f;
+        dark_[v] = static_cast<uint8_t>(std::lround(d * 15));
+    }
+}
+
 int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
     if (g == nullptr || g->width == 0 || g->height == 0) return 0;
     const uint8_t* bitmap = decompressor_->getBitmap(cur_, g, static_cast<uint32_t>(g - cur_->glyph));
@@ -185,7 +205,8 @@ int TextPage::DrawGlyph(const EpdGlyph* g, int x, int baseline) {
             }
             if (v) {
                 // Coverage between the paper and the ink (black on white by default).
-                const int dark = 15 - kCoverageToGray[v]; // 0..15
+                const int dark = dark_[v]; // 0..15 (SetTone)
+                if (dark == 0) continue;
                 metalio_panel_pixel(left + sx, top + sy, static_cast<uint8_t>(paper_ + (ink_ - paper_) * dark / 15));
             }
         }

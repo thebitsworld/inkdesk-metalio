@@ -81,6 +81,15 @@ when a finger touches the screen (each key of the on-screen keyboard too). The t
 raw coordinates past the display (y 1600, x 100/200/300, vendor
 `TOUCH_VK_*`); a touch there never reaches the screen below.
 
+## Book text's tone (Cài đặt › Trang sách)
+
+As Tenor Reader (reader.tenor.vn, 1.0.7): "Độ đậm chữ" and "Tương phản
+chữ" from −5 to +5 (0 as the fonts were made) and "Làm mịn chữ" (off: no
+gray edges). `TextPage::SetTone` maps each 2-bit glyph coverage to a gray:
+contrast steepens the edges around half ink, darkness moves them (and at
+the light end lightens the strokes). Book text only; the interface keeps
+the fonts' own tone.
+
 ## Controls by number of choices (Settings)
 
 - 2, on/off: a switch (`ui::Toggle`).

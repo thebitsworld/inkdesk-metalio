@@ -41,6 +41,10 @@ enum class Setting : int {
     kDeskOrient,  // its orientation: from the accelerometer, portrait, landscape
     kDeskWeather, // weather interval on battery (10 minutes while charging)
     kDeskQuiet,   // quiet hours: the clock only, no Wi-Fi
+    // Book text's tone (as Tenor Reader): -5..+5 and smoothing.
+    kTextDarkness,
+    kTextContrast,
+    kTextSmooth,
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
@@ -99,6 +103,10 @@ public:
     /** Hour the light goes on / off by itself, or -1. */
     int LightOnHour() const;
     int LightOffHour() const;
+    /** Book text's darkness and contrast, -5..+5; smoothing on or off. */
+    int TextDarkness() const { return Index(Setting::kTextDarkness) - 5; }
+    int TextContrast() const { return Index(Setting::kTextContrast) - 5; }
+    bool TextSmooth() const { return Index(Setting::kTextSmooth) == 0; }
     /** Minutes between weather fetches on battery. */
     int DeskWeatherMinutes() const;
     /** `hour` (local) is in the Desk's quiet hours. */

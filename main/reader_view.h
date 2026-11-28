@@ -127,6 +127,10 @@ private:
 
     const TxtBook* book_ = nullptr;
     TextPage body_;
+public:
+    /** Book text's tone (Settings: darkness, contrast, smoothing); drawn with the next page. */
+    void SetTone(int darkness, int contrast, bool smooth) { body_.SetTone(darkness, contrast, smooth); }
+private:
     TextPage ui_;
     PageStyle style_;
     TextBox box_;
