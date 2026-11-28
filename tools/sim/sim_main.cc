@@ -24,6 +24,7 @@
 #include "PokemonDevice.h"
 #include "bookmarks.h"
 #include "explore_view.h"
+#include "home_view.h"
 #include "gesture.h"
 #include "metalio_bsp.h"
 #include "note_editor.h"
@@ -42,6 +43,10 @@ static SDL_Window* g_win = nullptr;
 static SDL_Renderer* g_ren = nullptr;
 static SDL_Texture* g_tex = nullptr;
 static bool g_eink = false; // flash on clean refreshes, like the panel
+static bool g_fx_shots = false; // script `fxshots`: save the screen at every effect frame
+static int g_fx_count = 0;
+static void SavePgm(const std::string& path);
+extern std::string g_shots;
 static void Present(metalio_refresh_t kind);
 
 extern "C" int metalio_panel_width(void) { return g_rotation % 2 ? 1216 : 684; }
@@ -128,7 +133,7 @@ static int64_t NowRealMs() {
 
 class Sim : public PokemonApp::Host {
 public:
-    enum class Mode { Explore, Pokemon, Reader, Typing };
+    enum class Mode { Today, Explore, Pokemon, Reader, Typing };
 
     bool Init(const std::string& book_path) {
         SdFonts::Get().Scan();
@@ -152,13 +157,39 @@ public:
         explore_.Show("Chưa đăng nhập", "Hôm nay 0 phút", PokemonApp::ExploreNote(true));
     }
 
+    // The Hôm nay tab with only what the simulator has: the Pokémon card (when turned on in its settings).
+    void ShowToday() {
+        mode_ = Mode::Today;
+        HomeView::Data d;
+        const PokemonApp::HomeInfo pk = PokemonApp::Home(true);
+        d.pokemon = pk.show;
+        d.pokemon_species = pk.species;
+        d.pokemon_name = pk.name;
+        d.pokemon_notice = pk.notice;
+        d.pokemon_level = pk.level;
+        d.pokemon_hp = pk.hp;
+        d.pokemon_max_hp = pk.max_hp;
+        home_.Show(d);
+    }
+
     void OpenReader() {
         mode_ = Mode::Reader;
         reader_.Show(METALIO_REFRESH_GRAY);
     }
 
     // The pieces the app asks of its host.
-    void PokemonExit() override { ShowExplore(); }
+    void PokemonExit() override {
+        if (from_today_) ShowToday();
+        else ShowExplore();
+    }
+    void PokemonWait(int ms) override {
+        if (g_fx_shots) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "/fx%02d.pgm", ++g_fx_count);
+            SavePgm(g_shots + name);
+        }
+        if (g_ren) SDL_Delay(static_cast<Uint32>(ms));
+    }
     void PokemonType(const std::string& title, const std::string& hint, const std::string& initial,
                      std::function<void(bool, const std::string&)> done) override {
         type_done_ = std::move(done);
@@ -183,11 +214,22 @@ public:
 
     void Touch(int x, int y, Gesture g) {
         switch (mode_) {
+        case Mode::Today:
+            if (g != Gesture::kTap) break;
+            if (y >= ui::kTabBarY) {
+                TabTo(ui::HitTab(x, y));
+            } else if (home_.Hit(x, y) == HomeView::Item::kPokemon) {
+                from_today_ = true;
+                mode_ = Mode::Pokemon;
+                app_.Open();
+            }
+            break;
         case Mode::Explore:
             if (g != Gesture::kTap) break;
-            if (ui::HitTab(x, y) == ui::Tab::kLibrary) {
-                OpenReader();
+            if (y >= ui::kTabBarY) {
+                TabTo(ui::HitTab(x, y));
             } else if (explore_.Hit(x, y) == ExploreView::Item::kPokemon) {
+                from_today_ = false;
                 mode_ = Mode::Pokemon;
                 app_.Open();
             }
@@ -197,7 +239,7 @@ public:
             break;
         case Mode::Reader:
             if (g != Gesture::kTap) break;
-            if (ui::HitTab(x, y) == ui::Tab::kExplore && y >= ui::kTabBarY) ShowExplore();
+            if (y >= ui::kTabBarY) TabTo(ui::HitTab(x, y));
             else reader_.Turn(x > 342 ? 1 : -1);
             break;
         case Mode::Typing: {
@@ -215,9 +257,16 @@ public:
         }
     }
 
+    void TabTo(ui::Tab t) {
+        if (t == ui::Tab::kToday) ShowToday();
+        else if (t == ui::Tab::kLibrary) OpenReader();
+        else if (t == ui::Tab::kExplore) ShowExplore();
+    }
+
     // BOOT / Esc.
     void Back() {
         switch (mode_) {
+        case Mode::Today:
         case Mode::Explore: break;
         case Mode::Pokemon: app_.Back(); break;
         case Mode::Reader: ShowExplore(); break;
@@ -267,6 +316,8 @@ private:
     Bookmarks bookmarks_;
     ReaderView reader_;
     ExploreView explore_;
+    HomeView home_;
+    bool from_today_ = false;
     NoteEditor note_;
     PokemonApp app_{*this};
     PokemonReading reading_;
@@ -278,7 +329,7 @@ private:
 
 // ---- Script steps and the event loop -------------------------------------------------------
 
-static std::string g_shots = "/tmp/inkdesk-sim";
+std::string g_shots = "/tmp/inkdesk-sim";
 
 static bool RunStep(Sim& sim, const std::string& step) {
     std::istringstream in(step);
@@ -313,6 +364,10 @@ static bool RunStep(Sim& sim, const std::string& step) {
     } else if (cmd == "time") {
         in >> a;
         sim.AdvanceClock(a);
+    } else if (cmd == "fxshots") {
+        g_fx_shots = true;
+    } else if (cmd == "today") {
+        sim.ShowToday();
     } else if (cmd == "explore") {
         sim.ShowExplore();
     } else if (cmd == "reader") {

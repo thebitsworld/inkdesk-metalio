@@ -41,7 +41,7 @@ game's `pokemon` folder (the artwork, from the release's
 | S | save the screen as PGM in the shots folder (`/tmp/inkdesk-sim`) |
 | Q | quit |
 
-Tabs at the bottom: **Thư viện** opens the reader (tap right/left half to turn
+Tabs at the bottom: **Hôm nay** shows the Pokémon card when it is turned on in the game's settings, **Thư viện** opens the reader (tap right/left half to turn
 pages: this feeds the game exactly as on the device), **Thêm** the apps list,
 where **Pokémon** is.
 
@@ -59,11 +59,13 @@ random numbers each run), `--sd DIR`, `--book FILE`, `--shots DIR`.
 | `tap X,Y` / `hold X,Y` | a touch at a logical point |
 | `swipe X0,Y0,X1,Y1` | a drag |
 | `key back` | BOOT |
-| `explore` / `reader` | go to the Thêm tab / the reader |
+| `today` / `explore` / `reader` | go to the Hôm nay tab / the Thêm tab / the reader |
 | `turns N` | N page turns in the reader, ~45 s of reading apart |
 | `minutes N` | credit N minutes of reading now |
 | `time MS` | move the game's clock on |
 | `reset` | reset the save |
 | `shot NAME` | save the screen |
+| `fxshots` | from now on, save the screen at every frame of a move effect (`fx01`, `fx02`, ...) |
+| `type TEXT` / `cancel` | finish the on-screen keyboard with TEXT, or cancel it |
 
 Example: `bash tools/sim/sim.sh --seed 7 --script "explore; tap 300,1040; shot choose"`
