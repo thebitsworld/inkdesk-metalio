@@ -226,6 +226,14 @@ bool Bq27220Gauge::GetBatteryLevel(int& level, bool& charging, bool& discharging
     }
 
     // 尾充终止后电流可归零，已确认满电仍允许沿步进升至 100%。
+    // inkdesk: at the end of charging the current hovers around the 5 mA
+    // threshold, so the direction flips every sample and each flip restarted
+    // the 30 s step timer: the level stayed at 95% "charging" for good. Full is
+    // already confirmed by the voltage (30 s above kFullConfirmMv): show 100.
+    if (full_confirmed_ && displayed_soc_ >= 0) {
+        displayed_soc_ = 100;
+        last_soc_step_us_ = now;
+    }
     level = ApplyMonoStep(target, raw_charging || full_confirmed_);
     charging = raw_charging && (level < 100);
     battery_snapshot_.store(0x100u | static_cast<uint32_t>(level) |
