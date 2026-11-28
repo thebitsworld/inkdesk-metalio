@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "qrcodegen.h"
+
 using namespace ui;
 
 namespace {
@@ -24,6 +26,38 @@ void DrawLock(int x, int base) {
     metalio_panel_fill_rect(x + 14, base - 26, 2, 10, 0);
     metalio_panel_fill_rect(x + 4, base - 28, 12, 2, 0);
     metalio_panel_fill_rect(x, base - 16, 20, 16, 0);
+}
+
+// A QR code of `text` as large as fits a `size` square at (x, y), with its
+// white quiet zone; false if it does not encode.
+bool DrawQr(const std::string& text, int x, int y, int size) {
+    static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+    static uint8_t tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+    if (!qrcodegen_encodeText(text.c_str(), tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10, qrcodegen_Mask_AUTO, true)) return false;
+    const int n = qrcodegen_getSize(qr);
+    const int m = size / (n + 4); // a module's pixels; 2 modules of quiet zone around
+    if (m < 2) return false;
+    const int off = (size - n * m) / 2;
+    metalio_panel_fill_rect(x, y, size, size, 15);
+    for (int r = 0; r < n; ++r) {
+        for (int c = 0; c < n; ++c) {
+            if (qrcodegen_getModule(qr, c, r)) metalio_panel_fill_rect(x + off + c * m, y + off + r * m, m, m, 0);
+        }
+    }
+    return true;
+}
+
+// The Wi-Fi QR text phones join with: WIFI:T:WPA;S:<ssid>;P:<password>;;
+std::string WifiQrText(const std::string& ssid, const std::string& password) {
+    auto escape = [](const std::string& v) {
+        std::string out;
+        for (char ch : v) {
+            if (ch == '\\' || ch == ';' || ch == ',' || ch == ':' || ch == '"') out += '\\';
+            out += ch;
+        }
+        return out;
+    };
+    return "WIFI:T:WPA;S:" + escape(ssid) + ";P:" + escape(password) + ";;";
 }
 
 Rect Button(const Rect& r, const char* label, bool primary) {
@@ -138,19 +172,36 @@ void WifiView::ShowTransfer(const std::string& ssid, const std::string& url, con
     const Rect box{kPad, ty + 20, kW - 2 * kPad, 110};
     RoundFrame(box, 20, 3, kBlack);
     TextMiddle(UiSize::kHuge, url, box, true);
-    y = box.Bottom() + 40;
+    y = box.Bottom() + 24;
+    // QR codes to scan instead of typing: the device's Wi-Fi (own network),
+    // then the page.
+    {
+        constexpr int kQr = 250;
+        struct Code { std::string text, caption; };
+        std::vector<Code> codes;
+        if (own) codes.push_back({WifiQrText(ssid, hotspot_password), "1. Quét để nối Wi-Fi"});
+        codes.push_back({url, own ? "2. Quét để mở trang" : "Quét để mở trang"});
+        const int gap = (kW - static_cast<int>(codes.size()) * kQr) / static_cast<int>(codes.size() + 1);
+        for (size_t i = 0; i < codes.size(); ++i) {
+            const int qx = gap + static_cast<int>(i) * (kQr + gap);
+            DrawQr(codes[i].text, qx, y, kQr);
+            TextCenter(UiSize::kCaption, codes[i].caption, qx + kQr / 2, y + kQr + 28, kInk2);
+        }
+        y += kQr + 84;
+    }
     for (const std::string& l : Wrap(UiSize::kCaption,
-                                     "Trang quản lý tệp: xem các thư mục trên thẻ nhớ, tải tệp lên thư mục đang mở, "
-                                     "tải về, đổi tên, xoá, tạo thư mục. Sách để trong books, phông trong fonts, từ điển trong dict.",
+                                     "Trang quản lý tệp: xem thư mục trên thẻ nhớ, tải lên, tải về, đổi tên, xoá. "
+                                     "Sách để trong books, phông trong fonts, từ điển trong dict.",
                                      kW - 2 * kPad, 3)) {
         Text(UiSize::kCaption, l, kPad, y, kInk2);
         y += LineHeight(UiSize::kCaption);
     }
-    y += 20;
+    y += 10;
     char line[64];
     snprintf(line, sizeof(line), "ĐÃ NHẬN %u TỆP · %.1f MB", static_cast<unsigned>(received.size()), bytes / (1024.0 * 1024.0));
     y = Section(line, y);
-    for (size_t i = received.size() > 7 ? received.size() - 7 : 0; i < received.size(); ++i) {
+    const size_t fit = static_cast<size_t>(std::max(0, (kH - 140 - y) / 50));
+    for (size_t i = received.size() > fit ? received.size() - fit : 0; i < received.size(); ++i) {
         y += 50;
         Text(UiSize::kSmall, received[i], kPad, y, kBlack, kWhite, kW - 2 * kPad);
     }
