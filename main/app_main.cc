@@ -2057,13 +2057,14 @@ private:
         const bool known = MetalioAccel_GetAppGravity(&gx, &gy, &gz);
         int rotation = desk_.Rotation(); // flat or unclear: as it is
         if (choice == 2) {
-            rotation = known && gx < 0 ? 3 : 1;
+            rotation = known && gy < 0 ? 3 : 1;
         } else if (known) {
-            // x runs along the short side: about ±650 mg on its side, a few
-            // tens upright or flat (log of 28 November 2026).
+            // y runs along the short side: about ±900 mg on its side; x is
+            // the long side, +650..+935 mg standing upright; flat z ≈ -920
+            // (owner's log of 28 November 2026).
             const int ax = std::abs(gx), ay = std::abs(gy);
-            if (ax > 400 && ax * 2 > ay * 3) rotation = gx > 0 ? 1 : 3;
-            else if (ay > 400 && ay * 2 > ax * 3) rotation = 0;
+            if (ay > 400 && ay * 2 > ax * 3) rotation = gy > 0 ? 1 : 3;
+            else if (ax > 400 && ax * 2 > ay * 3) rotation = 0;
         }
         if (rotation != desk_.Rotation() || !known) {
             ESP_LOGI(TAG, "desk: gravity %d,%d,%d (%s) -> rotation %d", gx, gy, gz, known ? "fresh" : "none", rotation);
