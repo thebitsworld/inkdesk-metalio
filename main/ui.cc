@@ -265,8 +265,9 @@ float Shape::Coverage(const Part& p, float px, float py) const {
 void Shape::Draw(uint8_t ink, uint8_t paper) const {
     const int x0 = std::max(0, static_cast<int>(std::floor(bx0_)));
     const int y0 = std::max(0, static_cast<int>(std::floor(by0_)));
-    const int x1 = std::min(kW, static_cast<int>(std::ceil(bx1_)));
-    const int y1 = std::min(kH, static_cast<int>(std::ceil(by1_)));
+    // The canvas may be turned (Desk's landscape face): the panel clips.
+    const int x1 = std::min(metalio_panel_width(), static_cast<int>(std::ceil(bx1_)));
+    const int y1 = std::min(metalio_panel_height(), static_cast<int>(std::ceil(by1_)));
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
             float cov = 0;

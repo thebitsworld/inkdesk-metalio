@@ -35,7 +35,7 @@ const Entry kEntries[] = {
     {nullptr, "Đồng bộ KOReader", -1, SettingsView::Event::kSync},
     {nullptr, "Thư viện mạng", -1, SettingsView::Event::kOpds},
     {nullptr, "Ngày giờ", -1, SettingsView::Event::kClock},
-    {nullptr, "Desk", -1, SettingsView::Event::kDesk},
+    {nullptr, "Desk", 6, SettingsView::Event::kNone},
 };
 constexpr int kEntryCount = sizeof(kEntries) / sizeof(kEntries[0]);
 
@@ -93,6 +93,16 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
              {Setting::kStandbyAfter, Ctl::kSegment, "không chạm, không bấm phím", {}},
              {Setting::kPowerOffAfter, Ctl::kSegment, "nghỉ lâu hơn thì tắt hẳn", {}},
          }},
+        {"Desk",
+         {
+             {Setting::kCount, Ctl::kAction, "đồng hồ, lịch âm, thời tiết, máy tính", {}, 0, "", "Mở Desk ngay", Event::kDeskOpen},
+             {Setting::kDeskWhen, Ctl::kSegment, nullptr, {}},
+             {Setting::kDeskOrient, Ctl::kSegment, "theo cảm biến nghiêng", {}},
+             {Setting::kDeskWeather, Ctl::kSegment, "khi cắm sạc: 10 phút", {}},
+             {Setting::kDeskQuiet, Ctl::kSegment, "chỉ đổi giờ, không bật Wi-Fi", {}},
+             {Setting::kCount, Ctl::kAction, "Open-Meteo · trống: đoán theo mạng", {}, 0, "", "Vị trí thời tiết", Event::kDeskCity},
+             {Setting::kCount, Ctl::kAction, "desk_agent.py trên máy tính, cổng 8765", {}, 0, "", "Máy tính", Event::kDeskAgent},
+         }},
     };
     return groups;
 }
@@ -110,6 +120,7 @@ std::string SettingsView::Summary(int group) const {
     case 3: return "Làm sạch: " + v(Setting::kCleanEvery);
     case 4: return v(Setting::kLightColor) + " · " + v(Setting::kLightLevel);
     case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter);
+    case 6: return "Khi nghỉ: " + v(Setting::kDeskWhen);
     }
     return {};
 }
@@ -120,7 +131,8 @@ int SettingsView::ItemHeight(const Item& it) const {
     case Ctl::kStepper:
     case Ctl::kToggle: return 104;
     case Ctl::kSheet:
-    case Ctl::kFonts: return 100;
+    case Ctl::kFonts:
+    case Ctl::kAction: return 100;
     }
     return 100;
 }
@@ -182,7 +194,6 @@ void SettingsView::DrawTop() {
             case Event::kSync: value = status_.sync; break;
             case Event::kOpds: value = status_.opds; break;
             case Event::kClock: value = status_.clock; break;
-            case Event::kDesk: value = status_.desk; break;
             default: break;
             }
         }
@@ -201,6 +212,15 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
     const int h = ItemHeight(it);
     const Rect box{kPad, y, kW - 2 * kPad, h};
     row->box = box;
+    if (it.ctl == Ctl::kAction) {
+        std::string value;
+        if (it.event == Event::kDeskCity) value = status_.desk_city;
+        if (it.event == Event::kDeskAgent) value = status_.desk_agent;
+        value = EllipsizeLine(Face(UiSize::kSmall), value, 260);
+        ValueRow(y, h, it.label, it.note ? it.note : "", value);
+        row->control = box;
+        return;
+    }
     const std::string label = cfg.Label(it.s);
     const bool fixed_depth = it.s == Setting::kBlackDepth && calibrated_vcom_ > 0;
     std::string note = it.note ? it.note : "";
@@ -242,6 +262,8 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
         row->control = Toggle(box.Right() - tw, box.CenterY() - 20, cfg.Index(it.s) == it.on_index);
         break;
     }
+    case Ctl::kAction:
+        return;
     case Ctl::kSheet:
     case Ctl::kFonts: {
         std::string value = cfg.ValueText(it.s);
@@ -462,6 +484,8 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
             page_ = 0;
             Show();
             return Event::kNone;
+        case Ctl::kAction:
+            return it.event;
         }
         if (!changed) return Event::kNone;
         changed_ = it.s;

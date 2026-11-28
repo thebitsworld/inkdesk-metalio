@@ -1,9 +1,9 @@
 #pragma once
 
 // Settings tab (design A+). The first level lists groups ("Trang sách",
-// "Chân trang", "Đọc và phím", "Màn hình", "Đèn nền", "Nghỉ và tắt máy")
-// and the screens of their own (Wi-Fi, KOReader sync, online libraries,
-// date and time, Desk), each with its current state. A group page shows
+// "Chân trang", "Đọc và phím", "Màn hình", "Đèn nền", "Nghỉ và tắt máy",
+// "Desk") and the screens of their own (Wi-Fi, KOReader sync, online
+// libraries, date and time), each with its current state. A group page shows
 // each setting with the control its number of choices calls for:
 //   2 on/off: a switch;  2-4 short choices: segmented buttons (a tap
 //   applies);  numbers: −/+ buttons;  5-8 choices: a sheet rising from the
@@ -28,12 +28,14 @@ public:
         kSync,
         kOpds,
         kClock,
-        kDesk,
+        kDeskCity,  // type the city for the weather
+        kDeskAgent, // type the PC agent's address
+        kDeskOpen,  // show Desk now
     };
 
     /** States shown on the first level (the app knows them). */
     struct Status {
-        std::string wifi, sync, opds, clock, desk;
+        std::string wifi, sync, opds, clock, desk_city, desk_agent;
     };
     void SetStatus(const Status& s) { status_ = s; }
     /** VCOM read from the unit (mV) or 0: the black depth is then fixed. */
@@ -51,7 +53,7 @@ public:
     bool SheetOpen() const { return level_ == Level::kSheet; }
 
 private:
-    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts };
+    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts, kAction };
     struct Item {
         Setting s;
         Ctl ctl;
@@ -59,6 +61,8 @@ private:
         std::vector<const char*> labels; // short segment labels (empty: the choice texts)
         int on_index = 0;                // kToggle: the choice meaning "on"
         const char* unit = "";           // kStepper: after the value
+        const char* label = nullptr;     // kAction: its row (no setting)
+        Event event = Event::kNone;      // kAction: what a tap asks the app
     };
     struct Group {
         const char* title;

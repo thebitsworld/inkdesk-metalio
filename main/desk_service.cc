@@ -1,0 +1,207 @@
+#include "desk_service.h"
+
+#include "OpenMeteo.h"
+#include "http.h"
+#include "metalio_rtc.h"
+#include "txt_book.h" // BookCacheDir
+
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <nvs.h>
+
+#define TAG "Desk"
+
+namespace {
+
+constexpr const char* kNamespace = "desk";
+constexpr size_t kMaxBody = 16 * 1024;
+
+std::string ForecastFile() { return std::string(BookCacheDir()) + "/desk-forecast.json"; }
+
+std::string ReadNvs(nvs_handle_t h, const char* key) {
+    char buf[96];
+    size_t len = sizeof(buf);
+    return nvs_get_str(h, key, buf, &len) == ESP_OK ? std::string(buf) : std::string();
+}
+
+bool ReadFile(const std::string& path, std::string* out) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if (f == nullptr) return false;
+    char buf[1024];
+    size_t n;
+    out->clear();
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && out->size() < kMaxBody) out->append(buf, n);
+    fclose(f);
+    return true;
+}
+
+} // namespace
+
+DeskService& DeskService::Get() {
+    static DeskService d;
+    return d;
+}
+
+uint32_t DeskService::Seconds() { return static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
+
+uint32_t DeskService::Now() { return MetalioRtc_TimeValid() ? static_cast<uint32_t>(time(nullptr)) : 0; }
+
+void DeskService::Load() {
+    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READONLY, &h) == ESP_OK) {
+        city_ = ReadNvs(h, "city");
+        agent_ = ReadNvs(h, "agent");
+        place_ = ReadNvs(h, "place");
+        const std::string lat = ReadNvs(h, "lat"), lon = ReadNvs(h, "lon");
+        if (!lat.empty() && !lon.empty()) {
+            lat_ = atof(lat.c_str());
+            lon_ = atof(lon.c_str());
+            located_ = true;
+        }
+        nvs_close(h);
+    }
+    // The last forecast (and its time) from the card.
+    std::string body;
+    if (ReadFile(ForecastFile(), &body)) {
+        const size_t nl = body.find('\n'); // "<fetched at> <aqi> <pm25>\n<json>"
+        if (nl != std::string::npos) {
+            unsigned long at = 0;
+            int aqi = -1, pm = -1;
+            sscanf(body.c_str(), "%lu %d %d", &at, &aqi, &pm);
+            desk::WeatherReport w;
+            if (desk::parseForecast(body.c_str() + nl + 1, body.size() - nl - 1, static_cast<uint32_t>(at), w)) {
+                w.aqi = static_cast<int16_t>(aqi);
+                w.pm25 = static_cast<int16_t>(pm);
+                weather_ = w;
+            }
+        }
+    }
+}
+
+void DeskService::Save() {
+    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "city", city_.c_str());
+    nvs_set_str(h, "agent", agent_.c_str());
+    nvs_set_str(h, "place", place_.c_str());
+    if (located_) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "%.4f", lat_);
+        nvs_set_str(h, "lat", buf);
+        snprintf(buf, sizeof(buf), "%.4f", lon_);
+        nvs_set_str(h, "lon", buf);
+    } else {
+        nvs_erase_key(h, "lat");
+        nvs_erase_key(h, "lon");
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+void DeskService::SetCity(const std::string& city) {
+    if (city == city_ && located_) return;
+    city_ = city.substr(0, 60);
+    located_ = false; // found again at the next fetch
+    weather_ = {};
+    Save();
+}
+
+void DeskService::SetAgent(const std::string& agent) {
+    agent_ = agent.substr(0, 60);
+    pc_ = {};
+    Save();
+}
+
+bool DeskService::HasWeather() const { return desk::weatherFresh(weather_, Now()); }
+
+bool DeskService::WeatherDue(int minutes) const {
+    if (!weather_.valid) return true;
+    const uint32_t now = Now();
+    return now == 0 || now < weather_.fetchedAt || now - weather_.fetchedAt >= static_cast<uint32_t>(minutes) * 60;
+}
+
+bool DeskService::HasPc() const {
+    const uint32_t now = Now();
+    return pc_.valid && now >= pc_.receivedAt && now - pc_.receivedAt < 10 * 60;
+}
+
+bool DeskService::Locate(std::string* error) {
+    if (located_) return true;
+    desk::Place p;
+    if (!city_.empty()) {
+        const HttpResponse r = HttpRequest("GET", desk::geocodingUrl(city_.c_str()), {}, {}, kMaxBody);
+        if (!r.Ok() || !desk::parseGeocoding(r.body.c_str(), r.body.size(), p)) {
+            *error = r.Ok() ? "không tìm thấy " + city_ : "không tìm được địa điểm (" + r.error + ")";
+            return false;
+        }
+    } else {
+        const HttpResponse r = HttpRequest("GET", desk::kIpLocateUrl, {}, {}, kMaxBody);
+        if (!r.Ok() || !desk::parseIpLocate(r.body.c_str(), r.body.size(), p)) {
+            *error = "không đoán được vị trí từ mạng";
+            return false;
+        }
+    }
+    lat_ = p.lat;
+    lon_ = p.lon;
+    place_ = p.name;
+    located_ = true;
+    ESP_LOGI(TAG, "place %s at %.3f, %.3f", place_.c_str(), lat_, lon_);
+    Save();
+    return true;
+}
+
+bool DeskService::FetchWeather(std::string* error) {
+    std::string ignored;
+    if (error == nullptr) error = &ignored;
+    if (!Locate(error)) return false;
+    const int64_t t0 = esp_timer_get_time();
+    const HttpResponse r = HttpRequest("GET", desk::forecastUrl(lat_, lon_), {}, {}, kMaxBody);
+    desk::WeatherReport w;
+    const uint32_t now = Now();
+    if (!r.Ok() || !desk::parseForecast(r.body.c_str(), r.body.size(), now, w)) {
+        *error = r.Ok() ? "câu trả lời lạ" : "không lấy được thời tiết (" + (r.error.empty() ? std::to_string(r.status) : r.error) + ")";
+        ESP_LOGW(TAG, "forecast: %s", error->c_str());
+        return false;
+    }
+    int aqi = -1, pm = -1;
+    const HttpResponse a = HttpRequest("GET", desk::airQualityUrl(lat_, lon_), {}, {}, kMaxBody);
+    if (a.Ok()) desk::parseAirQuality(a.body.c_str(), a.body.size(), aqi, pm);
+    w.aqi = static_cast<int16_t>(aqi);
+    w.pm25 = static_cast<int16_t>(pm);
+    weather_ = w;
+    if (FILE* f = fopen(ForecastFile().c_str(), "wb")) {
+        fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(now), aqi, pm);
+        fwrite(r.body.data(), 1, r.body.size(), f);
+        fclose(f);
+    }
+    ESP_LOGI(TAG, "weather %d°C sky %d aqi %d in %lld ms", w.tempC, static_cast<int>(w.sky), aqi,
+             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+    return true;
+}
+
+bool DeskService::FetchPc(std::string* error) {
+    std::string ignored;
+    if (error == nullptr) error = &ignored;
+    std::string host = agent_;
+    if (host.rfind("http://", 0) == 0) host.erase(0, 7);
+    while (!host.empty() && (host.back() == '/' || host.back() == ' ')) host.pop_back();
+    if (host.empty()) {
+        *error = "chưa nhập địa chỉ desk-agent";
+        return false;
+    }
+    if (host.find(':') == std::string::npos) host += ":8765"; // desk_agent.py's port
+    const HttpResponse r = HttpRequest("GET", "http://" + host + "/v1/stats", {}, {}, 4096);
+    desk::AgentStats s;
+    if (!r.Ok() || !desk::parseAgentStats(r.body.c_str(), r.body.size(), Now(), s)) {
+        *error = r.Ok() ? "desk-agent trả lời lạ" : "không nối được desk-agent ở " + host;
+        ESP_LOGW(TAG, "agent: %s", error->c_str());
+        return false;
+    }
+    pc_ = s;
+    ESP_LOGI(TAG, "agent %s: cpu %d%% ram %.1f/%.1f", s.host, s.cpuPct, s.ramUsedGb, s.ramTotalGb);
+    return true;
+}

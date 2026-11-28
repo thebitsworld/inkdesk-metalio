@@ -70,6 +70,28 @@ public:
     }
 };
 
+// inkdesk: the canvas can be turned a quarter either way (Desk's landscape
+// face): 0 portrait, 1 landscape turned clockwise, 3 counter-clockwise.
+int s_rotation = 0;
+
+int CanvasW() { return s_rotation == 0 ? METALIO_LOGICAL_W : METALIO_LOGICAL_H; }
+int CanvasH() { return s_rotation == 0 ? METALIO_LOGICAL_H : METALIO_LOGICAL_W; }
+
+// A rectangle of the turned canvas in portrait coordinates.
+void CanvasToPortrait(int& x, int& y, int& w, int& h) {
+    if (s_rotation == 0) return;
+    const int cx = x, cy = y, cw = w, ch = h;
+    if (s_rotation == 1) {
+        x = METALIO_LOGICAL_W - cy - ch;
+        y = cx;
+    } else {
+        x = cy;
+        y = METALIO_LOGICAL_H - cx - cw;
+    }
+    w = ch;
+    h = cw;
+}
+
 EpdRect LogicalToPhysical(int x, int y, int w, int h) {
     // Same mapping as the vendor's epd_logical_to_physical: xP = yL, yP = W-1-xL.
     EpdRect r;
@@ -80,12 +102,15 @@ EpdRect LogicalToPhysical(int x, int y, int w, int h) {
     return r;
 }
 
+// Clips to the (turned) canvas, then gives portrait coordinates.
 bool ClipLogical(int& x, int& y, int& w, int& h) {
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
-    w = std::min(w, METALIO_LOGICAL_W - x);
-    h = std::min(h, METALIO_LOGICAL_H - y);
-    return w > 0 && h > 0;
+    w = std::min(w, CanvasW() - x);
+    h = std::min(h, CanvasH() - y);
+    if (w <= 0 || h <= 0) return false;
+    CanvasToPortrait(x, y, w, h);
+    return true;
 }
 
 EpdDrawMode ModeFor(metalio_refresh_t kind) {
@@ -214,9 +239,34 @@ extern "C" void metalio_panel_clear(void) {
 }
 
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
-    if (!s_status.epd || x < 0 || y < 0 || x >= METALIO_LOGICAL_W || y >= METALIO_LOGICAL_H) return;
+    if (!s_status.epd || x < 0 || y < 0 || x >= CanvasW() || y >= CanvasH()) return;
+    if (s_rotation == 1) { // inkdesk: turned canvas
+        const int cx = x;
+        x = METALIO_LOGICAL_W - 1 - y;
+        y = cx;
+    } else if (s_rotation == 3) {
+        const int cx = x;
+        x = y;
+        y = METALIO_LOGICAL_H - 1 - cx;
+    }
     epd_draw_pixel(y, METALIO_LOGICAL_W - 1 - x, static_cast<uint8_t>((gray & 0x0F) << 4),
                    metalio_panel_framebuffer());
+}
+
+extern "C" void metalio_panel_set_rotation(int quarter_turns) {
+    s_rotation = quarter_turns == 1 || quarter_turns == 3 ? quarter_turns : 0;
+}
+
+extern "C" int metalio_panel_rotation(void) {
+    return s_rotation;
+}
+
+extern "C" int metalio_panel_width(void) {
+    return CanvasW();
+}
+
+extern "C" int metalio_panel_height(void) {
+    return CanvasH();
 }
 
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {

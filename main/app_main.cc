@@ -62,6 +62,8 @@
 #include "gesture.h"
 #include "home_view.h"
 #include "quick_panel.h"
+#include "desk_service.h"
+#include "desk_view.h"
 #include "ui.h"
 
 #include <algorithm>
@@ -97,6 +99,7 @@ enum class Mode {
     Explore,    // the "Khám phá" tab
     LibHold,    // the sheet of a held book over the library
     Quick,      // the quick panel over another screen (quick_under_)
+    Desk,       // Desk's pages (clock, month, PC, Pomodoro)
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -250,10 +253,11 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent };
     void Start() {
         Settings::Get().Load();
         KoSync::Get().Load();
+        DeskService::Get().Load();
         // Building a .ttf font size takes seconds: say so.
         SdFonts::Get().SetBusyCallback([this](const std::string& m) { DrawBanner(m.c_str()); });
         Apply(Setting::kBlackDepth);
@@ -363,6 +367,9 @@ public:
             break;
         case Mode::Quick: // handled above
             break;
+        case Mode::Desk:
+            if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
+            break;
         case Mode::Settings:
             switch (settings_.Touch(p.start_x, p.start_y, g)) {
             case SettingsView::Event::kChanged:
@@ -384,8 +391,16 @@ public:
                 mode_ = Mode::Clock;
                 clock_.Open();
                 break;
-            case SettingsView::Event::kDesk:
-                DrawBanner("Desk: sắp có.");
+            case SettingsView::Event::kDeskOpen:
+                ShowDesk();
+                break;
+            case SettingsView::Event::kDeskCity:
+                StartTyping(Typing::DeskCity, "Vị trí thời tiết", "Tên thành phố, ví dụ Hà Nội (để trống: đoán theo mạng)",
+                            DeskService::Get().City(), "Lưu ›", true);
+                break;
+            case SettingsView::Event::kDeskAgent:
+                StartTyping(Typing::DeskAgent, "Máy tính (desk-agent)", "Địa chỉ máy tính, ví dụ 192.168.1.20",
+                            DeskService::Get().Agent(), "Lưu ›", true);
                 break;
             case SettingsView::Event::kNone:
                 break;
@@ -619,6 +634,14 @@ public:
         case Typing::LibrarySearch:
             if (save) library_.SetQuery(text);
             ShowLibrary();
+            break;
+        case Typing::DeskCity:
+            if (save) DeskService::Get().SetCity(text);
+            ShowSettings();
+            break;
+        case Typing::DeskAgent:
+            if (save) DeskService::Get().SetAgent(text);
+            ShowSettings();
             break;
         case Typing::None:
             break;
@@ -1401,6 +1424,10 @@ public:
         case Mode::Quick:
             CloseQuick();
             break;
+        case Mode::Desk:
+            if (k == kBoot) GoTab(tab_);
+            else desk_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight, DeskData());
+            break;
         case Mode::Clock:
             if (k == kBoot) ShowSettings(); // without saving
             break;
@@ -1472,8 +1499,8 @@ public:
 
     // Standby after the configured idle time without touch or keys (vendor: 5 minutes).
     void MaybeStandby() {
-        if (mode_ == Mode::Usb || mode_ == Mode::HardwareTest) {
-            NoteActivity(); // never while the card is on the PC or during the test screen
+        if (mode_ == Mode::Usb || mode_ == Mode::HardwareTest || (mode_ == Mode::Desk && metalio_battery().charging)) {
+            NoteActivity(); // never while the card is on the PC, the test screen or Desk on the charger
             return;
         }
         if (esp_timer_get_time() - last_activity_ >= Settings::Get().StandbyAfterUs()) Standby();
@@ -1481,6 +1508,7 @@ public:
 
     void Poll() {
         if (mode_ == Mode::Usb) usb_.Poll();
+        PollDesk();
         TrackReading();
         CheckLightSchedule();
         PollTransfer();
@@ -1519,7 +1547,9 @@ private:
         if (catalogs_.empty()) LoadCatalogs();
         st.opds = std::to_string(catalogs_.size()) + " thư viện";
         st.clock = ClockText();
-        st.desk = "sắp có";
+        DeskService& ds = DeskService::Get();
+        st.desk_city = !ds.City().empty() ? ds.City() : (ds.Place().empty() ? "Theo mạng" : ds.Place() + " (theo mạng)");
+        st.desk_agent = ds.Agent().empty() ? "Chưa nhập" : ds.Agent();
         settings_.SetStatus(st);
         settings_.Show();
     }
@@ -1664,6 +1694,9 @@ private:
         case Mode::Explore:
             ShowExplore();
             break;
+        case Mode::Desk:
+            ShowDesk();
+            break;
         default:
             ShowLibrary();
             break;
@@ -1693,7 +1726,12 @@ private:
         if (mode_ == Mode::LibHold) mode_ = Mode::Library;
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
-        if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
+        const bool desk_face = DeskOnRest(); // decided before the accelerometer is parked
+        if (desk_face) {
+            // Desk while resting: the main page, a new minute after each slice.
+            desk_.SetPage(DeskView::Page::kMain);
+            desk_.Show(DeskData(), DeskRotation());
+        } else if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
             reader_.ShowSleepScreen(SleepExtraLine());
         } else {
             DrawBanner(kResting);
@@ -1708,13 +1746,23 @@ private:
         while (true) {
             metalio_wake_t why = METALIO_WAKE_OTHER;
             const int64_t t0 = esp_timer_get_time();
-            const esp_err_t err = metalio_standby_sleep(kSliceMs, &why);
+            const esp_err_t err = metalio_standby_sleep(desk_face ? MsToNextMinute() : kSliceMs, &why);
             slept += esp_timer_get_time() - t0;
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "standby slice failed: %s", esp_err_to_name(err));
                 vTaskDelay(pdMS_TO_TICKS(1000)); // stay parked and try again
             }
             if (why == METALIO_WAKE_POWER_KEY) break;
+            if (desk_face && why == METALIO_WAKE_TIMER) {
+                // The next minute on the face (and the weather when due), then rest again.
+                if (metalio_standby_exit() == ESP_OK) {
+                    if (DeskFetch()) desk_.Show(DeskData(), desk_.Rotation());
+                    else desk_.Tick(DeskData());
+                    if (Wifi::Get().Connected()) Wifi::Get().Stop();
+                }
+                if (metalio_standby_enter() != ESP_OK) break;
+                if (metalio_battery().charging) continue; // on the charger it never powers off
+            }
             if (slept >= Settings::Get().PowerOffAfterUs() && !power_off_tried) {
                 power_off_tried = true;
                 ESP_LOGW(TAG, "standby for %lld min: power off", static_cast<long long>(slept / 60000000));
@@ -1858,7 +1906,7 @@ private:
             stats_view_.Show(stats_);
             break;
         case HomeView::Item::kWeather:
-            DrawBanner("Thời tiết: có cùng Desk (sắp có).");
+            ShowDesk(); // fetches the weather when it is due
             break;
         default:
             break;
@@ -1900,7 +1948,7 @@ private:
             stats_view_.Show(stats_);
             break;
         case ExploreView::Item::kDesk:
-            DrawBanner("Desk: sắp có.");
+            ShowDesk();
             break;
         case ExploreView::Item::kNone:
             break;
@@ -1984,9 +2032,132 @@ private:
         }
     }
 
+    // ---- Desk ----
+    DeskView::Data DeskData() {
+        DeskView::Data d;
+        const std::string path = LoadLastBookPath();
+        if (!path.empty()) {
+            d.book_title = library_.TitleOf(path);
+            d.progress = library_.ProgressOf(path);
+        }
+        const ReadingStats::Day today = stats_.Today();
+        d.today_sec = today.seconds;
+        d.goal_sec = static_cast<uint32_t>(Settings::Get().DailyGoalSeconds());
+        d.tasks = HomeView::LoadTasks();
+        d.note = desk_note_;
+        return d;
+    }
+
+    // Portrait or landscape (1 or 3) from the setting, or from how the
+    // device stands: flat or upright is portrait, on its side landscape.
+    int DeskRotation() const {
+        const int choice = Settings::Get().Index(Setting::kDeskOrient);
+        if (choice == 1) return 0;
+        int gx = 0, gy = 0, gz = 0;
+        const bool known = MetalioAccel_GetAppGravity(&gx, &gy, &gz);
+        int rotation = 0;
+        if (choice == 2) rotation = known && gx < 0 ? 3 : 1;
+        else if (known && std::abs(gz) < 700 && std::abs(gx) > 2 * std::abs(gy)) rotation = gx > 0 ? 1 : 3;
+        ESP_LOGI(TAG, "desk: gravity %d,%d,%d (%s) -> rotation %d", gx, gy, gz, known ? "fresh" : "none", rotation);
+        return rotation;
+    }
+
+    bool DeskOnRest() const {
+        if (!MetalioRtc_TimeValid()) return false; // a clock without the time is no use
+        switch (Settings::Get().Index(Setting::kDeskWhen)) {
+        case 1: return metalio_battery().charging;
+        case 2: return true;
+        default: return false;
+        }
+    }
+
+    static uint32_t MsToNextMinute() {
+        const time_t now = time(nullptr);
+        return static_cast<uint32_t>(60 - now % 60) * 1000 + 300;
+    }
+
+    void ShowDesk() {
+        mode_ = Mode::Desk;
+        desk_minute_ = time(nullptr) / 60;
+        desk_.Show(DeskData(), DeskRotation());
+        if (DeskFetch(true)) desk_.Show(DeskData(), desk_.Rotation());
+    }
+
+    // The weather (and the PC's numbers) when due, joining the saved Wi-Fi
+    // for it; Wi-Fi is left as it was found, but kept on the charger while
+    // Desk is on screen with a PC agent (a poll every minute). True if
+    // anything changed.
+    bool DeskFetch(bool announce = false) {
+        const Settings& cfg = Settings::Get();
+        DeskService& ds = DeskService::Get();
+        const struct tm t = [] {
+            struct tm l = {};
+            const time_t now = time(nullptr);
+            localtime_r(&now, &l);
+            return l;
+        }();
+        if (MetalioRtc_TimeValid() && cfg.DeskQuietAt(t.tm_hour)) return false;
+        const bool charging = metalio_battery().charging;
+        const bool weather_due = ds.WeatherDue(charging ? 10 : cfg.DeskWeatherMinutes());
+        const int64_t now_us = esp_timer_get_time();
+        const bool pc_due = !ds.Agent().empty() &&
+                            (charging ? now_us - desk_pc_at_ >= 55 * 1000000LL : weather_due);
+        if (!weather_due && !pc_due) return false;
+        if (desk_failed_at_ != 0 && now_us - desk_failed_at_ < 5 * 60 * 1000000LL) return false; // not every minute
+        Wifi& w = Wifi::Get();
+        const bool was_on = w.Connected();
+        if (!was_on) {
+            if (announce) DrawBanner("Đang lấy thời tiết…");
+            if (!w.ConnectSaved()) {
+                desk_note_ = w.SavedSsid().empty() ? "Chưa có Wi-Fi đã lưu (Cài đặt › Wi-Fi)" : "Không nối được " + w.SavedSsid();
+                desk_failed_at_ = now_us;
+                return true;
+            }
+            if (!MetalioRtc_TimeValid()) w.SyncTime();
+        }
+        std::string error;
+        if (weather_due) {
+            if (ds.FetchWeather(&error)) {
+                desk_note_.clear();
+                desk_failed_at_ = 0;
+            } else {
+                desk_note_ = "Thời tiết: " + error;
+                desk_failed_at_ = now_us;
+            }
+        }
+        if (pc_due) {
+            ds.FetchPc(nullptr);
+            desk_pc_at_ = now_us;
+        }
+        const bool keep = mode_ == Mode::Desk && charging && !ds.Agent().empty();
+        if (!was_on && !keep) w.Stop();
+        UpdateStatusLine();
+        return true;
+    }
+
+    // Every pass of the main loop: the Pomodoro, and Desk's minute.
+    void PollDesk() {
+        desk::Pomodoro& pomodoro = DeskService::Get().Pomodoro();
+        if (pomodoro.update(DeskService::Seconds()) == desk::Pomodoro::Event::PhaseEnded) {
+            ESP_LOGI(TAG, "pomodoro: %s", desk::pomodoroPhaseLabel(pomodoro.phase()));
+            for (int i = 0; i < 3; ++i) {
+                MetalioVibe_Pulse();
+                vTaskDelay(pdMS_TO_TICKS(250));
+            }
+            if (mode_ == Mode::Desk) desk_.Show(DeskData(), desk_.Rotation());
+        }
+        if (mode_ != Mode::Desk) return;
+        const int64_t minute = time(nullptr) / 60;
+        if (minute == desk_minute_) return;
+        desk_minute_ = minute;
+        if (DeskFetch()) desk_.Show(DeskData(), desk_.Rotation());
+        else desk_.Tick(DeskData());
+    }
+
     // ---- The quick panel ----
     bool QuickAllowed() const {
         return mode_ != Mode::NoteEdit && mode_ != Mode::HardwareTest && mode_ != Mode::Usb && mode_ != Mode::Quick &&
+               !(mode_ == Mode::Desk && desk_.Rotation() != 0) &&
                !(mode_ == Mode::Reader && (reader_.Selecting() || reader_.NoteOpen()));
     }
 
@@ -2080,6 +2251,11 @@ private:
     ExploreView explore_;
     HomeView home_;
     QuickPanel quick_;
+    DeskView desk_;
+    int64_t desk_minute_ = -1;      // the minute Desk shows
+    int64_t desk_pc_at_ = 0;        // esp_timer time of the last PC poll
+    int64_t desk_failed_at_ = 0;    // of the last failed fetch (tried again after 5 minutes)
+    std::string desk_note_;         // a line on Desk (an error)
     bool sd_ok_ = false;
     TxtBook book_;
     Highlights highlights_;

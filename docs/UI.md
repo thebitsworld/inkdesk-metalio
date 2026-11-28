@@ -27,6 +27,24 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
 - **Bảng nhanh** (`quick_panel`): pulled down from the top edge on any
   screen, reading included. Brightness, white/yellow mix, tiles for the
   light, Wi-Fi, USB and resting now.
+- **Desk** (`desk_view`, `desk_service`, after the X4 Pro): four pages
+  swiped sideways (main, month, PC, Pomodoro); a tap on the main page or
+  BOOT leaves. Open from Khám phá, Cài đặt › Desk or the weather on Hôm
+  nay. Stood on its side (accelerometer, or "Ngang" in the settings) the
+  main page is drawn landscape (`metalio_panel_set_rotation`).
+  - Weather: Open-Meteo (forecast and air quality, plain HTTP, no key) for
+    the city in Cài đặt › Desk, or the place found from the IP address;
+    every 10 minutes on the charger, 30 min / 1 h / 2 h on battery; none
+    in the quiet hours. The last forecast is kept in the cache folder.
+  - PC: `desk_agent.py` from xteink-pokemon-game's `tools/desk-agent` on
+    the PC (the same one the X4 Pro uses), address typed in the settings
+    (port 8765 by default); polled every minute on the charger while Desk
+    is on screen (Wi-Fi stays on then), else with the weather. No mDNS
+    discovery yet.
+  - Resting: with "Hiện Desk khi nghỉ" (default: while charging) the
+    standby screen is Desk's main page, woken each minute by the timer
+    for the clock (a partial refresh, a full one on the hour) and the
+    weather when due. On the charger it never powers off.
 
 ## Gestures (`gesture.h`)
 

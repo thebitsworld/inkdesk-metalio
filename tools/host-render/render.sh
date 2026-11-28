@@ -46,6 +46,10 @@ extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray
 extern "C" void metalio_panel_clear(void);
 extern "C" int metalio_panel_refresh(metalio_refresh_t kind);
 extern "C" int metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+extern "C" void metalio_panel_set_rotation(int quarter_turns);
+extern "C" int metalio_panel_rotation(void);
+extern "C" int metalio_panel_width(void);
+extern "C" int metalio_panel_height(void);
 typedef struct { int level; int mv; bool charging; } metalio_battery_t;
 inline metalio_battery_t metalio_battery(void) { return {82, 3900, false}; }
 H
@@ -101,10 +105,16 @@ cat > "$BUILD/kosync_stub.cc" <<'CC'
 #include "kosync.h"
 KoSync& KoSync::Get() { static KoSync k; return k; }
 CC
+# No network on the PC preview: requests get no answer.
+cat > "$BUILD/http_stub.cc" <<'CC'
+#include "http.h"
+HttpResponse HttpRequest(const char*, const std::string&, const HttpHeaders&, const std::string&, size_t) { return {}; }
+CC
 ID=$R/components/image_decode
 # The interface kit and the screens built on it (design A+).
 DK=$R/components/desk
 UI_SRCS="$R/main/ui.cc $R/main/gesture.cc $R/main/explore_view.cc $R/main/quick_panel.cc $R/main/home_view.cc \
+  $R/main/desk_view.cc $R/main/desk_service.cc $BUILD/http_stub.cc \
   $DK/Lunar.cpp $DK/Pomodoro.cpp $DK/DeskWeather.cpp $DK/OpenMeteo.cpp $DK/AgentStats.cpp $DK/json_lite.cc"
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
 # The firmware embeds the hyphenation patterns with EMBED_TXTFILES; same symbols here.

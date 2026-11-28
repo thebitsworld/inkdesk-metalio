@@ -42,20 +42,39 @@
 #include "explore_view.h"
 #include "quick_panel.h"
 #include "home_view.h"
+#include "desk_view.h"
+#include "desk_service.h"
+#include "AgentStats.h"
 #include "OpenMeteo.h"
 #include <sys/stat.h>
 
 static uint8_t g_fb[1216][684];
 
+static int g_rotation = 0; // as metalio_bsp.cc: 0 portrait, 1 / 3 landscape
+extern "C" int metalio_panel_width(void) { return g_rotation ? 1216 : 684; }
+extern "C" int metalio_panel_height(void) { return g_rotation ? 684 : 1216; }
+extern "C" void metalio_panel_set_rotation(int q) { g_rotation = q == 1 || q == 3 ? q : 0; }
+extern "C" int metalio_panel_rotation(void) { return g_rotation; }
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
-  if (x < 0 || y < 0 || x >= 684 || y >= 1216) return;
+  if (x < 0 || y < 0 || x >= metalio_panel_width() || y >= metalio_panel_height()) return;
+  if (g_rotation == 1) {
+    const int cx = x;
+    x = 683 - y;
+    y = cx;
+  } else if (g_rotation == 3) {
+    const int cx = x;
+    x = y;
+    y = 1215 - cx;
+  }
   g_fb[y][x] = gray;
 }
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {
   for (int j = y; j < y + h; ++j)
     for (int i = x; i < x + w; ++i) metalio_panel_pixel(i, j, gray);
 }
-extern "C" void metalio_panel_clear(void) { metalio_panel_fill_rect(0, 0, 684, 1216, 15); }
+extern "C" void metalio_panel_clear(void) {
+  for (auto& row : g_fb) for (auto& p : row) p = 15;
+}
 extern "C" int metalio_panel_refresh(metalio_refresh_t) { return 0; }
 extern "C" int metalio_panel_refresh_area(metalio_refresh_t, int, int, int, int) { return 0; }
 
@@ -276,7 +295,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       ClockView clock;
       clock.Open();
     } else if (step == "settings") {
-      settings_view.SetStatus({"Nha Minh 5G", "mickbo", "Gutenberg", "08:42 28/11", "Khi đang sạc"});
+      settings_view.SetStatus({"Nha Minh 5G", "mickbo", "2 thư viện", "08:42 28/11", "Hà Nội", "192.168.1.20"});
       settings_view.ShowTop();
     } else if (sscanf(step.c_str(), "stap %d,%d", &x, &y) == 2) { // a tap on the settings
       const SettingsView::Event e = settings_view.Touch(x, y, Gesture::kTap);
@@ -286,6 +305,40 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       settings_view.Touch(400, 600, Gesture::kSwipeLeft);
     } else if (step == "sback") {
       settings_view.Back();
+    } else if (step.rfind("desk", 0) == 0) {
+      // Desk with a forecast in the cache folder and made-up PC numbers.
+      static DeskView desk_view;
+      static bool loaded = false;
+      if (!loaded) {
+        loaded = true;
+        FILE* f = fopen((out + "/cache/desk-forecast.json").c_str(), "w");
+        fprintf(f, "%lu 78 24\n", static_cast<unsigned long>(time(nullptr)));
+        fputs(R"({"current":{"time":"2026-11-28T08:00","temperature_2m":23.6,"weather_code":2,"is_day":1},)"
+              R"("hourly":{"time":["2026-11-28T08:00"],"weather_code":[2,2,1,1,0,3,3,61,61,63,3,3],)"
+              R"("temperature_2m":[23.6,24,25,26,26,25,24,23,22,21,21,20]},)"
+              R"("daily":{"temperature_2m_max":[26.2],"temperature_2m_min":[19.1]}})", f);
+        fclose(f);
+        DeskService::Get().Load();
+        const char* pc = R"({"v":1,"host":"PC-VANPHONG","cpu":23,"ram":[19.5,32],"disks":[["C:",412,1000]],)"
+                         R"("net":[2400000,180000],"uptime":274000,"claude":{"session":[34,1795183200],"week":[58,1795417200]}})";
+        desk::AgentStats s;
+        desk::parseAgentStats(pc, strlen(pc), static_cast<uint32_t>(time(nullptr)), s);
+        DeskService::Get().SetPc(s);
+      }
+      DeskView::Data d;
+      d.book_title = "Atomic Habits";
+      d.progress = 420;
+      d.today_sec = 25 * 60;
+      d.goal_sec = 30 * 60;
+      d.tasks = {{false, "Họp 14:00", 0}, {true, "Đi chợ", 1}, {false, "Đọc 30 phút", 2}};
+      int rotation = 0;
+      if (step == "deskmonth") desk_view.SetPage(DeskView::Page::kMonth);
+      else if (step == "deskpc") desk_view.SetPage(DeskView::Page::kPc);
+      else if (step == "deskpomo") desk_view.SetPage(DeskView::Page::kPomodoro);
+      else if (step == "deskland") rotation = 1;
+      else desk_view.SetPage(DeskView::Page::kMain);
+      if (step == "deskpomo") DeskService::Get().Pomodoro().toggle(DeskService::Seconds() - 7 * 60);
+      desk_view.Show(d, rotation);
     } else if (step == "explore") {
       ExploreView view;
       view.Show("Đã đăng nhập: mickbo", "Hôm nay 25 phút · chuỗi 6 ngày");

@@ -75,6 +75,18 @@ esp_err_t metalio_panel_refresh(metalio_refresh_t kind);
 esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
 
 /**
+ * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:
+ * 0 portrait (684 x 1216, the default), 1 landscape turned clockwise, 3
+ * counter-clockwise (1216 x 684). For Desk's landscape face; set 0 again
+ * before drawing anything else.
+ */
+void metalio_panel_set_rotation(int quarter_turns);
+int metalio_panel_rotation(void);
+/** Size of the canvas as turned. */
+int metalio_panel_width(void);
+int metalio_panel_height(void);
+
+/**
  * Panel VCOM in millivolts (absolute value). Defaults to EPD_VCOM_MV; each unit
  * has its own value stored in the Bluetooth chip (Settings > Screen > Black
  * depth on the stock firmware). Clamped to EPD_VCOM_MIN_MV..EPD_VCOM_MAX_MV.

@@ -120,15 +120,17 @@ mean "read the vendor code, write our own".
 
 ## Phase 2: Desk and standby (3-4 weeks)
 
-- [ ] Desk as on the owner's X4 Pro (xteink-pokemon-game, decided 28
+- [x] Desk as on the owner's X4 Pro (xteink-pokemon-game, decided 28
       November 2026): its pure code is in `components/desk` (lunar
       calendar, Open-Meteo, PC agent, Pomodoro; its own tests pass on our
       copy). Four pages swiped sideways: main (clock, lunar date, next
       milestone, weather card with rain and AQI, PC strip, reading and
       tasks), month (lunar days, giờ hoàng đạo), PC (one desk-agent serves
       both devices), Pomodoro; a landscape main page when stood sideways.
-      Drawn with our UI kit, not LVGL.
-- [ ] Standby faces refreshed once a minute under the vendor's light sleep;
+      Drawn with our UI kit, not LVGL. Done 28 November 2026 (docs/UI.md),
+      not yet tried on the device; PC agent address typed (no mDNS yet).
+- [~] Standby faces refreshed once a minute under the vendor's light sleep
+      (Desk's face while charging, 28 November 2026; current not measured);
       measure current and set a target (for example more than a week of
       standby).
 - [ ] Calendar (ICS), local to-do list, frontlight schedule.

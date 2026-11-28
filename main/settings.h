@@ -36,6 +36,11 @@ enum class Setting : int {
     kFontFamily,
     kDailyGoal, // reading goal per day (the stats screen)
     kLibraryView, // the library as covers or a list (its footer button)
+    // Desk (design A+, as on the X4 Pro).
+    kDeskWhen,    // the Desk face while resting: never, while charging, always
+    kDeskOrient,  // its orientation: from the accelerometer, portrait, landscape
+    kDeskWeather, // weather interval on battery (10 minutes while charging)
+    kDeskQuiet,   // quiet hours: the clock only, no Wi-Fi
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
@@ -94,6 +99,10 @@ public:
     /** Hour the light goes on / off by itself, or -1. */
     int LightOnHour() const;
     int LightOffHour() const;
+    /** Minutes between weather fetches on battery. */
+    int DeskWeatherMinutes() const;
+    /** `hour` (local) is in the Desk's quiet hours. */
+    bool DeskQuietAt(int hour) const;
     /** Reading font from the card ("" = the built-in `kFontFamily`), saved. */
     const std::string& FontName() const { return font_name_; }
     void SetFontName(const std::string& name);

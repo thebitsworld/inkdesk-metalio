@@ -67,6 +67,12 @@ constexpr int kWarmthOf[] = {100, 0, 50}; // kColorTexts: warm, cool, both
 constexpr const char* kGoalTexts[] = {"Không", "15 phút", "30 phút", "45 phút", "60 phút"};
 constexpr int kGoalSeconds[] = {0, 15 * 60, 30 * 60, 45 * 60, 60 * 60};
 constexpr const char* kLibraryTexts[] = {"Bìa sách", "Danh sách"};
+// Desk (the X4 Pro's choices).
+constexpr const char* kDeskWhenTexts[] = {"Không", "Khi đang sạc", "Mọi lúc nghỉ"};
+constexpr const char* kDeskOrientTexts[] = {"Tự động", "Dọc", "Ngang"};
+constexpr const char* kDeskWeatherTexts[] = {"30 phút", "1 giờ", "2 giờ"};
+constexpr int kDeskWeatherMin[] = {30, 60, 120};
+constexpr const char* kDeskQuietTexts[] = {"Không", "23:00 – 6:00", "22:00 – 7:00"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -95,6 +101,10 @@ const Spec kSpecs[] = {
     SPEC("family", "Kiểu chữ", 0, kFamilyTexts),
     SPEC("goal", "Mục tiêu mỗi ngày", 2, kGoalTexts),
     SPEC("libview", "Thư viện", 0, kLibraryTexts),
+    SPEC("deskwhen", "Hiện Desk khi nghỉ", 1, kDeskWhenTexts),
+    SPEC("deskor", "Chiều màn hình", 0, kDeskOrientTexts),
+    SPEC("deskwx", "Thời tiết khi chạy pin", 1, kDeskWeatherTexts),
+    SPEC("deskquiet", "Giờ yên tĩnh", 1, kDeskQuietTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -251,4 +261,16 @@ uint8_t Settings::LightLevel() const {
 
 int Settings::CleanEvery() const {
     return kClean[Index(Setting::kCleanEvery)];
+}
+
+int Settings::DeskWeatherMinutes() const {
+    return kDeskWeatherMin[Index(Setting::kDeskWeather)];
+}
+
+bool Settings::DeskQuietAt(int hour) const {
+    switch (Index(Setting::kDeskQuiet)) {
+    case 1: return hour >= 23 || hour < 6;
+    case 2: return hour >= 22 || hour < 7;
+    default: return false;
+    }
 }
