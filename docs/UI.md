@@ -71,9 +71,10 @@ powers off), each chosen from one list of actions (pages, chapters, light,
 quick panel, reader menu, contents, bookmark, search, sync, Hôm nay,
 library, Desk, rest, clean refresh, font size, leave the book). They apply
 on the reading page; elsewhere the keys navigate (volume and the right
-touch key: next/previous page, BOOT: back, the middle touch key: back in
-a sub-screen, the previous page on the tabs, the book on Hôm nay, the left
-touch key: Hôm nay, held: the quick panel). Switches turn off the
+touch key: next page, the middle touch key: previous page, BOOT and the
+left touch key: back one level (the tabs: Hôm nay), the left one held:
+Hôm nay). Touch keys by default, the owner's layout: left back / held Hôm
+nay, middle left, right right. Switches turn off the
 light gestures on the page edges. The touch keys are found from the panel's
 raw coordinates past the display (y 1600, x 100/200/300, vendor
 `TOUCH_VK_*`); a touch there never reaches the screen below.

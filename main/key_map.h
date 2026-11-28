@@ -4,8 +4,9 @@
 // cứng & cử chỉ"): a short and a long press for each physical key and each
 // of the three touch keys under the screen, chosen from one list of
 // actions; plus switches for the light gestures on the page edges.
-// Outside a book the keys keep navigating (volume: pages, BOOT and the
-// middle touch key: back, the left one: Hôm nay, the right one: next page). Kept in NVS namespace "keys"; actions are stored by
+// Outside a book the keys keep navigating (volume and the middle / right
+// touch keys: previous / next page, BOOT and the left touch key: back, held
+// left: Hôm nay). Kept in NVS namespace "keys"; actions are stored by
 // number, so new ones are only ever appended.
 
 #include <cstdint>

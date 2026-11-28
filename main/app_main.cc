@@ -1445,43 +1445,44 @@ public:
             RunAction(long_press ? km.Long(kInputs[key]) : km.Short(kInputs[key]));
             return;
         }
-        if (mode_ == Mode::NoteEdit || mode_ == Mode::HardwareTest) return;
-        // Elsewhere they navigate: home (held: the quick panel), back or the
-        // previous page, the next page.
+        if (mode_ == Mode::NoteEdit || mode_ == Mode::HardwareTest || mode_ == Mode::Usb) return;
+        // Elsewhere (the owner's layout): left back one level, held Hôm nay;
+        // middle to the left (previous page), right to the right.
         if (key == 0) {
-            if (long_press) {
-                if (QuickAllowed()) OpenQuick();
-            } else if (mode_ == Mode::Reader) {
-                OnKey(kBoot); // closes what is open over the page
-            } else {
-                GoTab(ui::Tab::kToday);
-            }
-        } else if (key == 2) {
-            OnKey(kVolDown); // next page
+            if (long_press) GoTab(ui::Tab::kToday);
+            else BackOneLevel();
         } else {
-            // The middle key: back where there is a level to go back to; on
-            // the tabs the previous page (Hôm nay: go on reading).
-            switch (mode_) {
-            case Mode::Today: {
-                const std::string path = LoadLastBookPath();
-                if (!path.empty() && !OpenBook(path)) ShowToday();
-                break;
-            }
-            case Mode::Library:
-            case Mode::Explore:
-                OnKey(kVolUp);
-                break;
-            case Mode::Settings:
-                if (!settings_.Back()) OnKey(kVolUp);
-                break;
-            default:
-                OnKey(kBoot);
-                break;
-            }
+            OnKey(key == 1 ? kVolUp : kVolDown);
         }
     }
 
-    /** A volume key held in a book: the next or previous chapter. */
+    // One level up from where we are; the tabs go to Hôm nay.
+    void BackOneLevel() {
+        switch (mode_) {
+        case Mode::Today:
+            break;
+        case Mode::Library:
+        case Mode::Explore:
+            GoTab(ui::Tab::kToday);
+            break;
+        case Mode::Settings:
+            if (!settings_.Back()) GoTab(ui::Tab::kToday);
+            break;
+        case Mode::LibHold:
+            ShowLibrary();
+            break;
+        case Mode::Quick:
+            CloseQuick();
+            break;
+        case Mode::Desk:
+            GoTab(tab_);
+            break;
+        default:
+            OnKey(kBoot); // each screen's own back (the reader's menu, the contents, the network screens)
+            break;
+        }
+    }
+
     void OnKeyLong(int k) {
         if (!ReadingPage()) return;
         RunAction(KeyMap::Get().Long(InputOf(k)));

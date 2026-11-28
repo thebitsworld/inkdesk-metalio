@@ -18,7 +18,7 @@ KeyMap& KeyMap::Get() {
 void KeyMap::Defaults() {
     // As before this screen: the volume keys turn pages (which one forward
     // from "Phím âm lượng"), held they step chapters; BOOT leaves the book;
-    // power switches the light; the touch keys: home, back a page, on a page.
+    // power switches the light; the touch keys: back (held: Hôm nay), left, right.
     const Action fwd = kNextPage, back = kPrevPage;
     short_[kVolDown] = vol_down_forward_ ? fwd : back;
     short_[kVolUp] = vol_down_forward_ ? back : fwd;
@@ -28,8 +28,8 @@ void KeyMap::Defaults() {
     long_[kBoot] = kNone;
     short_[kPower] = kToggleLight;
     long_[kPower] = kNone;
-    short_[kTouchHome] = kHome;
-    long_[kTouchHome] = kQuickPanel;
+    short_[kTouchHome] = kLeaveBook; // the owner's layout: back, held: Hôm nay
+    long_[kTouchHome] = kHome;
     short_[kTouchPrev] = kPrevPage;
     long_[kTouchPrev] = kPrevChapter;
     short_[kTouchNext] = kNextPage;
