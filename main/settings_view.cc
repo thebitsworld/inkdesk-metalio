@@ -70,8 +70,7 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
          }},
         {"Đọc và phím",
          {
-             {Setting::kKeyDirection, Ctl::kSegment, "phím nào lật sang trang sau", {"Xuống: trang sau", "Lên: trang sau"}},
-             {Setting::kKeyHold, Ctl::kToggle, "giữ phím âm lượng để sang chương", {}, 0},
+             {Setting::kCount, Ctl::kKeys, "nút bấm, phím chạm, cử chỉ mép trang", {}, 0, "", "Phím và cử chỉ"},
              {Setting::kDailyGoal, Ctl::kStepper, "phút đọc mỗi ngày", {}, 0, ""},
              {Setting::kLibraryView, Ctl::kSegment, "thư viện hiện", {}},
          }},
@@ -116,7 +115,7 @@ std::string SettingsView::Summary(int group) const {
         return family + " " + v(Setting::kFontSize) + " · lề " + v(Setting::kMargin);
     }
     case 1: return v(Setting::kFooterLeft) + " · " + v(Setting::kFooterRight);
-    case 2: return cfg.Index(Setting::kDailyGoal) == 0 ? v(Setting::kKeyDirection) : "Mục tiêu " + v(Setting::kDailyGoal);
+    case 2: return cfg.Index(Setting::kDailyGoal) == 0 ? "Phím và cử chỉ" : "Mục tiêu " + v(Setting::kDailyGoal);
     case 3: return "Làm sạch: " + v(Setting::kCleanEvery);
     case 4: return v(Setting::kLightColor) + " · " + v(Setting::kLightLevel);
     case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter);
@@ -132,7 +131,8 @@ int SettingsView::ItemHeight(const Item& it) const {
     case Ctl::kToggle: return 104;
     case Ctl::kSheet:
     case Ctl::kFonts:
-    case Ctl::kAction: return 100;
+    case Ctl::kAction:
+    case Ctl::kKeys: return 100;
     }
     return 100;
 }
@@ -156,6 +156,12 @@ void SettingsView::Show() {
         break;
     case Level::kFonts:
         DrawFonts();
+        break;
+    case Level::kKeys:
+        DrawKeys();
+        break;
+    case Level::kActions:
+        DrawActions();
         break;
     }
     TabBar(Tab::kSettings);
@@ -212,7 +218,7 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
     const int h = ItemHeight(it);
     const Rect box{kPad, y, kW - 2 * kPad, h};
     row->box = box;
-    if (it.ctl == Ctl::kAction) {
+    if (it.ctl == Ctl::kAction || it.ctl == Ctl::kKeys) {
         std::string value;
         if (it.event == Event::kDeskCity) value = status_.desk_city;
         if (it.event == Event::kDeskAgent) value = status_.desk_agent;
@@ -263,6 +269,7 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
         break;
     }
     case Ctl::kAction:
+    case Ctl::kKeys:
         return;
     case Ctl::kSheet:
     case Ctl::kFonts: {
@@ -373,8 +380,13 @@ bool SettingsView::Back() {
         level_ = Level::kGroup;
         break;
     case Level::kFonts:
+    case Level::kKeys:
         level_ = Level::kGroup;
         page_ = 0;
+        break;
+    case Level::kActions:
+        level_ = Level::kKeys;
+        page_ = keys_page_;
         break;
     }
     Show();
@@ -422,6 +434,18 @@ SettingsView::Event SettingsView::Touch(int x, int y, Gesture g) {
             level_ = Level::kGroup;
             group_ = e.group;
             page_ = 0;
+            Show();
+            return Event::kNone;
+        }
+        return Event::kNone;
+    }
+    if (level_ == Level::kKeys) return TouchKeys(x, y);
+    if (level_ == Level::kActions) {
+        for (const Row& r : rows_) {
+            if (!r.box.Hit(x, y)) continue;
+            KeyMap::Get().Set(key_input_, key_long_, static_cast<KeyMap::Action>(r.item));
+            level_ = Level::kKeys;
+            page_ = keys_page_;
             Show();
             return Event::kNone;
         }
@@ -486,6 +510,11 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
             return Event::kNone;
         case Ctl::kAction:
             return it.event;
+        case Ctl::kKeys:
+            level_ = Level::kKeys;
+            page_ = 0;
+            Show();
+            return Event::kNone;
         }
         if (!changed) return Event::kNone;
         changed_ = it.s;
@@ -495,6 +524,124 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
         DrawItem(it, r.box.y, &again);
         metalio_panel_refresh_area(METALIO_REFRESH_GRAY, r.box.x, r.box.y, r.box.w, r.box.h);
         return Event::kChanged;
+    }
+    return Event::kNone;
+}
+
+// ---- Keys and gestures ------------------------------------------------------
+
+namespace {
+constexpr int kKeyRowH = 132;
+constexpr int kItemReset = 1000, kItemEdgeLeft = 1001, kItemEdgeRight = 1002;
+} // namespace
+
+void SettingsView::DrawKeys() {
+    Header("Phím và cử chỉ", true);
+    const KeyMap& km = KeyMap::Get();
+    // Pages: the keys, then the gestures and the reset.
+    struct Line {
+        int item; // input, or one of kItem...
+        int h;
+    };
+    std::vector<Line> lines;
+    for (int i = 0; i < KeyMap::kInputCount; ++i) lines.push_back({i, kKeyRowH});
+    lines.push_back({kItemEdgeLeft, 104});
+    lines.push_back({kItemEdgeRight, 104});
+    lines.push_back({kItemReset, 92});
+    std::vector<int> page_of(lines.size());
+    int page = 0, y = kTop;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (y + lines[i].h > kBottom) {
+            ++page;
+            y = kTop;
+        }
+        page_of[i] = page;
+        y += lines[i].h;
+    }
+    pages_ = page + 1;
+    page_ = std::min(page_, pages_ - 1);
+    rows_.clear();
+    y = kTop;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (page_of[i] != page_) continue;
+        const int item = lines[i].item;
+        const Rect box{kPad, y, kW - 2 * kPad, lines[i].h};
+        if (item < KeyMap::kInputCount) {
+            const auto in = static_cast<KeyMap::Input>(item);
+            Text(UiSize::kBodyBold, KeyMap::InputName(in), box.x, y + 36);
+            const bool has_long = KeyMap::HasLong(in);
+            const int bw = has_long ? (box.w - 12) / 2 : box.w;
+            for (int l = 0; l < (has_long ? 2 : 1); ++l) {
+                const Rect b{box.x + l * (bw + 12), y + 52, bw, 66};
+                Frame(b, 2, kBlack);
+                Text(UiSize::kCaption, l ? "Giữ" : (in == KeyMap::kPower ? "Nhấn (giữ 3 giây: tắt máy)" : "Nhấn"), b.x + 12, b.y + 24, kInk2);
+                Text(UiSize::kSmallBold, KeyMap::ActionName(l ? km.Long(in) : km.Short(in)), b.x + 12, b.y + 56, kBlack, kWhite, b.w - 40);
+                DrawIcon(Icon::kNext, b.Right() - 30, b.CenterY() - 11, 22, kInk2);
+                rows_.push_back({b, b, item * 2 + l});
+            }
+        } else if (item == kItemReset) {
+            const Rect r = ValueRow(y, box.h, "Đặt lại như ban đầu", "các phím và cử chỉ", "");
+            rows_.push_back({r, r, item});
+        } else {
+            const bool left = item == kItemEdgeLeft;
+            Text(UiSize::kBody, left ? "Vuốt dọc mép trái" : "Vuốt dọc mép phải", box.x, box.CenterY() - 4);
+            Text(UiSize::kCaption, left ? "trong sách: độ sáng đèn" : "trong sách: màu đèn trắng – vàng", box.x,
+                 box.CenterY() + 30, kInk2);
+            const Rect t = Toggle(box.Right() - 76, box.CenterY() - 20, left ? km.EdgeBrightness() : km.EdgeWarmth());
+            HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+            rows_.push_back({box, t, item});
+        }
+        y += lines[i].h;
+    }
+    if (page_ == 0) Text(UiSize::kCaption, "Áp dụng khi đọc sách; ngoài sách phím vẫn để lật, quay lại.", kPad, kBottom - 14, kInk2);
+    PageFooter(page_, pages_, true);
+}
+
+void SettingsView::DrawActions() {
+    const KeyMap& km = KeyMap::Get();
+    Header(std::string(KeyMap::InputName(key_input_)) + (key_long_ ? " · giữ" : " · nhấn"), true);
+    const KeyMap::Action chosen = key_long_ ? km.Long(key_input_) : km.Short(key_input_);
+    constexpr int kRowH = 84;
+    const int per_page = (kBottom - kTop) / kRowH;
+    const int count = KeyMap::kActionCount;
+    pages_ = (count + per_page - 1) / per_page;
+    page_ = std::min(page_, pages_ - 1);
+    rows_.clear();
+    int y = kTop;
+    for (int a = page_ * per_page; a < count && a < (page_ + 1) * per_page; ++a) {
+        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        Ring(box.x + 18, box.CenterY(), 17, 3, kBlack);
+        if (a == chosen) Disc(box.x + 18, box.CenterY(), 9, kBlack);
+        TextMiddle(a == chosen ? UiSize::kBodyBold : UiSize::kBody, KeyMap::ActionName(static_cast<KeyMap::Action>(a)),
+                   {box.x + 56, box.y, box.w - 56, box.h}, false);
+        HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+        rows_.push_back({box, box, a});
+        y += kRowH;
+    }
+    PageFooter(page_, pages_, true);
+}
+
+SettingsView::Event SettingsView::TouchKeys(int x, int y) {
+    KeyMap& km = KeyMap::Get();
+    for (const Row& r : rows_) {
+        if (!r.box.Hit(x, y)) continue;
+        if (r.item == kItemReset) {
+            km.Reset();
+            Show();
+        } else if (r.item == kItemEdgeLeft || r.item == kItemEdgeRight) {
+            if (r.item == kItemEdgeLeft) km.SetEdgeBrightness(!km.EdgeBrightness());
+            else km.SetEdgeWarmth(!km.EdgeWarmth());
+            Fill(r.box, kWhite);
+            Show();
+        } else {
+            key_input_ = static_cast<KeyMap::Input>(r.item / 2);
+            key_long_ = r.item % 2 == 1;
+            keys_page_ = page_;
+            level_ = Level::kActions;
+            page_ = 0;
+            Show();
+        }
+        return Event::kNone;
     }
     return Event::kNone;
 }

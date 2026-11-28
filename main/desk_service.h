@@ -4,10 +4,14 @@
 // in Settings › Desk, else found from the public IP), Open-Meteo's forecast
 // and air quality (plain HTTP, no key), the PC agent's numbers
 // (desk_agent.py from xteink-pokemon-game, GET http://<address>/v1/stats),
-// and the Pomodoro timer. Fetching needs Wi-Fi connected (the caller joins
-// and leaves). The last forecast is kept on the card so a restart still
-// has it. NVS namespace "desk": city, agent, place.
+// and the Pomodoro timer. The last forecast is kept on the card so a
+// restart still has it. NVS namespace "desk": city, agent, place.
+//
+// Fetching runs in a task of its own (StartFetch), joining the saved Wi-Fi
+// if needed, so the screen stays usable; it only fills a result, which the
+// main loop applies (TakeResult). FetchNow does the same in place (standby).
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -17,6 +21,19 @@
 
 class DeskService {
 public:
+    struct Result {
+        bool weather = false, pc = false; // what was asked
+        bool joined = false;              // Wi-Fi was joined for it (leave it after)
+        bool wifi_failed = false;
+        bool weather_ok = false, pc_ok = false;
+        desk::WeatherReport w;
+        desk::AgentStats stats;
+        bool located = false; // a new place (lat, lon, name)
+        double lat = 0, lon = 0;
+        std::string place, body, error;
+        int aqi = -1, pm25 = -1;
+    };
+
     static DeskService& Get();
     void Load();
 
@@ -34,14 +51,20 @@ public:
     bool HasWeather() const;
     /** Time for a new forecast: older than `minutes` (or none). */
     bool WeatherDue(int minutes) const;
-    bool FetchWeather(std::string* error);
 
     const desk::AgentStats& Pc() const { return pc_; }
     /** Numbers younger than ten minutes. */
     bool HasPc() const;
-    bool FetchPc(std::string* error);
     /** PC numbers from elsewhere (the host preview). */
     void SetPc(const desk::AgentStats& s) { pc_ = s; }
+
+    /** Fetch in the background; false if a fetch is still running. */
+    bool StartFetch(bool weather, bool pc);
+    bool Busy() const { return running_.load(); }
+    /** The background fetch finished: its result, applied here. False while running or none. */
+    bool TakeResult(Result* out);
+    /** Fetch here and now (joins Wi-Fi if needed), applied. */
+    Result FetchNow(bool weather, bool pc);
 
     desk::Pomodoro& Pomodoro() { return pomodoro_; }
     /** Seconds on a clock that keeps counting in light sleep (for the Pomodoro). */
@@ -50,8 +73,10 @@ public:
     static uint32_t Now();
 
 private:
-    bool Locate(std::string* error);
+    void Fetch(Result* r) const; // any task: reads the settings, writes only `r`
+    void Apply(const Result& r); // the main task
     void Save();
+    static void Task(void* arg);
 
     std::string city_, agent_, place_;
     double lat_ = 0, lon_ = 0;
@@ -59,4 +84,6 @@ private:
     desk::WeatherReport weather_;
     desk::AgentStats pc_;
     desk::Pomodoro pomodoro_;
+    std::atomic<bool> running_{false}, finished_{false};
+    Result job_;
 };

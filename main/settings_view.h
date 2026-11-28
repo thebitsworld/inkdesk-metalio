@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "gesture.h"
+#include "key_map.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -53,7 +54,7 @@ public:
     bool SheetOpen() const { return level_ == Level::kSheet; }
 
 private:
-    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts, kAction };
+    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts, kAction, kKeys };
     struct Item {
         Setting s;
         Ctl ctl;
@@ -68,7 +69,7 @@ private:
         const char* title;
         std::vector<Item> items;
     };
-    enum class Level { kTop, kGroup, kSheet, kFonts };
+    enum class Level { kTop, kGroup, kSheet, kFonts, kKeys, kActions };
     // A drawn row: where, and what a touch on it does.
     struct Row {
         ui::Rect box, control;
@@ -82,6 +83,9 @@ private:
     void DrawGroup();
     void DrawItem(const Item& it, int y, Row* row);
     void DrawFonts();
+    void DrawKeys();
+    void DrawActions();
+    Event TouchKeys(int x, int y);
     void OpenSheet(int item);
     std::vector<std::string> FontChoices() const; // "" for each built-in, then card families
     int FontChosen() const;
@@ -94,6 +98,9 @@ private:
     int group_ = 0;
     int page_ = 0, pages_ = 1;
     int sheet_item_ = -1;
+    KeyMap::Input key_input_ = KeyMap::kVolUp; // the key whose action is being chosen
+    bool key_long_ = false;
+    int keys_page_ = 0;
     Setting changed_ = Setting::kCount;
     std::vector<Row> rows_;
     ui::Sheet sheet_;

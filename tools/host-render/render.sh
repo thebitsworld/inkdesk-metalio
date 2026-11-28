@@ -110,11 +110,25 @@ cat > "$BUILD/http_stub.cc" <<'CC'
 #include "http.h"
 HttpResponse HttpRequest(const char*, const std::string&, const HttpHeaders&, const std::string&, size_t) { return {}; }
 CC
+# Desk's fetch task: no tasks on the PC (the fetch is refused).
+mkdir -p "$BUILD/inc/freertos"
+cat > "$BUILD/inc/freertos/FreeRTOS.h" <<'H'
+#pragma once
+#define pdPASS 1
+#define pdMS_TO_TICKS(ms) (ms)
+H
+cat > "$BUILD/inc/freertos/task.h" <<'H'
+#pragma once
+typedef void (*TaskFunction_t)(void*);
+inline int xTaskCreate(TaskFunction_t, const char*, unsigned, void*, unsigned, void*) { return 0; }
+inline void vTaskDelete(void*) {}
+inline void vTaskDelay(unsigned) {}
+H
 ID=$R/components/image_decode
 # The interface kit and the screens built on it (design A+).
 DK=$R/components/desk
 UI_SRCS="$R/main/ui.cc $R/main/gesture.cc $R/main/explore_view.cc $R/main/quick_panel.cc $R/main/home_view.cc \
-  $R/main/desk_view.cc $R/main/desk_service.cc $BUILD/http_stub.cc \
+  $R/main/desk_view.cc $R/main/desk_service.cc $R/main/key_map.cc $BUILD/http_stub.cc \
   $DK/Lunar.cpp $DK/Pomodoro.cpp $DK/DeskWeather.cpp $DK/OpenMeteo.cpp $DK/AgentStats.cpp $DK/json_lite.cc"
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
 # The firmware embeds the hyphenation patterns with EMBED_TXTFILES; same symbols here.

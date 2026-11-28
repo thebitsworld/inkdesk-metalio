@@ -62,6 +62,21 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
 
 In a book, horizontal swipes still turn pages and BOOT still leaves.
 
+## Keys (Cài đặt › Đọc và phím › Phím và cử chỉ, `key_map`)
+
+As CrossInk's Controls and dpReader's "Phím cứng & cử chỉ": a short and a
+long press (0.5 s) for Vol+, Vol−, the side key (BOOT, "AI"), the three
+touch keys under the screen, and a short press for power (held 3 s it
+powers off), each chosen from one list of actions (pages, chapters, light,
+quick panel, reader menu, contents, bookmark, search, sync, Hôm nay,
+library, Desk, rest, clean refresh, font size, leave the book). They apply
+on the reading page; elsewhere the keys navigate (volume and the right
+touch key: next/previous page, BOOT and the middle touch key: back, the
+left touch key: Hôm nay, held: the quick panel). Switches turn off the
+light gestures on the page edges. The touch keys are found from the panel's
+raw coordinates past the display (y 1600, x 100/200/300, vendor
+`TOUCH_VK_*`); a touch there never reaches the screen below.
+
 ## Controls by number of choices (Settings)
 
 - 2, on/off: a switch (`ui::Toggle`).

@@ -64,6 +64,7 @@
 #include "quick_panel.h"
 #include "desk_service.h"
 #include "desk_view.h"
+#include "key_map.h"
 #include "ui.h"
 
 #include <algorithm>
@@ -106,6 +107,20 @@ enum class Mode {
 enum class NetFrom { Wifi, Settings, Explore };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
+constexpr int64_t kTouchKeyLongUs = 500 * 1000; // a held touch key (vendor: 500 ms)
+
+// The three touch keys under the screen: the panel reports them past the
+// display, at raw y 1600 and x 100 / 200 / 300 (vendor config.h,
+// TOUCH_VK_*). Returns 0 left, 1 middle, 2 right, or -1.
+int TouchKeyAt(int raw_x, int raw_y) {
+    constexpr int kY = 1600, kTol = 40;
+    if (raw_y < kY - kTol || raw_y > kY + kTol) return -1;
+    for (int i = 0; i < 3; ++i) {
+        const int dx = raw_x - (i + 1) * 100;
+        if (dx >= -kTol && dx <= kTol) return i;
+    }
+    return -1;
+}
 
 // Every press the touch feed task sees, in order, for the on-screen
 // keyboard: the driver's own latch keeps only one press missed during a
@@ -256,6 +271,8 @@ public:
     enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent };
     void Start() {
         Settings::Get().Load();
+        // The keys; their defaults follow the old "Phím âm lượng" settings.
+        KeyMap::Get().Load(Settings::Get().Index(Setting::kKeyDirection) == 0, Settings::Get().Index(Setting::kKeyHold) == 0);
         KoSync::Get().Load();
         DeskService::Get().Load();
         // Building a .ttf font size takes seconds: say so.
@@ -496,6 +513,7 @@ public:
     }
 
     void OpenWifi() {
+        WaitDeskFetch();
         mode_ = Mode::Wifi;
         wifi_view_.ShowBusy("Đang tìm mạng Wi-Fi…");
         networks_ = Wifi::Get().Scan();
@@ -553,6 +571,7 @@ public:
     }
 
     void StartTransfer() {
+        WaitDeskFetch();
         Wifi& w = Wifi::Get();
         if (!w.Connected()) {
             wifi_view_.ShowBusy("Đang nối Wi-Fi…");
@@ -651,6 +670,7 @@ public:
 
     // Wi-Fi for a network feature: the saved network, joined if needed.
     bool EnsureOnline(const char* title) {
+        WaitDeskFetch();
         Wifi& w = Wifi::Get();
         if (w.Connected()) return true;
         panel_.ShowBusy(title, "Đang nối Wi-Fi…");
@@ -1157,8 +1177,8 @@ public:
             edge_checked_ = true;
             edge_ = 0;
             const bool page = mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen();
-            if (page && p.start_x < kEdge) edge_ = 1;
-            if (page && p.start_x >= METALIO_LOGICAL_W - kEdge) edge_ = 2;
+            if (page && p.start_x < kEdge && KeyMap::Get().EdgeBrightness()) edge_ = 1;
+            if (page && p.start_x >= METALIO_LOGICAL_W - kEdge && KeyMap::Get().EdgeWarmth()) edge_ = 2;
             const Settings& cfg = Settings::Get();
             edge_from_ = edge_ == 1 ? (light_on_ ? cfg.LightLevel() : 0) : cfg.LightWarmth();
             edge_value_ = edge_from_;
@@ -1344,16 +1364,106 @@ public:
     }
 
     /** Volume keys in a book act on release, so that holding them can step chapters. */
-    bool WantsKeyHold() const {
-        return mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen() &&
-               Settings::Get().Index(Setting::kKeyHold) == 0;
+    bool WantsKeyHold() const { return ReadingPage(); }
+
+    // The page of a book, nothing over it: the keys do what Settings › Phím gives them.
+    bool ReadingPage() const {
+        return mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen();
+    }
+
+    static KeyMap::Input InputOf(int k) {
+        return k == kVolUp ? KeyMap::kVolUp : (k == kVolDown ? KeyMap::kVolDown : KeyMap::kBoot);
+    }
+
+    // An action given to a key (KeyMap), on the reading page.
+    void RunAction(KeyMap::Action a) {
+        ESP_LOGI(TAG, "key action: %s", KeyMap::ActionName(a));
+        switch (a) {
+        case KeyMap::kNone: break;
+        case KeyMap::kNextPage: reader_.Turn(1); break;
+        case KeyMap::kPrevPage: reader_.Turn(-1); break;
+        case KeyMap::kNextChapter:
+        case KeyMap::kPrevChapter:
+            MetalioVibe_Pulse();
+            reader_.StepChapter(a == KeyMap::kNextChapter ? 1 : -1);
+            break;
+        case KeyMap::kToggleLight: ToggleLight(); break;
+        case KeyMap::kQuickPanel: OpenQuick(); break;
+        case KeyMap::kReaderMenu: reader_.OpenMenu(); break;
+        case KeyMap::kContents: OpenToc(false); break;
+        case KeyMap::kBookmark:
+            if (bookmarks_.Enabled()) reader_.ToggleBookmark();
+            break;
+        case KeyMap::kSearch: OpenSearch(); break;
+        case KeyMap::kSync:
+            if (KoSync::Get().Configured()) SyncBook();
+            break;
+        case KeyMap::kHome: LeaveReader(ui::Tab::kToday); break;
+        case KeyMap::kLibrary: LeaveReader(ui::Tab::kLibrary); break;
+        case KeyMap::kDesk:
+            LeaveReader(ui::Tab::kNone);
+            ShowDesk();
+            break;
+        case KeyMap::kSleep: Standby(); break;
+        case KeyMap::kCleanScreen: reader_.Show(METALIO_REFRESH_CLEAN); break;
+        case KeyMap::kFontBigger:
+        case KeyMap::kFontSmaller:
+            if (Settings::Get().Step(Setting::kFontSize, a == KeyMap::kFontBigger ? 1 : -1)) {
+                Apply(Setting::kFontSize);
+                reader_.Show(METALIO_REFRESH_FULL);
+            }
+            break;
+        case KeyMap::kLeaveBook:
+            LeaveReader(tab_ == ui::Tab::kToday ? ui::Tab::kToday : ui::Tab::kLibrary);
+            break;
+        case KeyMap::kActionCount: break;
+        }
+    }
+
+    // Out of the book (its place sent first with automatic sync); kNone: no tab drawn.
+    void LeaveReader(ui::Tab to) {
+        if (AutoSyncOn()) {
+            DrawBanner("Đang gửi vị trí đọc…");
+            PushQuietly();
+        }
+        LeaveBook();
+        if (to != ui::Tab::kNone) GoTab(to);
+    }
+
+    // The power key's short press.
+    void OnPowerClick() {
+        if (ReadingPage()) RunAction(KeyMap::Get().Short(KeyMap::kPower));
+        else ToggleLight();
+    }
+
+    // The three touch keys under the screen (0 left, 1 middle, 2 right).
+    void OnTouchKey(int key, bool long_press) {
+        static const KeyMap::Input kInputs[] = {KeyMap::kTouchHome, KeyMap::kTouchPrev, KeyMap::kTouchNext};
+        ESP_LOGI(TAG, "touch key %d %s", key, long_press ? "held" : "pressed");
+        if (ReadingPage()) {
+            const KeyMap& km = KeyMap::Get();
+            RunAction(long_press ? km.Long(kInputs[key]) : km.Short(kInputs[key]));
+            return;
+        }
+        if (mode_ == Mode::NoteEdit || mode_ == Mode::HardwareTest) return;
+        // Elsewhere they navigate: home (held: the quick panel), back, next page.
+        if (key == 0) {
+            if (long_press) {
+                if (QuickAllowed()) OpenQuick();
+            } else if (mode_ == Mode::Reader) {
+                OnKey(kBoot); // closes what is open over the page
+            } else {
+                GoTab(ui::Tab::kToday);
+            }
+        } else {
+            OnKey(key == 1 ? kBoot : kVolDown);
+        }
     }
 
     /** A volume key held in a book: the next or previous chapter. */
     void OnKeyLong(int k) {
-        if (mode_ != Mode::Reader) return;
-        MetalioVibe_Pulse();
-        reader_.StepChapter(KeyDirection(k));
+        if (!ReadingPage()) return;
+        RunAction(KeyMap::Get().Long(InputOf(k)));
     }
 
     // The light schedule ("Tự bật/tắt đèn lúc"): checked once a minute, acts
@@ -1395,15 +1505,8 @@ public:
                 reader_.CloseNote();
             } else if (reader_.MenuOpen()) {
                 reader_.CloseMenu(); // any key closes the menu
-            } else if (k == kBoot) {
-                if (AutoSyncOn()) {
-                    DrawBanner("Đang gửi vị trí đọc…");
-                    PushQuietly();
-                }
-                LeaveBook();
-                GoTab(tab_ == ui::Tab::kToday ? ui::Tab::kToday : ui::Tab::kLibrary);
             } else {
-                reader_.Turn(KeyDirection(k));
+                RunAction(KeyMap::Get().Short(InputOf(k)));
             }
             break;
         case Mode::Usb:
@@ -1717,6 +1820,7 @@ private:
         constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
         ESP_LOGI(TAG, "idle: standby");
         stats_.Pause(); // the time until now is saved; standby does not count
+        WaitDeskFetch(); // its Wi-Fi goes off below
         server_.Stop(); // no radio in standby
         if (mode_ == Mode::Reader) PushQuietly(); // automatic sync: the place before sleeping
         Wifi::Get().Stop();
@@ -1756,9 +1860,15 @@ private:
             if (desk_face && why == METALIO_WAKE_TIMER) {
                 // The next minute on the face (and the weather when due), then rest again.
                 if (metalio_standby_exit() == ESP_OK) {
-                    if (DeskFetch()) desk_.Show(DeskData(), desk_.Rotation());
-                    else desk_.Tick(DeskData());
-                    if (Wifi::Get().Connected()) Wifi::Get().Stop();
+                    bool weather = false, pc = false;
+                    if (DeskDue(&weather, &pc)) {
+                        NoteDeskResult(DeskService::Get().FetchNow(weather, pc));
+                        if (pc) desk_pc_at_ = esp_timer_get_time();
+                        if (Wifi::Get().Connected()) Wifi::Get().Stop();
+                        desk_.Show(DeskData(), desk_.Rotation());
+                    } else {
+                        desk_.Tick(DeskData());
+                    }
                 }
                 if (metalio_standby_enter() != ESP_OK) break;
                 if (metalio_battery().charging) continue; // on the charger it never powers off
@@ -2092,60 +2202,66 @@ private:
     void ShowDesk() {
         mode_ = Mode::Desk;
         desk_minute_ = time(nullptr) / 60;
+        DeskFetchStart();
         desk_.Show(DeskData(), DeskRotation());
-        if (DeskFetch(true)) desk_.Show(DeskData(), desk_.Rotation());
     }
 
-    // The weather (and the PC's numbers) when due, joining the saved Wi-Fi
-    // for it; Wi-Fi is left as it was found, but kept on the charger while
-    // Desk is on screen with a PC agent (a poll every minute). True if
-    // anything changed.
-    bool DeskFetch(bool announce = false) {
+    // What Desk should fetch now: the weather when due, the PC's numbers
+    // every minute on the charger (Desk on screen) or with the weather.
+    // Nothing in the quiet hours or within 5 minutes of a failure.
+    bool DeskDue(bool* weather, bool* pc) const {
         const Settings& cfg = Settings::Get();
-        DeskService& ds = DeskService::Get();
-        const struct tm t = [] {
-            struct tm l = {};
-            const time_t now = time(nullptr);
-            localtime_r(&now, &l);
-            return l;
-        }();
+        const DeskService& ds = DeskService::Get();
+        const time_t now = time(nullptr);
+        struct tm t = {};
+        localtime_r(&now, &t);
         if (MetalioRtc_TimeValid() && cfg.DeskQuietAt(t.tm_hour)) return false;
         const bool charging = metalio_battery().charging;
-        const bool weather_due = ds.WeatherDue(charging ? 10 : cfg.DeskWeatherMinutes());
         const int64_t now_us = esp_timer_get_time();
-        const bool pc_due = !ds.Agent().empty() &&
-                            (charging ? now_us - desk_pc_at_ >= 55 * 1000000LL : weather_due);
-        if (!weather_due && !pc_due) return false;
-        if (desk_failed_at_ != 0 && now_us - desk_failed_at_ < 5 * 60 * 1000000LL) return false; // not every minute
-        Wifi& w = Wifi::Get();
-        const bool was_on = w.Connected();
-        if (!was_on) {
-            if (announce) DrawBanner("Đang lấy thời tiết…");
-            if (!w.ConnectSaved()) {
-                desk_note_ = w.SavedSsid().empty() ? "Chưa có Wi-Fi đã lưu (Cài đặt › Wi-Fi)" : "Không nối được " + w.SavedSsid();
-                desk_failed_at_ = now_us;
-                return true;
-            }
-            if (!MetalioRtc_TimeValid()) w.SyncTime();
-        }
-        std::string error;
-        if (weather_due) {
-            if (ds.FetchWeather(&error)) {
-                desk_note_.clear();
-                desk_failed_at_ = 0;
-            } else {
-                desk_note_ = "Thời tiết: " + error;
-                desk_failed_at_ = now_us;
-            }
-        }
-        if (pc_due) {
-            ds.FetchPc(nullptr);
-            desk_pc_at_ = now_us;
-        }
-        const bool keep = mode_ == Mode::Desk && charging && !ds.Agent().empty();
-        if (!was_on && !keep) w.Stop();
+        if (desk_failed_at_ != 0 && now_us - desk_failed_at_ < 5 * 60 * 1000000LL) return false;
+        *weather = ds.WeatherDue(charging ? 10 : cfg.DeskWeatherMinutes());
+        *pc = !ds.Agent().empty() && (charging ? now_us - desk_pc_at_ >= 55 * 1000000LL : *weather);
+        return *weather || *pc;
+    }
+
+    // Start a fetch in the background when due (Desk stays usable meanwhile).
+    void DeskFetchStart() {
+        bool weather = false, pc = false;
+        if (DeskService::Get().Busy() || !DeskDue(&weather, &pc)) return;
+        if (!DeskService::Get().StartFetch(weather, pc)) return;
+        if (pc) desk_pc_at_ = esp_timer_get_time();
+        if (weather && !DeskService::Get().HasWeather()) desk_note_ = "Đang lấy thời tiết…";
+    }
+
+    // A finished fetch: its note, Wi-Fi left as found (kept on the charger
+    // while Desk shows a PC agent), and Desk drawn again.
+    void DeskFetchFinish() {
+        DeskService::Result r;
+        if (!DeskService::Get().TakeResult(&r)) return;
+        NoteDeskResult(r);
+        const bool keep = mode_ == Mode::Desk && metalio_battery().charging && !DeskService::Get().Agent().empty();
+        if (r.joined && !keep) Wifi::Get().Stop();
         UpdateStatusLine();
-        return true;
+        if (mode_ == Mode::Desk) desk_.Show(DeskData(), desk_.Rotation());
+    }
+
+    void NoteDeskResult(const DeskService::Result& r) {
+        if (r.wifi_failed || (r.weather && !r.weather_ok)) {
+            desk_note_ = (r.wifi_failed ? "Wi-Fi: " : "Thời tiết: ") + r.error;
+            desk_failed_at_ = esp_timer_get_time();
+        } else {
+            desk_note_.clear();
+            desk_failed_at_ = 0;
+        }
+    }
+
+    // Another feature needs Wi-Fi: let a running Desk fetch end first.
+    void WaitDeskFetch() {
+        if (!DeskService::Get().Busy()) return;
+        DrawBanner("Đang lấy thời tiết xong…");
+        while (DeskService::Get().Busy()) vTaskDelay(pdMS_TO_TICKS(100));
+        DeskService::Result r;
+        if (DeskService::Get().TakeResult(&r)) NoteDeskResult(r); // Wi-Fi stays: the caller wants it
     }
 
     // Every pass of the main loop: the Pomodoro, and Desk's minute.
@@ -2159,6 +2275,7 @@ private:
             }
             if (mode_ == Mode::Desk) desk_.Show(DeskData(), desk_.Rotation());
         }
+        DeskFetchFinish();
         if (mode_ != Mode::Desk) return;
         // Turned on its side (or back): redraw the other way, after the
         // reading held for two checks (a hand moving it is not a turn).
@@ -2174,7 +2291,9 @@ private:
         const int64_t minute = time(nullptr) / 60;
         if (minute == desk_minute_) return;
         desk_minute_ = minute;
-        if (DeskFetch()) desk_.Show(DeskData(), desk_.Rotation());
+        const bool was_busy = DeskService::Get().Busy();
+        DeskFetchStart();
+        if (!was_busy && DeskService::Get().Busy() && !desk_note_.empty()) desk_.Show(DeskData(), desk_.Rotation());
         else desk_.Tick(DeskData());
     }
 
@@ -2240,6 +2359,7 @@ private:
             fl.SetWarmth(static_cast<uint8_t>(quick_.Value()));
             break;
         case QuickPanel::Event::kWifi: {
+            WaitDeskFetch();
             Wifi& w = Wifi::Get();
             if (w.Connected()) {
                 w.Stop();
@@ -2388,7 +2508,21 @@ extern "C" void app_main(void) {
             }
         } else if (metalio_touch_read(&p)) {
             app.NoteActivity();
-            if (app.InHardwareTest()) {
+            if (p.raw_y >= 1250) ESP_LOGI(TAG, "touch below the screen: raw %d,%d", p.raw_x, p.raw_y);
+            if (const int key = TouchKeyAt(p.raw_x, p.raw_y); key >= 0) {
+                // A touch key under the screen (the panel reports it past the
+                // bottom edge): held 0.5 s is a long press, it buzzes then.
+                const int64_t down_at = esp_timer_get_time();
+                bool buzzed = false;
+                while (metalio_touch_read(&p)) {
+                    if (!buzzed && esp_timer_get_time() - down_at >= kTouchKeyLongUs) {
+                        MetalioVibe_Pulse();
+                        buzzed = true;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                app.OnTouchKey(key, buzzed);
+            } else if (app.InHardwareTest()) {
                 app.OnTouchDown(p);
             } else {
                 // Act on release; a long hold buzzes once when it starts to count.
@@ -2414,7 +2548,7 @@ extern "C" void app_main(void) {
                 app.NoteActivity();
                 // In a book the volume keys act on release (a hold steps a
                 // chapter, dpReader-style); elsewhere at once.
-                held_keys[k] = k != kBoot && app.WantsKeyHold();
+                held_keys[k] = app.WantsKeyHold(); // all three in a book: short and long
                 key_down_at[k] = now;
                 key_long_fired[k] = false;
                 if (!held_keys[k]) app.OnKey(k);
@@ -2430,7 +2564,7 @@ extern "C" void app_main(void) {
         }
         if (MetalioKeys_TakePowerClick()) {
             app.NoteActivity();
-            app.ToggleLight();
+            app.OnPowerClick();
         }
         if (MetalioKeys_TakeShutdownPulse()) {
             ESP_LOGW(TAG, "power long press: sending the power-off pulse");

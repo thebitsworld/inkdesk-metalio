@@ -4,6 +4,7 @@
 #include "http.h"
 #include "metalio_rtc.h"
 #include "txt_book.h" // BookCacheDir
+#include "wifi.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +12,8 @@
 
 #include <esp_log.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <nvs.h>
 
 #define TAG "Desk"
@@ -129,79 +132,125 @@ bool DeskService::HasPc() const {
     return pc_.valid && now >= pc_.receivedAt && now - pc_.receivedAt < 10 * 60;
 }
 
-bool DeskService::Locate(std::string* error) {
-    if (located_) return true;
-    desk::Place p;
-    if (!city_.empty()) {
-        const HttpResponse r = HttpRequest("GET", desk::geocodingUrl(city_.c_str()), {}, {}, kMaxBody);
-        if (!r.Ok() || !desk::parseGeocoding(r.body.c_str(), r.body.size(), p)) {
-            *error = r.Ok() ? "không tìm thấy " + city_ : "không tìm được địa điểm (" + r.error + ")";
-            return false;
-        }
-    } else {
-        const HttpResponse r = HttpRequest("GET", desk::kIpLocateUrl, {}, {}, kMaxBody);
-        if (!r.Ok() || !desk::parseIpLocate(r.body.c_str(), r.body.size(), p)) {
-            *error = "không đoán được vị trí từ mạng";
-            return false;
-        }
-    }
-    lat_ = p.lat;
-    lon_ = p.lon;
-    place_ = p.name;
-    located_ = true;
-    ESP_LOGI(TAG, "place %s at %.3f, %.3f", place_.c_str(), lat_, lon_);
-    Save();
-    return true;
-}
-
-bool DeskService::FetchWeather(std::string* error) {
-    std::string ignored;
-    if (error == nullptr) error = &ignored;
-    if (!Locate(error)) return false;
+void DeskService::Fetch(Result* r) const {
     const int64_t t0 = esp_timer_get_time();
-    const HttpResponse r = HttpRequest("GET", desk::forecastUrl(lat_, lon_), {}, {}, kMaxBody);
-    desk::WeatherReport w;
-    const uint32_t now = Now();
-    if (!r.Ok() || !desk::parseForecast(r.body.c_str(), r.body.size(), now, w)) {
-        *error = r.Ok() ? "câu trả lời lạ" : "không lấy được thời tiết (" + (r.error.empty() ? std::to_string(r.status) : r.error) + ")";
-        ESP_LOGW(TAG, "forecast: %s", error->c_str());
+    Wifi& w = Wifi::Get();
+    if (!w.Connected()) {
+        if (!w.ConnectSaved()) {
+            r->wifi_failed = true;
+            r->error = w.SavedSsid().empty() ? "chưa có Wi-Fi đã lưu" : "không nối được " + w.SavedSsid();
+            return;
+        }
+        r->joined = true;
+        if (!MetalioRtc_TimeValid()) w.SyncTime();
+    }
+    if (r->weather) {
+        double lat = lat_, lon = lon_;
+        if (!located_) {
+            desk::Place p;
+            if (!city_.empty()) {
+                const HttpResponse g = HttpRequest("GET", desk::geocodingUrl(city_.c_str()), {}, {}, kMaxBody);
+                if (!g.Ok() || !desk::parseGeocoding(g.body.c_str(), g.body.size(), p)) {
+                    r->error = g.Ok() ? "không tìm thấy " + city_ : "không tìm được địa điểm (" + g.error + ")";
+                }
+            } else {
+                const HttpResponse g = HttpRequest("GET", desk::kIpLocateUrl, {}, {}, kMaxBody);
+                if (!g.Ok() || !desk::parseIpLocate(g.body.c_str(), g.body.size(), p)) r->error = "không đoán được vị trí từ mạng";
+            }
+            if (p.valid) {
+                r->located = true;
+                lat = r->lat = p.lat;
+                lon = r->lon = p.lon;
+                r->place = p.name;
+            }
+        }
+        if (located_ || r->located) {
+            const HttpResponse f = HttpRequest("GET", desk::forecastUrl(lat, lon), {}, {}, kMaxBody);
+            if (f.Ok() && desk::parseForecast(f.body.c_str(), f.body.size(), Now(), r->w)) {
+                r->weather_ok = true;
+                r->body = f.body;
+                const HttpResponse a = HttpRequest("GET", desk::airQualityUrl(lat, lon), {}, {}, kMaxBody);
+                if (a.Ok()) desk::parseAirQuality(a.body.c_str(), a.body.size(), r->aqi, r->pm25);
+                r->w.aqi = static_cast<int16_t>(r->aqi);
+                r->w.pm25 = static_cast<int16_t>(r->pm25);
+            } else {
+                r->error = f.Ok() ? "câu trả lời lạ"
+                                  : "không lấy được thời tiết (" + (f.error.empty() ? std::to_string(f.status) : f.error) + ")";
+            }
+        }
+    }
+    if (r->pc) {
+        std::string host = agent_;
+        if (host.rfind("http://", 0) == 0) host.erase(0, 7);
+        while (!host.empty() && (host.back() == '/' || host.back() == ' ')) host.pop_back();
+        if (!host.empty()) {
+            if (host.find(':') == std::string::npos) host += ":8765"; // desk_agent.py's port
+            const HttpResponse s = HttpRequest("GET", "http://" + host + "/v1/stats", {}, {}, 4096);
+            r->pc_ok = s.Ok() && desk::parseAgentStats(s.body.c_str(), s.body.size(), Now(), r->stats);
+            if (!r->pc_ok) ESP_LOGW(TAG, "agent %s: no answer", host.c_str());
+        }
+    }
+    ESP_LOGI(TAG, "fetch: weather %s, pc %s, %lld ms", r->weather ? (r->weather_ok ? "ok" : "failed") : "-",
+             r->pc ? (r->pc_ok ? "ok" : "failed") : "-", static_cast<long long>((esp_timer_get_time() - t0) / 1000));
+}
+
+void DeskService::Apply(const Result& r) {
+    if (r.located) {
+        lat_ = r.lat;
+        lon_ = r.lon;
+        place_ = r.place;
+        located_ = true;
+        ESP_LOGI(TAG, "place %s at %.3f, %.3f", place_.c_str(), lat_, lon_);
+        Save();
+    }
+    if (r.weather_ok) {
+        weather_ = r.w;
+        if (FILE* f = fopen(ForecastFile().c_str(), "wb")) {
+            fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(r.w.fetchedAt), r.aqi, r.pm25);
+            fwrite(r.body.data(), 1, r.body.size(), f);
+            fclose(f);
+        }
+        ESP_LOGI(TAG, "weather %d°C sky %d aqi %d", r.w.tempC, static_cast<int>(r.w.sky), r.aqi);
+    }
+    if (r.pc_ok) pc_ = r.stats;
+}
+
+void DeskService::Task(void* arg) {
+    auto* self = static_cast<DeskService*>(arg);
+    self->Fetch(&self->job_);
+    self->finished_ = true;
+    self->running_ = false;
+    vTaskDelete(nullptr);
+}
+
+bool DeskService::StartFetch(bool weather, bool pc) {
+    if (running_ || finished_) return false; // the last result not taken yet
+    job_ = {};
+    job_.weather = weather;
+    job_.pc = pc;
+    running_ = true;
+    if (xTaskCreate(&DeskService::Task, "desk_fetch", 10 * 1024, this, 4, nullptr) != pdPASS) {
+        running_ = false;
+        ESP_LOGW(TAG, "no memory for the fetch task");
         return false;
     }
-    int aqi = -1, pm = -1;
-    const HttpResponse a = HttpRequest("GET", desk::airQualityUrl(lat_, lon_), {}, {}, kMaxBody);
-    if (a.Ok()) desk::parseAirQuality(a.body.c_str(), a.body.size(), aqi, pm);
-    w.aqi = static_cast<int16_t>(aqi);
-    w.pm25 = static_cast<int16_t>(pm);
-    weather_ = w;
-    if (FILE* f = fopen(ForecastFile().c_str(), "wb")) {
-        fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(now), aqi, pm);
-        fwrite(r.body.data(), 1, r.body.size(), f);
-        fclose(f);
-    }
-    ESP_LOGI(TAG, "weather %d°C sky %d aqi %d in %lld ms", w.tempC, static_cast<int>(w.sky), aqi,
-             static_cast<long long>((esp_timer_get_time() - t0) / 1000));
     return true;
 }
 
-bool DeskService::FetchPc(std::string* error) {
-    std::string ignored;
-    if (error == nullptr) error = &ignored;
-    std::string host = agent_;
-    if (host.rfind("http://", 0) == 0) host.erase(0, 7);
-    while (!host.empty() && (host.back() == '/' || host.back() == ' ')) host.pop_back();
-    if (host.empty()) {
-        *error = "chưa nhập địa chỉ desk-agent";
-        return false;
-    }
-    if (host.find(':') == std::string::npos) host += ":8765"; // desk_agent.py's port
-    const HttpResponse r = HttpRequest("GET", "http://" + host + "/v1/stats", {}, {}, 4096);
-    desk::AgentStats s;
-    if (!r.Ok() || !desk::parseAgentStats(r.body.c_str(), r.body.size(), Now(), s)) {
-        *error = r.Ok() ? "desk-agent trả lời lạ" : "không nối được desk-agent ở " + host;
-        ESP_LOGW(TAG, "agent: %s", error->c_str());
-        return false;
-    }
-    pc_ = s;
-    ESP_LOGI(TAG, "agent %s: cpu %d%% ram %.1f/%.1f", s.host, s.cpuPct, s.ramUsedGb, s.ramTotalGb);
+bool DeskService::TakeResult(Result* out) {
+    if (!finished_) return false;
+    Apply(job_);
+    *out = std::move(job_);
+    job_ = {};
+    finished_ = false;
     return true;
+}
+
+DeskService::Result DeskService::FetchNow(bool weather, bool pc) {
+    Result r;
+    r.weather = weather;
+    r.pc = pc;
+    Fetch(&r);
+    Apply(r);
+    return r;
 }
