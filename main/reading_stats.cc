@@ -1,5 +1,7 @@
 #include "reading_stats.h"
 
+#include "safe_file.h"
+
 #include "txt_book.h"
 
 #include <algorithm>
@@ -33,7 +35,7 @@ uint32_t ReadingStats::DateOf(int days_ago) {
 
 void ReadingStats::Load() {
     days_.clear();
-    FILE* f = fopen(FilePath().c_str(), "rb");
+    FILE* f = OpenSafely(FilePath());
     if (f == nullptr) return;
     char line[96];
     bool first = true;
@@ -58,17 +60,15 @@ void ReadingStats::Load() {
 void ReadingStats::Save() {
     if (!dirty_) return;
     if (days_.size() > kKeepDays) days_.erase(days_.begin(), days_.end() - kKeepDays);
-    const std::string path = FilePath(), tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    const std::string path = FilePath();
+    FILE* f = fopen(TmpPathOf(path).c_str(), "wb");
     if (f == nullptr) return;
     bool ok = fprintf(f, "%s\n", kHeader) > 0;
     for (const Day& d : days_) {
         ok = ok && fprintf(f, "%u\t%u\t%u\n", static_cast<unsigned>(d.date), static_cast<unsigned>(d.seconds),
                            static_cast<unsigned>(d.pages)) > 0;
     }
-    ok = fclose(f) == 0 && ok;
-    remove(path.c_str());
-    if (ok && rename(tmp.c_str(), path.c_str()) == 0) {
+    if (CommitFile(f, path, ok)) {
         dirty_ = false;
     } else {
         ESP_LOGW(TAG, "%s: not saved", path.c_str());

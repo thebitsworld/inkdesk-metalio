@@ -1,5 +1,7 @@
 #include "home_view.h"
 
+#include "safe_file.h"
+
 #include "Lunar.h"
 #include "highlights.h" // INKDESK_NOTES_DIR
 #include "metalio_rtc.h"
@@ -19,7 +21,7 @@ std::string WordsPath() { return std::string(INKDESK_NOTES_DIR) + "/Từ vựng.
 
 std::vector<std::string> ReadLines(const std::string& path) {
     std::vector<std::string> lines;
-    FILE* f = fopen(path.c_str(), "r");
+    FILE* f = OpenSafely(path, "r");
     if (f == nullptr) return lines;
     char buf[512];
     while (fgets(buf, sizeof(buf), f)) {
@@ -82,10 +84,11 @@ void HomeView::ToggleTask(int index) {
     if (box == std::string::npos || box + 2 >= l.size()) return;
     t.done = !t.done;
     l[box + 1] = t.done ? 'x' : ' ';
-    FILE* f = fopen(TasksPath().c_str(), "w");
+    FILE* f = fopen(TmpPathOf(TasksPath()).c_str(), "w");
     if (f == nullptr) return;
-    for (const std::string& s : lines) fprintf(f, "%s\n", s.c_str());
-    fclose(f);
+    bool ok = true;
+    for (const std::string& s : lines) ok = fprintf(f, "%s\n", s.c_str()) > 0 && ok;
+    if (!CommitFile(f, TasksPath(), ok)) return;
     Fill(tasks_card_.Inset(3), kWhite);
     DrawTasks(tasks_card_);
     metalio_panel_refresh_area(METALIO_REFRESH_GRAY, tasks_card_.x, tasks_card_.y, tasks_card_.w, tasks_card_.h);

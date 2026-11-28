@@ -58,6 +58,7 @@
 #include "gesture.h"
 #include "home_view.h"
 #include "quick_panel.h"
+#include "safe_file.h"
 #include "desk_service.h"
 #include "desk_view.h"
 #include "key_map.h"
@@ -869,7 +870,7 @@ public:
 
     void LoadCatalogs() {
         std::string text;
-        if (FILE* f = fopen(CatalogsPath().c_str(), "rb")) {
+        if (FILE* f = OpenSafely(CatalogsPath())) {
             char buf[1024];
             size_t n;
             while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && text.size() < 64 * 1024) text.append(buf, n);
@@ -882,10 +883,10 @@ public:
     }
 
     void SaveCatalogs() {
-        if (FILE* f = fopen(CatalogsPath().c_str(), "wb")) {
+        if (FILE* f = fopen(TmpPathOf(CatalogsPath()).c_str(), "wb")) {
             const std::string text = FormatCatalogs(catalogs_);
-            fwrite(text.data(), 1, text.size(), f);
-            fclose(f);
+            const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+            CommitFile(f, CatalogsPath(), ok);
         }
     }
 
@@ -1847,10 +1848,19 @@ private:
         }
         int64_t slept = 0;
         bool power_off_tried = false;
+        bool power_stuck_logged = false;
         while (true) {
             metalio_wake_t why = METALIO_WAKE_OTHER;
             const int64_t t0 = esp_timer_get_time();
+            // A power key already down before the slice and still down after it is
+            // stuck (in a bag, a case): it does not wake us (Tenor Reader 1.0.4).
+            const bool held_before = MetalioKeys_IsDown(kPower);
             const esp_err_t err = metalio_standby_sleep(desk_face ? MsToNextMinute() : kSliceMs, &why);
+            if (why == METALIO_WAKE_POWER_KEY && held_before && MetalioKeys_IsDown(kPower)) {
+                if (!power_stuck_logged) ESP_LOGW(TAG, "standby: power key held through a slice: stuck, sleeping on");
+                power_stuck_logged = true;
+                why = METALIO_WAKE_TIMER;
+            }
             slept += esp_timer_get_time() - t0;
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "standby slice failed: %s", esp_err_to_name(err));
@@ -1877,7 +1887,7 @@ private:
                 power_off_tried = true;
                 ESP_LOGW(TAG, "standby for %lld min: power off", static_cast<long long>(slept / 60000000));
                 metalio_standby_exit();
-                DrawBanner("Máy đã tắt.");
+                ShowPoweredOff();
                 metalio_bsp_power_off_pulse();
                 vTaskDelay(pdMS_TO_TICKS(3000));
                 // Still running (for example on USB power): keep resting.
@@ -1895,6 +1905,17 @@ private:
         if (light_on_) ApplyLight();
         RedrawCurrent();
         NoteActivity();
+    }
+
+    // The screen left when the device powers itself off: the whole panel
+    // cleared first, so nothing of the resting screen stays as a ghost
+    // (Tenor Reader 1.0.9).
+    void ShowPoweredOff() {
+        metalio_panel_set_rotation(0);
+        metalio_panel_clear();
+        ui::TextCenter(UiSize::kTitle, "Máy đã tắt", ui::kW / 2, ui::kH / 2 - 10);
+        ui::TextCenter(UiSize::kSmall, "Giữ nút nguồn để bật lại", ui::kW / 2, ui::kH / 2 + 50, ui::kInk2);
+        metalio_panel_refresh(METALIO_REFRESH_CLEAN);
     }
 
     // Shown while a book is converted to the card the first time it is opened.

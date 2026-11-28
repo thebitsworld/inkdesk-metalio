@@ -1,5 +1,6 @@
 #include "library_view.h"
 
+#include "book_search.h"
 #include "settings.h"
 #include "thumbnail.h"
 #include "txt_book.h"
@@ -43,11 +44,6 @@ std::string HumanSize(size_t bytes) {
     return buf;
 }
 
-std::string Lower(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 std::string ProgressText(int p) {
     if (p < 0) return "Mới";
     if (p >= kFinished) return "Đã đọc xong";
@@ -71,7 +67,7 @@ void LibraryView::Scan(bool sd_mounted) {
                 const std::string path = dir + "/" + name;
                 struct stat st = {};
                 if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-                entries_.push_back({path, Stem(name), static_cast<size_t>(st.st_size), -1});
+                entries_.push_back({path, Stem(name), static_cast<size_t>(st.st_size), -1, FoldForSearch(Stem(name))});
             }
             closedir(d);
         }
@@ -93,13 +89,14 @@ void LibraryView::SetLastBook(const std::string& path, const std::string& chapte
 
 void LibraryView::SetQuery(const std::string& query) {
     query_ = query;
+    folded_query_ = FoldForSearch(query);
     page_ = 0;
 }
 
 bool LibraryView::Grid() const { return Settings::Get().Index(Setting::kLibraryView) == 0; }
 
 bool LibraryView::Passes(const Entry& e, Filter f) const {
-    if (!query_.empty() && Lower(e.title).find(Lower(query_)) == std::string::npos) return false;
+    if (!folded_query_.empty() && e.folded.find(folded_query_) == std::string::npos) return false;
     switch (f) {
     case Filter::kAll: return true;
     case Filter::kReading: return e.progress > 0 && e.progress < kFinished;

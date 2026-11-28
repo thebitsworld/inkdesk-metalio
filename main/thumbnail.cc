@@ -1,5 +1,7 @@
 #include "thumbnail.h"
 
+#include "safe_file.h"
+
 #include "epub_text.h"
 #include "image_gray.h"
 
@@ -47,12 +49,10 @@ bool Thumbnail::Load(const std::string& book_path) {
 
 bool Thumbnail::Save(const std::string& book_path) const {
     if (w <= 0 || h <= 0) return false;
-    FILE* f = fopen(PathFor(book_path).c_str(), "wb");
+    FILE* f = fopen(TmpPathOf(PathFor(book_path)).c_str(), "wb");
     if (f == nullptr) return false;
-    bool ok = fprintf(f, "INKTHUMB1 %d %d\n", w, h) > 0 && fwrite(pixels.data(), 1, pixels.size(), f) == pixels.size();
-    ok = fclose(f) == 0 && ok;
-    if (!ok) remove(PathFor(book_path).c_str());
-    return ok;
+    const bool ok = fprintf(f, "INKTHUMB1 %d %d\n", w, h) > 0 && fwrite(pixels.data(), 1, pixels.size(), f) == pixels.size();
+    return CommitFile(f, PathFor(book_path), ok);
 }
 
 Thumbnail Thumbnail::FromPicture(const uint8_t* src, int sw, int sh, int max_w, int max_h) {

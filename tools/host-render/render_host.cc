@@ -276,7 +276,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
                 "country gentleman, and Fitzwilliam Darcy, a rich aristocratic landowner. They must overcome the "
                 "titular sins of pride and prejudice in order to fall in love and marry.",
                 {"Đọc ngay", "Tải lại"});
-    } else if (step == "library" || step == "libhold" || step == "liblist") {
+    } else if (step == "library" || step == "libhold" || step == "liblist" || step == "libsearch") {
       // The first book of <outdir>/sd as the last one read.
       static LibraryView library;
       library.Scan(true);
@@ -287,6 +287,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       if (book) library.SetLastBook(*book, "Chương 3: Sức mạnh của thói quen nhỏ");
       library.SetTodayLine("Hôm nay 25/30 phút · chuỗi 6 ngày");
       if (step == "liblist") Settings::Get().Cycle(Setting::kLibraryView);
+      if (step == "libsearch") library.SetQuery("de men"); // no marks: finds "Dế Mèn Phiêu Lưu Ký"
       library.Show();
       if (step == "libhold" && book) library.ShowHold(*book, true);
     } else if (step == "stats") {

@@ -1,5 +1,7 @@
 #include "desk_service.h"
 
+#include "safe_file.h"
+
 #include "OpenMeteo.h"
 #include "http.h"
 #include "metalio_rtc.h"
@@ -32,7 +34,7 @@ std::string ReadNvs(nvs_handle_t h, const char* key) {
 }
 
 bool ReadFile(const std::string& path, std::string* out) {
-    FILE* f = fopen(path.c_str(), "rb");
+    FILE* f = OpenSafely(path);
     if (f == nullptr) return false;
     char buf[1024];
     size_t n;
@@ -205,10 +207,10 @@ void DeskService::Apply(const Result& r) {
     }
     if (r.weather_ok) {
         weather_ = r.w;
-        if (FILE* f = fopen(ForecastFile().c_str(), "wb")) {
-            fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(r.w.fetchedAt), r.aqi, r.pm25);
-            fwrite(r.body.data(), 1, r.body.size(), f);
-            fclose(f);
+        if (FILE* f = fopen(TmpPathOf(ForecastFile()).c_str(), "wb")) {
+            const bool ok = fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(r.w.fetchedAt), r.aqi, r.pm25) > 0 &&
+                            fwrite(r.body.data(), 1, r.body.size(), f) == r.body.size();
+            CommitFile(f, ForecastFile(), ok);
         }
         ESP_LOGI(TAG, "weather %d°C sky %d aqi %d", r.w.tempC, static_cast<int>(r.w.sky), r.aqi);
     }

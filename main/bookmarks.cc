@@ -1,5 +1,7 @@
 #include "bookmarks.h"
 
+#include "safe_file.h"
+
 #include "highlights.h"
 
 #include <algorithm>
@@ -57,7 +59,7 @@ void Bookmarks::Load(const std::string& path, const TxtBook* book) {
     if (path.empty() || book == nullptr || book->Path().empty()) return; // built-in sample: nothing kept
     book_ = book;
     file_ = std::string(BookCacheDir()) + "/" + BookKey(path) + ".bm";
-    FILE* f = fopen(file_.c_str(), "rb");
+    FILE* f = OpenSafely(file_);
     if (f == nullptr) return;
     char line[512];
     bool header = true;
@@ -105,16 +107,14 @@ void Bookmarks::Toggle(size_t begin, size_t end) {
 }
 
 bool Bookmarks::Save() const {
-    const std::string tmp = file_ + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = fopen(TmpPathOf(file_).c_str(), "wb");
     if (f == nullptr) return false;
-    fprintf(f, "%s\n", kFileHeader);
+    bool ok = fprintf(f, "%s\n", kFileHeader) > 0;
     for (const Bookmark& b : items_) {
-        fprintf(f, "%u\t%lld\t%s\n", static_cast<unsigned>(b.offset), static_cast<long long>(b.created), b.snippet.c_str());
+        ok = ok && fprintf(f, "%u\t%lld\t%s\n", static_cast<unsigned>(b.offset), static_cast<long long>(b.created),
+                           b.snippet.c_str()) > 0;
     }
-    const bool ok = fclose(f) == 0;
-    remove(file_.c_str());
-    return ok && rename(tmp.c_str(), file_.c_str()) == 0;
+    return CommitFile(f, file_, ok);
 }
 
 const std::vector<TocEntry>& Bookmarks::Rows() {

@@ -1,5 +1,7 @@
 #include "highlights.h"
 
+#include "safe_file.h"
+
 #include "text_page.h"
 
 #include <algorithm>
@@ -124,7 +126,7 @@ void Highlights::Load(const std::string& path, const TxtBook* book) {
     book_ = book;
     file_ = std::string(BookCacheDir()) + "/" + BookKey(path) + ".hl";
     export_path_ = std::string(INKDESK_NOTES_DIR) + "/" + SafeFileName(book->Title()) + ".md";
-    FILE* f = fopen(file_.c_str(), "rb");
+    FILE* f = OpenSafely(file_);
     if (f == nullptr) return;
     std::string all;
     char buf[1024];
@@ -255,10 +257,9 @@ int Highlights::RemoveOverlapping(size_t begin, size_t end) {
 bool Highlights::Save() const {
     if (!Enabled()) return false;
     mkdir(BookCacheDir(), 0775);
-    const std::string tmp = file_ + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    FILE* f = fopen(TmpPathOf(file_).c_str(), "wb");
     if (f == nullptr) {
-        ESP_LOGW(TAG, "cannot write %s", tmp.c_str());
+        ESP_LOGW(TAG, "cannot write %s", file_.c_str());
         return false;
     }
     bool ok = fprintf(f, "%s\n", kFileHeader) > 0;
@@ -266,13 +267,7 @@ bool Highlights::Save() const {
         ok = ok && fprintf(f, "%u\t%u\t%lld\t%s\t%s\n", static_cast<unsigned>(h.begin), static_cast<unsigned>(h.end),
                            static_cast<long long>(h.created), Escape(h.quote).c_str(), Escape(h.note).c_str()) > 0;
     }
-    ok = fclose(f) == 0 && ok;
-    if (!ok) {
-        remove(tmp.c_str());
-        return false;
-    }
-    remove(file_.c_str()); // FAT: rename does not replace
-    return rename(tmp.c_str(), file_.c_str()) == 0;
+    return CommitFile(f, file_, ok);
 }
 
 bool Highlights::Export() const {
@@ -282,7 +277,7 @@ bool Highlights::Export() const {
         return true;
     }
     mkdir(INKDESK_NOTES_DIR, 0775);
-    FILE* f = fopen(export_path_.c_str(), "wb");
+    FILE* f = fopen(TmpPathOf(export_path_).c_str(), "wb");
     if (f == nullptr) {
         ESP_LOGW(TAG, "cannot write %s", export_path_.c_str());
         return false;
@@ -317,7 +312,7 @@ bool Highlights::Export() const {
         }
         fprintf(f, "\n*%u%%%s%s*\n", pct, when, h.found ? "" : " · (không còn tìm thấy trong sách)");
     }
-    const bool ok = fclose(f) == 0;
+    const bool ok = CommitFile(f, export_path_);
     ESP_LOGI(TAG, "exported %u highlights to %s", static_cast<unsigned>(items_.size()), export_path_.c_str());
     return ok;
 }

@@ -43,7 +43,7 @@ public:
     /** A chip or the view switch: applied and shown; false if the touch was elsewhere. */
     bool TouchControls(int x, int y);
 
-    /** Titles containing `query` only ("" for all); shown with a chip to clear it. */
+    /** Titles containing `query` only ("" for all), marks and case ignored ("dac nhan tam" finds "Đắc nhân tâm"); shown with a chip to clear it. */
     void SetQuery(const std::string& query);
 
     /** The sheet for a held book (`sync`: the KOSync row). */
@@ -65,6 +65,7 @@ private:
         std::string title;
         size_t bytes;
         int progress; // per mille, -1 never opened
+        std::string folded; // the title without case and marks, for the search
     };
     bool Grid() const;
     bool Passes(const Entry& e, Filter f) const;
@@ -85,7 +86,7 @@ private:
     bool sd_mounted_ = false;
     int page_ = 0;
     Filter filter_ = Filter::kAll;
-    std::string query_;
+    std::string query_, folded_query_;
     std::string last_path_, last_chapter_, today_line_;
     std::string held_;
     bool delete_armed_ = false;
