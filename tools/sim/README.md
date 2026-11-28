@@ -83,3 +83,8 @@ several seeds, each from a fresh card with a starter and some reading:
 ```bash
 STEPS=4000 SEEDS="1 2 3 4" bash tools/sim/monkey.sh
 ```
+
+A save with more than a starter (a party of two, a level-100 Charmander, a bag
+full of items) comes out of the battle test: `bash tools/sim/test_battle.sh`
+leaves it at `/tmp/pokemon_battle_host/card/pokemon-save.bin`. Copy it to the
+root of a fresh card and the first screen offers **Nhận save từ máy khác**.
