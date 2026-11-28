@@ -3,6 +3,7 @@
 #include "metalio_rtc.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 
@@ -20,6 +21,7 @@
 namespace {
 
 constexpr const char* kNvs = "wifi";
+constexpr size_t kMaxSaved = 8;
 esp_netif_t* g_netif = nullptr;
 
 } // namespace
@@ -83,6 +85,7 @@ bool Wifi::Start() {
 }
 
 void Wifi::Stop() {
+    joined_.clear();
     if (!started_) return;
     esp_wifi_disconnect();
     esp_wifi_stop();
@@ -176,36 +179,116 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
         }
         return false;
     }
-    nvs_handle_t h;
-    if (nvs_open(kNvs, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_str(h, "ssid", ssid.c_str());
-        nvs_set_str(h, "pass", pass.c_str());
-        nvs_commit(h);
-        nvs_close(h);
-    }
+    // Saved first in the list (the last used first), at most kMaxSaved.
+    std::vector<Saved> list = LoadSaved();
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Saved& x) { return x.ssid == ssid; }), list.end());
+    list.insert(list.begin(), {ssid, pass});
+    if (list.size() > kMaxSaved) list.resize(kMaxSaved);
+    StoreSaved(list);
+    joined_ = ssid;
     return true;
 }
 
-std::string Wifi::SavedSsid() const {
+std::vector<Wifi::Saved> Wifi::LoadSaved() const {
+    std::vector<Saved> out;
     nvs_handle_t h;
-    char ssid[33] = {};
-    size_t len = sizeof(ssid);
-    if (nvs_open(kNvs, NVS_READONLY, &h) != ESP_OK) return {};
-    const bool ok = nvs_get_str(h, "ssid", ssid, &len) == ESP_OK;
+    if (nvs_open(kNvs, NVS_READONLY, &h) != ESP_OK) return out;
+    auto get = [&](const char* key) {
+        char buf[65] = {};
+        size_t len = sizeof(buf);
+        return nvs_get_str(h, key, buf, &len) == ESP_OK ? std::string(buf) : std::string();
+    };
+    uint8_t n = 0;
+    if (nvs_get_u8(h, "n", &n) == ESP_OK) {
+        char key[8];
+        for (int i = 0; i < n && i < static_cast<int>(kMaxSaved); ++i) {
+            snprintf(key, sizeof(key), "s%d", i);
+            const std::string ssid = get(key);
+            snprintf(key, sizeof(key), "p%d", i);
+            if (!ssid.empty()) out.push_back({ssid, get(key)});
+        }
+    } else {
+        // Before the list: one network as "ssid" / "pass".
+        const std::string ssid = get("ssid");
+        if (!ssid.empty()) out.push_back({ssid, get("pass")});
+    }
     nvs_close(h);
-    return ok ? ssid : std::string();
+    return out;
+}
+
+void Wifi::StoreSaved(const std::vector<Saved>& list) const {
+    nvs_handle_t h;
+    if (nvs_open(kNvs, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_erase_all(h);
+    nvs_set_u8(h, "n", static_cast<uint8_t>(list.size()));
+    char key[16];
+    for (size_t i = 0; i < list.size(); ++i) {
+        snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(i));
+        nvs_set_str(h, key, list[i].ssid.c_str());
+        snprintf(key, sizeof(key), "p%u", static_cast<unsigned>(i));
+        nvs_set_str(h, key, list[i].pass.c_str());
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+std::vector<std::string> Wifi::SavedSsids() const {
+    std::vector<std::string> out;
+    for (const Saved& s : LoadSaved()) out.push_back(s.ssid);
+    return out;
+}
+
+bool Wifi::IsSaved(const std::string& ssid) const {
+    for (const Saved& s : LoadSaved()) {
+        if (s.ssid == ssid) return true;
+    }
+    return false;
+}
+
+void Wifi::Forget(const std::string& ssid) {
+    std::vector<Saved> list = LoadSaved();
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Saved& x) { return x.ssid == ssid; }), list.end());
+    StoreSaved(list);
+    ESP_LOGI(TAG, "\"%s\" forgotten", ssid.c_str());
+}
+
+bool Wifi::ConnectKnown(const std::string& ssid) {
+    for (const Saved& s : LoadSaved()) {
+        if (s.ssid == ssid) return Connect(s.ssid, s.pass);
+    }
+    error_ = "Mạng này chưa được lưu.";
+    return false;
+}
+
+std::string Wifi::SavedSsid() const {
+    if (connected_ && !joined_.empty()) return joined_;
+    const std::vector<Saved> list = LoadSaved();
+    return list.empty() ? std::string() : list.front().ssid;
 }
 
 bool Wifi::ConnectSaved() {
     if (connected_) return true;
-    nvs_handle_t h;
-    char ssid[33] = {}, pass[65] = {};
-    size_t a = sizeof(ssid), b = sizeof(pass);
-    if (nvs_open(kNvs, NVS_READONLY, &h) != ESP_OK) return false;
-    const bool ok = nvs_get_str(h, "ssid", ssid, &a) == ESP_OK;
-    nvs_get_str(h, "pass", pass, &b);
-    nvs_close(h);
-    return ok && Connect(ssid, pass);
+    const std::vector<Saved> saved = LoadSaved();
+    if (saved.empty()) {
+        error_ = "Chưa lưu mạng Wi-Fi nào.";
+        return false;
+    }
+    // The saved networks in reach, in the saved order (the last used first).
+    const std::vector<Network> seen = Scan();
+    bool tried = false;
+    for (const Saved& s : saved) {
+        if (std::none_of(seen.begin(), seen.end(), [&](const Network& n) { return n.ssid == s.ssid; })) continue;
+        tried = true;
+        ESP_LOGI(TAG, "saved network \"%s\" in reach: joining", s.ssid.c_str());
+        if (Connect(s.ssid, s.pass)) return true;
+    }
+    if (!tried) {
+        // None seen: the last used, it may not show its name.
+        ESP_LOGI(TAG, "no saved network seen: trying \"%s\"", saved.front().ssid.c_str());
+        if (Connect(saved.front().ssid, saved.front().pass)) return true;
+        error_ = "Không thấy mạng đã lưu nào ở đây.";
+    }
+    return false;
 }
 
 void Wifi::Forget() {

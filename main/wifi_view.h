@@ -1,41 +1,49 @@
 #pragma once
 
-// Wi-Fi screens (Settings › Wi-Fi):
-// - the networks in reach (signal bars, a lock when it needs a password),
-//   the state of the connection, and four buttons: "Gửi sách", "Lấy giờ",
-//   "Đồng bộ KOReader" (KOSync account) and "Thư viện mạng" (OPDS);
-// - sending books: the address to open on a phone or PC on the same
-//   network, what has arrived, and "Xong".
+// Wi-Fi screens (design A+):
+// - the networks: the connection's state, "Gửi sách" and "Lấy giờ", the
+//   networks in reach (saved ones marked), saved ones out of reach in gray,
+//   and "+ Mạng khác" to type a network's name (new or hidden). Holding a
+//   saved network opens a sheet: join, forget.
+// - sending books: the network in use with "Đổi mạng", the address to open
+//   on a phone or PC on the same network, what has arrived, and "Xong".
 
 #include <string>
 #include <vector>
 
-#include "text_page.h"
+#include "ui.h"
 #include "wifi.h"
 
 class WifiView {
 public:
-    WifiView();
-
     /** The network list; `status` is the line under the header. */
     void ShowList(const std::vector<Wifi::Network>& networks, const std::string& status);
     /** A full-screen message while something slow runs (scanning, joining). */
     void ShowBusy(const char* text);
-    /** Sending books: the address and what has arrived (`received` newest last). */
-    void ShowTransfer(const std::string& url, const std::vector<std::string>& received, unsigned long long bytes);
+    /** Sending books: the network, the address and what has arrived (`received` newest last). */
+    void ShowTransfer(const std::string& ssid, const std::string& url, const std::vector<std::string>& received,
+                      unsigned long long bytes);
 
     bool HitBack(int x, int y) const;
-    /** A network row of the list, or nullptr. */
+    /** A network row of the list (in reach or saved), or nullptr. */
     const Wifi::Network* HitNetwork(int x, int y) const;
-    bool HitSend(int x, int y) const;
-    bool HitClock(int x, int y) const;
-    bool HitSync(int x, int y) const;
-    bool HitOpds(int x, int y) const;
-    bool HitRescan(int x, int y) const;
-    bool HitDone(int x, int y) const; // the transfer screen's "Xong"
+    bool HitSend(int x, int y) const { return send_.Hit(x, y, 6); }
+    bool HitClock(int x, int y) const { return clock_.Hit(x, y, 6); }
+    bool HitOther(int x, int y) const { return other_.Hit(x, y); }
+    bool HitRescan(int x, int y) const { return rescan_.Hit(x, y, 8); }
+    bool HitDone(int x, int y) const { return done_.Hit(x, y, 10); }        // the transfer screen's "Xong"
+    bool HitChangeNetwork(int x, int y) const { return change_.Hit(x, y, 10); } // its "Đổi mạng"
+
+    enum class SheetAction { kNone, kClose, kJoin, kForget };
+    /** The sheet of a saved network (held). */
+    void ShowSheet(const std::string& ssid);
+    SheetAction HitSheet(int x, int y) const;
+    const std::string& SheetNetwork() const { return sheet_ssid_; }
 
 private:
-    TextPage ui_;
-    TextPage big_;
-    std::vector<Wifi::Network> networks_;
+    std::vector<Wifi::Network> rows_; // drawn rows: in reach, then saved out of reach (rssi 0)
+    std::vector<ui::Rect> row_rects_;
+    ui::Rect send_, clock_, other_, rescan_, done_, change_;
+    ui::Sheet sheet_;
+    std::string sheet_ssid_;
 };

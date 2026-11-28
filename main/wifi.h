@@ -2,7 +2,8 @@
 
 // Wi-Fi as a station, on only while something needs it (choosing a network,
 // sending books, setting the clock), then stopped to save the battery.
-// The network last joined is saved in NVS ("wifi": ssid, pass).
+// Up to 8 networks joined before are kept in NVS ("wifi": n, s<i>, p<i>),
+// the last one used first; ConnectSaved joins one of them in reach.
 
 #include <string>
 #include <vector>
@@ -23,14 +24,26 @@ public:
     bool Connect(const std::string& ssid, const std::string& pass);
     /** Why the last Connect failed, for the screen (Vietnamese), or empty. */
     const std::string& LastError() const { return error_; }
-    /** Join the saved network, if any. */
+    /**
+     * Join a saved network in reach: a scan, then each saved one seen
+     * (the last used first); none seen: the last used (it may be hidden).
+     */
     bool ConnectSaved();
+    /** Join a saved network by name with its saved password. */
+    bool ConnectKnown(const std::string& ssid);
     /** Stop Wi-Fi (the radio off). */
     void Stop();
 
     bool Connected() const { return connected_; }
     const std::string& Ip() const { return ip_; }
+    /** The network joined now, else the last one used ("" if none saved). */
     std::string SavedSsid() const;
+    /** Saved networks, the last used first. */
+    std::vector<std::string> SavedSsids() const;
+    bool IsSaved(const std::string& ssid) const;
+    /** Forget one network (its password too). */
+    void Forget(const std::string& ssid);
+    /** Forget them all. */
     void Forget();
 
     /** Set the clock from the network (NTP) and write the RTC; needs a connection. */
@@ -38,6 +51,12 @@ public:
 
 private:
     bool Start();
+    struct Saved {
+        std::string ssid, pass;
+    };
+    std::vector<Saved> LoadSaved() const;
+    void StoreSaved(const std::vector<Saved>& list) const;
+    std::string joined_; // the network joined now
     static void OnEvent(void* arg, const char* base, int32_t id, void* data);
 
     bool started_ = false, inited_ = false;

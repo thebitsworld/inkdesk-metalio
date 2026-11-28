@@ -252,7 +252,7 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid };
     void Start() {
         Settings::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
@@ -431,10 +431,10 @@ public:
             if (usb_.HitDone(p.start_x, p.start_y)) StopUsb();
             break;
         case Mode::Wifi:
-            OnWifiTouch(p);
+            OnWifiTouch(p, g);
             break;
         case Mode::Transfer:
-            if (wifi_view_.HitDone(p.start_x, p.start_y)) StopTransfer();
+            OnTransferTouch(p, g);
             break;
         case Mode::Kosync:
             OnKosyncTouch(p);
@@ -509,92 +509,179 @@ public:
     // ---- Wi-Fi (Settings › Wi-Fi): networks, sending books, the clock ----
     std::string WifiStatus() const {
         Wifi& w = Wifi::Get();
-        if (w.Connected()) return "Đã nối: " + w.SavedSsid() + " · " + w.Ip();
-        const std::string saved = w.SavedSsid();
-        return saved.empty() ? std::string("Chạm một mạng để nối") : "Đã lưu: " + saved;
+        std::string st;
+        if (w.Connected()) st = "Đã nối: " + w.SavedSsid() + " · " + w.Ip();
+        else st = w.SavedSsids().empty() ? "Chạm một mạng để nối" : std::to_string(w.SavedSsids().size()) + " mạng đã lưu";
+        if (transfer_pending_) st = "Chọn mạng để gửi sách. " + st;
+        return st;
     }
 
     void OpenWifi() {
         WaitDeskFetch();
         mode_ = Mode::Wifi;
+        wifi_sheet_open_ = false;
         wifi_view_.ShowBusy("Đang tìm mạng Wi-Fi…");
         networks_ = Wifi::Get().Scan();
         ShowWifiList();
     }
 
-    void ShowWifiList() {
+    void ShowWifiList(const std::string& status = {}) {
         mode_ = Mode::Wifi;
-        wifi_view_.ShowList(networks_, WifiStatus());
+        wifi_sheet_open_ = false;
+        wifi_view_.ShowList(networks_, status.empty() ? WifiStatus() : status);
+    }
+
+    // Joined a network: sending books goes on if that is what it was for.
+    void Joined() {
+        if (!MetalioRtc_TimeValid()) Wifi::Get().SyncTime(); // the clock, while we are online
+        UpdateStatusLine();
+        if (transfer_pending_) StartTransfer();
+        else ShowWifiList();
     }
 
     void JoinNetwork(std::string ssid, const std::string& pass) { // ssid by value: callers pass wifi_password_for_, cleared below
         wifi_password_for_.clear();
         mode_ = Mode::Wifi;
         wifi_view_.ShowBusy(("Đang nối " + ssid + "…").c_str());
-        if (Wifi::Get().Connect(ssid, pass)) {
-            if (!MetalioRtc_TimeValid()) Wifi::Get().SyncTime(); // the clock, while we are online
-            ShowWifiList();
+        if (Wifi::Get().Connect(ssid, pass)) Joined();
+        else ShowWifiList(ssid + ": " + Wifi::Get().LastError());
+    }
+
+    // A saved network: its saved password; a wrong one asks for the new one.
+    void JoinKnown(const std::string& ssid) {
+        Wifi& w = Wifi::Get();
+        mode_ = Mode::Wifi;
+        wifi_view_.ShowBusy(("Đang nối " + ssid + "…").c_str());
+        if (w.ConnectKnown(ssid)) {
+            Joined();
+        } else if (w.LastError().find("mật khẩu") != std::string::npos) {
+            AskWifiPassword(ssid);
         } else {
-            wifi_view_.ShowList(networks_, ssid + ": " + Wifi::Get().LastError());
+            ShowWifiList(ssid + ": " + w.LastError());
         }
     }
 
-    void OnWifiTouch(const metalio_touch_point_t& p) {
-        Wifi& w = Wifi::Get();
-        if (wifi_view_.HitBack(p.start_x, p.start_y)) {
-            w.Stop();
+    void AskWifiPassword(const std::string& ssid) {
+        wifi_password_for_ = ssid;
+        mode_ = Mode::NoteEdit;
+        password_title_ = "Mật khẩu Wi-Fi";
+        note_editor_.Open("Mạng: " + ssid + " (mạng mở: để trống)", "", password_title_.c_str(), "Nối ›", true, true);
+        g_presses.Clear();
+    }
+
+    // Out of the Wi-Fi screen: back to where it was opened (sending books: Khám phá).
+    void LeaveWifi() {
+        Wifi::Get().Stop();
+        UpdateStatusLine();
+        if (transfer_pending_) {
+            transfer_pending_ = false;
+            ShowExplore();
+        } else {
             ShowSettings();
+        }
+    }
+
+    void OnWifiTouch(const metalio_touch_point_t& p, Gesture g) {
+        Wifi& w = Wifi::Get();
+        if (wifi_sheet_open_) {
+            const std::string ssid = wifi_view_.SheetNetwork();
+            switch (wifi_view_.HitSheet(p.start_x, p.start_y)) {
+            case WifiView::SheetAction::kClose:
+                ShowWifiList();
+                break;
+            case WifiView::SheetAction::kJoin:
+                wifi_sheet_open_ = false;
+                JoinKnown(ssid);
+                break;
+            case WifiView::SheetAction::kForget:
+                if (w.Connected() && w.SavedSsid() == ssid) w.Stop();
+                w.Forget(ssid);
+                ShowWifiList("Đã quên " + ssid + ".");
+                break;
+            case WifiView::SheetAction::kNone:
+                break;
+            }
+            return;
+        }
+        if (wifi_view_.HitBack(p.start_x, p.start_y) || g == Gesture::kEdgeBack) {
+            LeaveWifi();
+        } else if (g == Gesture::kLongPress) {
+            const Wifi::Network* n = wifi_view_.HitNetwork(p.start_x, p.start_y);
+            if (n != nullptr && w.IsSaved(n->ssid)) {
+                wifi_sheet_open_ = true;
+                wifi_view_.ShowSheet(n->ssid);
+            }
+        } else if (g != Gesture::kTap) {
+            return;
         } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
             StartTransfer();
-        } else if (wifi_view_.HitSync(p.start_x, p.start_y)) {
-            net_from_ = NetFrom::Wifi;
-            ko_status_.clear();
-            ShowKosync();
-        } else if (wifi_view_.HitOpds(p.start_x, p.start_y)) {
-            net_from_ = NetFrom::Wifi;
-            ShowCatalogs();
         } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
             wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
             const bool ok = (w.Connected() || w.ConnectSaved()) && w.SyncTime();
-            wifi_view_.ShowList(networks_, ok ? "Đã đặt giờ theo mạng." : "Không lấy được giờ (chưa nối mạng?)");
+            ShowWifiList(ok ? "Đã đặt giờ theo mạng." : "Không lấy được giờ (chưa nối mạng?)");
         } else if (wifi_view_.HitRescan(p.start_x, p.start_y)) {
             OpenWifi();
+        } else if (wifi_view_.HitOther(p.start_x, p.start_y)) {
+            StartTyping(Typing::WifiSsid, "Mạng Wi-Fi khác", "Tên mạng (SSID), đúng chữ hoa chữ thường", "", "Tiếp ›", true);
         } else if (const Wifi::Network* n = wifi_view_.HitNetwork(p.start_x, p.start_y)) {
-            if (!n->secure) {
-                JoinNetwork(n->ssid, "");
+            const std::string ssid = n->ssid;
+            if (w.Connected() && w.SavedSsid() == ssid) {
+                ShowWifiList("Đang nối " + ssid + " rồi.");
+            } else if (w.IsSaved(ssid)) {
+                JoinKnown(ssid);
+            } else if (!n->secure) {
+                JoinNetwork(ssid, "");
             } else {
-                wifi_password_for_ = n->ssid;
-                mode_ = Mode::NoteEdit;
-                password_title_ = "Mật khẩu Wi-Fi";
-                note_editor_.Open("Mạng: " + n->ssid, "", password_title_.c_str(), "Nối ›", true, true);
-                g_presses.Clear();
+                AskWifiPassword(ssid);
             }
         }
     }
 
+    // Sending books: a saved network in reach is joined by itself; none
+    // joined, the network list comes up to pick or type one, and sending
+    // starts once joined. "Đổi mạng" goes back to that list.
     void StartTransfer() {
         WaitDeskFetch();
         Wifi& w = Wifi::Get();
         if (!w.Connected()) {
-            wifi_view_.ShowBusy("Đang nối Wi-Fi…");
+            mode_ = Mode::Transfer;
+            wifi_view_.ShowBusy("Đang nối mạng Wi-Fi đã lưu…");
             if (!w.ConnectSaved()) {
-                wifi_view_.ShowList(networks_, "Chọn một mạng để nối trước.");
+                transfer_pending_ = true;
+                networks_ = w.Scan();
+                ShowWifiList("Chọn mạng để gửi sách (" + w.LastError() + ")");
                 return;
             }
+            if (!MetalioRtc_TimeValid()) w.SyncTime();
         }
+        transfer_pending_ = false;
+        UpdateStatusLine();
         if (!server_.Start()) {
-            wifi_view_.ShowList(networks_, "Không mở được máy chủ gửi sách.");
+            ShowWifiList("Không mở được máy chủ gửi sách.");
             return;
         }
         mode_ = Mode::Transfer;
         transfer_url_ = "http://" + w.Ip();
         shown_received_ = 0;
-        wifi_view_.ShowTransfer(transfer_url_, {}, 0);
+        wifi_view_.ShowTransfer(w.SavedSsid(), transfer_url_, {}, 0);
+    }
+
+    void OnTransferTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g != Gesture::kTap && g != Gesture::kEdgeBack) return;
+        if (g == Gesture::kEdgeBack || wifi_view_.HitDone(p.start_x, p.start_y) || wifi_view_.HitBack(p.start_x, p.start_y)) {
+            StopTransfer();
+        } else if (wifi_view_.HitChangeNetwork(p.start_x, p.start_y)) {
+            server_.Stop();
+            transfer_pending_ = true;
+            OpenWifi();
+        }
     }
 
     void StopTransfer() {
         server_.Stop();
         Wifi::Get().Stop();
+        transfer_pending_ = false;
+        UpdateStatusLine();
         // New books, fonts or dictionaries may have arrived.
         library_.Scan(sd_ok_);
         SdFonts::Get().Scan();
@@ -604,12 +691,12 @@ public:
 
     // While books arrive: keep awake, show each one.
     void PollTransfer() {
-        if (mode_ != Mode::Transfer) return;
+        if (mode_ != Mode::Transfer || !server_.Running()) return;
         NoteActivity();
         const std::vector<std::string> got = server_.Received();
         if (got.size() != shown_received_) {
             shown_received_ = got.size();
-            wifi_view_.ShowTransfer(transfer_url_, got, server_.Bytes());
+            wifi_view_.ShowTransfer(Wifi::Get().SavedSsid(), transfer_url_, got, server_.Bytes());
         }
     }
 
@@ -667,6 +754,10 @@ public:
         case Typing::UpdateUrl:
             if (save) updater::SetUrl(text);
             ShowUpdate();
+            break;
+        case Typing::WifiSsid:
+            if (save && !text.empty()) AskWifiPassword(text); // then its password (empty: an open network)
+            else ShowWifiList();
             break;
         case Typing::None:
             break;
@@ -1573,8 +1664,8 @@ public:
             break;
         case Mode::Wifi:
             if (k == kBoot) {
-                Wifi::Get().Stop();
-                ShowSettings();
+                if (wifi_sheet_open_) ShowWifiList();
+                else LeaveWifi();
             }
             break;
         case Mode::Transfer:
@@ -1805,7 +1896,7 @@ private:
             ShowWifiList();
             break;
         case Mode::Transfer:
-            wifi_view_.ShowTransfer(transfer_url_, server_.Received(), server_.Bytes());
+            wifi_view_.ShowTransfer(Wifi::Get().SavedSsid(), transfer_url_, server_.Received(), server_.Bytes());
             break;
         case Mode::Kosync:
             ShowKosync();
@@ -2601,6 +2692,8 @@ private:
     BookServer server_;
     std::vector<Wifi::Network> networks_;
     std::string wifi_password_for_; // the network whose password is being typed
+    bool wifi_sheet_open_ = false;   // the sheet of a saved network over the list
+    bool transfer_pending_ = false;  // sending books waits for a network to be joined
     std::string password_title_, transfer_url_;
     size_t shown_received_ = 0;
     Dictionary::Result looked_up_;

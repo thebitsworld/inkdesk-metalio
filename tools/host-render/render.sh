@@ -98,6 +98,10 @@ bool Wifi::ConnectSaved() { return false; }
 void Wifi::Stop() {}
 std::string Wifi::SavedSsid() const { return "Nha Minh 5G"; }
 void Wifi::Forget() {}
+void Wifi::Forget(const std::string&) {}
+bool Wifi::ConnectKnown(const std::string&) { return false; }
+std::vector<std::string> Wifi::SavedSsids() const { return {"Nha Minh 5G", "Van phong 2.4G"}; }
+bool Wifi::IsSaved(const std::string& s) const { return s == "Nha Minh 5G" || s == "Van phong 2.4G"; }
 bool Wifi::SyncTime() { return false; }
 CC
 # KOSync's account is the device's (NVS, network): a stand-in with none.

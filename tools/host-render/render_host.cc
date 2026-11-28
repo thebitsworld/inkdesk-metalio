@@ -230,7 +230,7 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       view.ShowList(Wifi::Get().Scan(), "Đã nối: Nha Minh 5G · 192.168.1.23");
     } else if (step == "transfer") {
       WifiView view;
-      view.ShowTransfer("http://192.168.1.23", {"Atomic Habits.epub", "Truyện Kiều.txt"}, 3500000);
+      view.ShowTransfer("Nha Minh 5G", "http://192.168.1.23", {"Atomic Habits.epub", "Truyện Kiều.txt"}, 3500000);
     } else if (step == "kosync") {
       PanelView view;
       view.Show("Đồng bộ KOReader", "Đã đăng nhập.",

@@ -1,29 +1,14 @@
 #include "wifi_view.h"
 
-#include "battery_icon.h"
-#include "fonts.h"
-#include "metalio_bsp.h"
-
 #include <algorithm>
 #include <cstdio>
 
+using namespace ui;
+
 namespace {
 
-constexpr int kW = METALIO_LOGICAL_W, kH = METALIO_LOGICAL_H;
-constexpr int kMarginX = 40;
-constexpr int kHeaderBaseline = 84;
-constexpr int kHeaderBottom = 114;
-constexpr int kStatusBase = 170;
-constexpr int kButtonsTop = 196, kButtonH = 84; // two rows of two
-constexpr int kListTop = 410, kRowH = 84, kRows = 8;
-constexpr int kFooterBaseline = kH - 36;
-
-void Frame(int x, int y, int w, int h, uint8_t gray) {
-    metalio_panel_fill_rect(x, y, w, 2, gray);
-    metalio_panel_fill_rect(x, y + h - 2, w, 2, gray);
-    metalio_panel_fill_rect(x, y, 2, h, gray);
-    metalio_panel_fill_rect(x + w - 2, y, 2, h, gray);
-}
+constexpr int kRowH = 88;
+constexpr int kBottom = kH - 70; // the footer line
 
 // Four bars, as many dark as the signal is strong.
 void DrawSignal(int x, int base, int rssi) {
@@ -35,118 +20,149 @@ void DrawSignal(int x, int base, int rssi) {
 }
 
 void DrawLock(int x, int base) {
-    // A shackle over a body.
     metalio_panel_fill_rect(x + 4, base - 26, 2, 10, 0);
     metalio_panel_fill_rect(x + 14, base - 26, 2, 10, 0);
     metalio_panel_fill_rect(x + 4, base - 28, 12, 2, 0);
     metalio_panel_fill_rect(x, base - 16, 20, 16, 0);
 }
 
-} // namespace
+Rect Button(const Rect& r, const char* label, bool primary) {
+    if (primary) {
+        RoundFill(r, r.h / 2, kBlack);
+        TextMiddle(UiSize::kBodyBold, label, r, true, kWhite, kBlack);
+    } else {
+        RoundFrame(r, r.h / 2, 3, kBlack);
+        TextMiddle(UiSize::kBody, label, r, true);
+    }
+    return r;
+}
 
-WifiView::WifiView() : ui_(UiFont()), big_(ReaderFonts(1, 20).heading) {}
+} // namespace
 
 void WifiView::ShowBusy(const char* text) {
     metalio_panel_clear();
-    ui_.DrawLine("‹ Wi-Fi", kMarginX, kHeaderBaseline);
-    metalio_panel_fill_rect(kMarginX, kHeaderBottom, kW - 2 * kMarginX, 3, 0);
-    ui_.DrawLine(text, (kW - ui_.MeasureLine(text)) / 2, kH / 2);
+    StatusBar();
+    Header("Wi-Fi", true);
+    TextCenter(UiSize::kBody, text, kW / 2, kH / 2, kBlack, kWhite, kW - 2 * kPad);
     metalio_panel_refresh(METALIO_REFRESH_GRAY);
 }
 
 void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::string& status) {
-    networks_ = networks;
-    if (networks_.size() > static_cast<size_t>(kRows)) networks_.resize(kRows);
+    Wifi& w = Wifi::Get();
     metalio_panel_clear();
-    ui_.DrawLine("‹ Wi-Fi", kMarginX, kHeaderBaseline);
-    metalio_panel_fill_rect(kMarginX, kHeaderBottom, kW - 2 * kMarginX, 3, 0);
-    const std::string st = EllipsizeLine(ui_, status, kW - 2 * kMarginX);
-    ui_.DrawLine(st.c_str(), kMarginX, kStatusBase);
-    // Four buttons: send books, set the clock, KOReader sync, online libraries.
-    const char* labels[] = {"Gửi sách", "Lấy giờ", "Đồng bộ KOReader", "Thư viện mạng"};
-    const int bw = (kW - 2 * kMarginX - 20) / 2;
-    for (int i = 0; i < 4; ++i) {
-        const int x = kMarginX + (i % 2) * (bw + 20), y = kButtonsTop + (i / 2) * kButtonH;
-        Frame(x, y, bw, kButtonH - 12, 0);
-        const std::string label = EllipsizeLine(ui_, labels[i], bw - 12);
-        ui_.DrawLine(label.c_str(), x + (bw - ui_.MeasureLine(label.c_str())) / 2,
-                     y + (kButtonH - 12) / 2 + ui_.Ascender() / 2 - 4);
+    StatusBar();
+    int y = Header("Wi-Fi", true);
+    for (const std::string& l : Wrap(UiSize::kSmall, status, kW - 2 * kPad, 2)) {
+        y += LineHeight(UiSize::kSmall);
+        Text(UiSize::kSmall, l, kPad, y, kInk2);
     }
-    ui_.DrawLine("Mạng Wi-Fi", kMarginX, kListTop - 14);
-    for (size_t i = 0; i < networks_.size(); ++i) {
-        const int top = kListTop + static_cast<int>(i) * kRowH;
-        const int base = top + kRowH / 2 + ui_.Ascender() / 2;
-        const std::string name = EllipsizeLine(ui_, networks_[i].ssid, kW - 2 * kMarginX - 100);
-        ui_.DrawLine(name.c_str(), kMarginX, base);
-        if (networks_[i].secure) DrawLock(kW - kMarginX - 76, base);
-        DrawSignal(kW - kMarginX - 40, base, networks_[i].rssi);
-        metalio_panel_fill_rect(kMarginX, top + kRowH - 1, kW - 2 * kMarginX, 1, 10);
+    y += 24;
+    const int bw = (kW - 2 * kPad - 16) / 2;
+    send_ = Button({kPad, y, bw, 72}, "Gửi sách", true);
+    clock_ = Button({kPad + bw + 16, y, bw, 72}, "Lấy giờ", false);
+    y += 72 + 16;
+    y = Section("MẠNG WI-FI", y);
+    // In reach (strongest first), then the saved ones not seen.
+    rows_.clear();
+    row_rects_.clear();
+    for (const Wifi::Network& n : networks) rows_.push_back(n);
+    for (const std::string& s : w.SavedSsids()) {
+        if (std::none_of(networks.begin(), networks.end(), [&](const Wifi::Network& n) { return n.ssid == s; })) {
+            rows_.push_back({s, 0, true});
+        }
     }
-    if (networks_.empty()) ui_.DrawLine("Không thấy mạng nào.", kMarginX, kListTop + 50);
-    metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, kW - 2 * kMarginX, 1, 8);
-    ui_.DrawLine("Quét lại ›", kMarginX, kFooterBaseline);
-    DrawBattery(ui_, kW - kMarginX - 150, kFooterBaseline);
+    const std::string joined = w.Connected() ? w.SavedSsid() : std::string();
+    const int room = (kBottom - kRowH - y) / kRowH; // the "+ Mạng khác" row at the end
+    if (static_cast<int>(rows_.size()) > room) rows_.resize(std::max(0, room));
+    for (const Wifi::Network& n : rows_) {
+        const Rect r{kPad, y, kW - 2 * kPad, kRowH};
+        const bool in_reach = n.rssi != 0, saved = w.IsSaved(n.ssid);
+        const std::string note = n.ssid == joined ? "đang nối" : (saved ? (in_reach ? "đã lưu" : "đã lưu · không thấy") : "");
+        const uint8_t ink = in_reach ? kBlack : kInk3;
+        Text(n.ssid == joined ? UiSize::kBodyBold : UiSize::kBody, n.ssid, r.x, note.empty() ? r.CenterY() + 10 : r.CenterY() - 2,
+             ink, kWhite, r.w - 110);
+        if (!note.empty()) Text(UiSize::kCaption, note, r.x, r.CenterY() + 30, kInk2);
+        if (in_reach) {
+            if (n.secure) DrawLock(r.Right() - 82, r.CenterY() + 14);
+            DrawSignal(r.Right() - 42, r.CenterY() + 14, n.rssi);
+        }
+        HLine(r.x, r.Bottom() - 1, r.w, 1, kRule);
+        row_rects_.push_back(r);
+        y += kRowH;
+    }
+    other_ = {kPad, y, kW - 2 * kPad, kRowH};
+    Text(UiSize::kBody, "+ Mạng khác", other_.x, other_.CenterY() - 2);
+    Text(UiSize::kCaption, "nhập tên và mật khẩu (mạng mới hoặc ẩn)", other_.x, other_.CenterY() + 30, kInk2);
+    HLine(other_.x, other_.Bottom() - 1, other_.w, 1, kRule);
+    rescan_ = {kPad, kBottom, 260, 60};
+    HLine(kPad, kBottom, kW - 2 * kPad, 1, kRule);
+    Text(UiSize::kSmall, "Quét lại ›", kPad, kBottom + 42);
+    TextRight(UiSize::kCaption, "giữ một mạng đã lưu: quên", kW - kPad, kBottom + 42, kInk2);
     metalio_panel_refresh(METALIO_REFRESH_FULL);
 }
 
-void WifiView::ShowTransfer(const std::string& url, const std::vector<std::string>& received, unsigned long long bytes) {
+void WifiView::ShowTransfer(const std::string& ssid, const std::string& url, const std::vector<std::string>& received,
+                            unsigned long long bytes) {
     metalio_panel_clear();
-    ui_.DrawLine("Gửi sách qua Wi-Fi", kMarginX, kHeaderBaseline);
-    metalio_panel_fill_rect(kMarginX, kHeaderBottom, kW - 2 * kMarginX, 3, 0);
-    ui_.DrawLine("Trên điện thoại hoặc máy tính cùng mạng,", kMarginX, 190);
-    ui_.DrawLine("mở trình duyệt và vào địa chỉ:", kMarginX, 240);
-    big_.DrawLine(url.c_str(), (kW - big_.MeasureLine(url.c_str())) / 2, 340);
-    ui_.DrawLine("Sách .epub/.txt vào thư mục books,", kMarginX, 430);
-    ui_.DrawLine("phông .cpfont vào fonts, từ điển vào dict.", kMarginX, 480);
-    char line[64];
-    snprintf(line, sizeof(line), "Đã nhận %u tệp (%.1f MB)", static_cast<unsigned>(received.size()), bytes / (1024.0 * 1024.0));
-    ui_.DrawLine(line, kMarginX, 580);
-    int y = 640;
-    for (size_t i = received.size() > 8 ? received.size() - 8 : 0; i < received.size(); ++i) {
-        const std::string name = EllipsizeLine(ui_, "• " + received[i], kW - 2 * kMarginX);
-        ui_.DrawLine(name.c_str(), kMarginX, y);
-        y += 48;
+    StatusBar();
+    int y = Header("Gửi sách qua Wi-Fi", true);
+    // The network, and a way to another one.
+    change_ = {kW - kPad - 200, y + 18, 200, 64};
+    Text(UiSize::kCaption, "MẠNG", kPad, y + 40, kInk2);
+    Text(UiSize::kBodyBold, ssid, kPad, y + 76, kBlack, kWhite, change_.x - kPad - 16);
+    Button(change_, "Đổi mạng", false);
+    y += 100;
+    HLine(kPad, y, kW - 2 * kPad, 1, kRule);
+    int ty = y + 8;
+    for (const std::string& l : Wrap(UiSize::kSmall, "Trên điện thoại hoặc máy tính cùng mạng, mở trình duyệt và vào:",
+                                     kW - 2 * kPad, 2)) {
+        ty += LineHeight(UiSize::kSmall);
+        Text(UiSize::kSmall, l, kPad, ty, kInk2);
     }
-    // "Xong" at the bottom: stops the server and Wi-Fi.
-    const char* done = "Xong";
-    const int dw = ui_.MeasureLine(done) + 80;
-    Frame((kW - dw) / 2, kH - 170, dw, 80, 0);
-    ui_.DrawLine(done, (kW - ui_.MeasureLine(done)) / 2, kH - 170 + 40 + ui_.Ascender() / 2 - 4);
+    const Rect box{kPad, ty + 20, kW - 2 * kPad, 110};
+    RoundFrame(box, 20, 3, kBlack);
+    TextMiddle(UiSize::kHuge, url, box, true);
+    y = box.Bottom() + 40;
+    for (const std::string& l : Wrap(UiSize::kCaption,
+                                     "Sách .epub/.txt vào books; phông .ttf/.otf/.cpfont vào fonts; từ điển vào dict; "
+                                     "firmware .bin thành bản cập nhật.",
+                                     kW - 2 * kPad, 3)) {
+        Text(UiSize::kCaption, l, kPad, y, kInk2);
+        y += LineHeight(UiSize::kCaption);
+    }
+    y += 20;
+    char line[64];
+    snprintf(line, sizeof(line), "ĐÃ NHẬN %u TỆP · %.1f MB", static_cast<unsigned>(received.size()), bytes / (1024.0 * 1024.0));
+    y = Section(line, y);
+    for (size_t i = received.size() > 7 ? received.size() - 7 : 0; i < received.size(); ++i) {
+        y += 50;
+        Text(UiSize::kSmall, received[i], kPad, y, kBlack, kWhite, kW - 2 * kPad);
+    }
+    done_ = Button({kPad, kH - 120, kW - 2 * kPad, 84}, "Xong", true);
     metalio_panel_refresh(METALIO_REFRESH_GRAY);
 }
 
-bool WifiView::HitBack(int x, int y) const {
-    (void)x;
-    return y < kHeaderBottom + 8;
-}
+bool WifiView::HitBack(int x, int y) const { return BackButton().Hit(x, y, 16); }
 
 const Wifi::Network* WifiView::HitNetwork(int x, int y) const {
-    if (x < kMarginX || x > kW - kMarginX || y < kListTop) return nullptr;
-    const size_t row = static_cast<size_t>((y - kListTop) / kRowH);
-    return row < networks_.size() ? &networks_[row] : nullptr;
+    for (size_t i = 0; i < row_rects_.size(); ++i) {
+        if (row_rects_[i].Hit(x, y)) return &rows_[i];
+    }
+    return nullptr;
 }
 
-bool WifiView::HitSend(int x, int y) const {
-    return y >= kButtonsTop && y < kButtonsTop + kButtonH && x < kW / 2;
+void WifiView::ShowSheet(const std::string& ssid) {
+    sheet_ssid_ = ssid;
+    sheet_.Draw(ssid, "Mạng đã lưu", {{"Nối mạng này", "", true, Icon::kWifi}, {"Quên mạng này", "", true, Icon::kTrash, true}},
+                -1, false);
+    metalio_panel_refresh_area(METALIO_REFRESH_FULL, 0, sheet_.Top(), kW, kH - sheet_.Top());
 }
 
-bool WifiView::HitClock(int x, int y) const {
-    return y >= kButtonsTop && y < kButtonsTop + kButtonH && x >= kW / 2;
-}
-
-bool WifiView::HitSync(int x, int y) const {
-    return y >= kButtonsTop + kButtonH && y < kButtonsTop + 2 * kButtonH && x < kW / 2;
-}
-
-bool WifiView::HitOpds(int x, int y) const {
-    return y >= kButtonsTop + kButtonH && y < kButtonsTop + 2 * kButtonH && x >= kW / 2;
-}
-
-bool WifiView::HitRescan(int x, int y) const {
-    return y >= kFooterBaseline - 60 && x < kW / 2;
-}
-
-bool WifiView::HitDone(int x, int y) const {
-    (void)x;
-    return y >= kH - 190;
+WifiView::SheetAction WifiView::HitSheet(int x, int y) const {
+    if (sheet_.Outside(x, y)) return SheetAction::kClose;
+    switch (sheet_.Hit(x, y)) {
+    case 0: return SheetAction::kJoin;
+    case 1: return SheetAction::kForget;
+    default: return SheetAction::kNone;
+    }
 }
