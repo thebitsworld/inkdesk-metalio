@@ -2270,6 +2270,14 @@ private:
         d.goal_sec = static_cast<uint32_t>(Settings::Get().DailyGoalSeconds());
         d.streak = stats_.Streak(60);
         for (int i = 0; i < 7; ++i) d.week_sec[i] = stats_.DayBefore(6 - i).seconds;
+        const PokemonApp::HomeInfo pk = PokemonApp::Home(sd_ok_); // the companion card, when turned on
+        d.pokemon = pk.show;
+        d.pokemon_species = pk.species;
+        d.pokemon_name = pk.name;
+        d.pokemon_notice = pk.notice;
+        d.pokemon_level = pk.level;
+        d.pokemon_hp = pk.hp;
+        d.pokemon_max_hp = pk.max_hp;
         home_.Show(d);
     }
 
@@ -2290,6 +2298,12 @@ private:
             break;
         case HomeView::Item::kWeather:
             ShowDesk(); // fetches the weather when it is due
+            break;
+        case HomeView::Item::kPokemon: // the companion card: the game, and back here after
+            if (!sd_ok_) break;
+            pokemon_from_today_ = true;
+            mode_ = Mode::Pokemon;
+            pokemon_app_.Open();
             break;
         default:
             break;
@@ -2338,6 +2352,7 @@ private:
             break;
         case ExploreView::Item::kPokemon:
             if (!sd_ok_) break;
+            pokemon_from_today_ = false;
             mode_ = Mode::Pokemon;
             pokemon_app_.Open();
             break;
@@ -2899,7 +2914,11 @@ private:
     // The Pokémon feature (pokemon_app.h) and what it asks of the app.
     struct PokemonHost : PokemonApp::Host {
         explicit PokemonHost(App& a) : app(a) {}
-        void PokemonExit() override { app.ShowExplore(); }
+        void PokemonExit() override {
+            if (app.pokemon_from_today_) app.ShowToday();
+            else app.ShowExplore();
+        }
+        void PokemonWait(int ms) override { vTaskDelay(pdMS_TO_TICKS(ms)); }
         void PokemonType(const std::string& title, const std::string& hint, const std::string& initial,
                          std::function<void(bool, const std::string&)> done) override {
             app.pk_typing_done_ = std::move(done);
@@ -2911,6 +2930,7 @@ private:
     PokemonApp pokemon_app_{pokemon_host_};
     PokemonReading pokemon_reading_;
     std::function<void(bool, const std::string&)> pk_typing_done_;
+    bool pokemon_from_today_ = false; // opened from the Today card: back there on leaving
     Dictionary dict_;
     WifiView wifi_view_;
     BookServer server_;

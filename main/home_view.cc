@@ -1,5 +1,6 @@
 #include "home_view.h"
 
+#include "pokemon_art.h"
 #include "safe_file.h"
 
 #include "Lunar.h"
@@ -228,7 +229,25 @@ void HomeView::Show(const Data& d) {
     Frame(word_, 3, kBlack);
     tasks_ = LoadTasks();
     DrawTasks(tasks_card_);
-    {
+    word_is_pokemon_ = d.pokemon;
+    if (d.pokemon) {
+        // The Pokémon companion: its picture, name, level and HP, and what waits.
+        const int x = word_.x + 18, w = word_.w - 36;
+        Text(UiSize::kCaption, "POKÉMON", x, word_.y + 18 + Ascender(UiSize::kCaption), kInk2);
+        if (!pokemon_art::DrawHero(d.pokemon_species, word_.x + 12, word_.y + 40, word_.w - 24, 90, 2)) {
+            Disc(word_.CenterX(), word_.y + 85, 40, kTrack);
+        }
+        int py = word_.y + 160;
+        Text(UiSize::kBodyBold, d.pokemon_name, x, py, kBlack, kWhite, w);
+        py += 26;
+        Text(UiSize::kSmall, "Cấp " + std::to_string(d.pokemon_level), x, py, kInk2);
+        ProgressBar({x, py + 12, w, 10}, d.pokemon_max_hp > 0 ? d.pokemon_hp * 1000 / d.pokemon_max_hp : 0);
+        if (!d.pokemon_notice.empty()) {
+            const Rect pill{word_.x + 10, word_.Bottom() - 44, word_.w - 20, 34};
+            RoundFill(pill, 17, kBlack);
+            TextMiddle(UiSize::kCaption, "! " + d.pokemon_notice, pill, true, kWhite, kBlack);
+        }
+    } else {
         const std::vector<std::string> lines = ReadLines(WordsPath());
         std::vector<const std::string*> words;
         for (const std::string& l : lines) {
@@ -307,6 +326,6 @@ HomeView::Item HomeView::Hit(int x, int y) {
     }
     if (stats_.Hit(x, y)) return Item::kStats;
     if (weather_.Hit(x, y)) return Item::kWeather;
-    if (word_.Hit(x, y)) return Item::kWord;
+    if (word_.Hit(x, y)) return word_is_pokemon_ ? Item::kPokemon : Item::kWord;
     return Item::kNone;
 }

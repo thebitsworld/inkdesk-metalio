@@ -28,6 +28,8 @@ public:
          */
         virtual void PokemonType(const std::string& title, const std::string& hint, const std::string& initial,
                                  std::function<void(bool save, const std::string& text)> done) = 0;
+        /** Wait `ms` between the frames of a move's effect (the device sleeps; a script need not). */
+        virtual void PokemonWait(int ms) { (void)ms; }
     };
 
     explicit PokemonApp(Host& host) : host_(host) {}
@@ -40,6 +42,24 @@ public:
     void Touch(int x, int y, Gesture g);
     /** Back button / BOOT: one step up, or out to Thêm. */
     void Back();
+
+    // The feature's own settings, kept on the card (/.inkdesk/pokemon/settings.cfg).
+    struct Prefs {
+        bool home = false;    // the companion on the Hôm nay tab (in place of the word card)
+        bool effects = true;  // move effects in battles
+    };
+    static Prefs LoadPrefs();
+    static void SavePrefs(const Prefs& p);
+
+    // What the Hôm nay tab shows of the game (show false: nothing).
+    struct HomeInfo {
+        bool show = false;
+        uint16_t species = 0;
+        std::string name;
+        int level = 0, hp = 0, max_hp = 0;
+        std::string notice; // "" or what waits ("Pokémon hoang dã!")
+    };
+    static HomeInfo Home(bool sd_ok);
 
     /** The row's note in Thêm: the companion's level, or an invitation. */
     static std::string ExploreNote(bool sd_ok);
@@ -57,6 +77,7 @@ private:
         Gyms, GymAsk,
         Event, MoveLearn, Message,       // reading events
         Card, Hof, Reset1, Reset2,       // trainer card, Hall of Fame, resetting the save
+        Settings, ImportAsk,             // settings, replacing the save with a file from the card
         Battle, BattleEnd,
     };
     enum class BattleMenu { Main, Moves, Balls, Switch, Bag, Target }; // Target: who gets the medicine
@@ -79,6 +100,8 @@ private:
     void ShowBattleEnd();
     void ShowNotice();
     void ShowCard();
+    void ShowSettings();
+    void PlayEffects();
     void ShowMoveset();
     void ShowMovePick();
     std::vector<uint8_t> Learnable(const pokemon::PokemonRecord& r) const;
@@ -141,4 +164,5 @@ private:
     std::vector<uint8_t> bag_items_;       // the items listed in the bag / offered in a battle
     bool clear_received_ = false;          // the message on screen lists items to clear on OK
     uint8_t battle_item_ = 0;              // the medicine being used in a battle
+    Prefs prefs_{};
 };

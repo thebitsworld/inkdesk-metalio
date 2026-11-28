@@ -32,7 +32,8 @@ std::string TrainerPath(int gym);
 std::string ClassPath(int trainer_class);
 
 /** DrawHero for any picture file. */
-bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale = 5);
+/** `transparent`: only the black pixels are drawn (an effect over a picture). */
+bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale = 5, bool transparent = false);
 
 /**
  * Draw `bm` with its top-left at x, y, every pixel `scale` px square: white
@@ -50,5 +51,8 @@ bool BlackBounds(const Bitmap& bm, int* x, int* y, int* w, int* h);
  * not on the card.
  */
 bool DrawHero(uint16_t species, int x, int y, int w, int h, int max_scale = 5);
+
+/** Whether a picture file is there (the card may lack the game's artwork). */
+bool FileExists(const std::string& path);
 
 } // namespace pokemon_art

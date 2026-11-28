@@ -109,6 +109,12 @@ public:
         bool back_button = false; // a "‹ Quay lại" strip under the buttons: kConfirm
     };
     void ShowBattle(const Battle& b, bool full = false);
+    /**
+     * One frame of a move's effect over the battle on screen: the picture of
+     * one side redrawn (or left out: a blink) with `overlay` (an effect frame,
+     * "" none) over it, refreshed fast in that box only.
+     */
+    void BattleArtFrame(bool opponent_side, uint16_t species, const std::string& overlay, bool hidden);
 
     /** A note over the screen (nothing could be saved). */
     void ShowError(const std::string& text);

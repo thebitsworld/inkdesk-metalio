@@ -66,6 +66,20 @@ void GenderMark(pokemon::Gender g, int x, int y, int size, uint8_t ink, uint8_t 
     s.Draw(ink, paper);
 }
 
+// Where each side's picture sits in a battle.
+const Rect kOpponentArt{kW - kPad - 300, kStatusH + 6, 300, 224};
+const Rect kPlayerArt{kPad, kStatusH + 6 + 236, 300, 224};
+
+// A fighter's picture in its box: the front for the opponent, the back for the player (else the front),
+// else a numbered disc.
+void FighterArt(bool opponent, uint16_t species) {
+    const Rect r = opponent ? kOpponentArt : kPlayerArt;
+    if (!opponent && pokemon_art::DrawFile(pokemon_art::BackPath(species), r.x, r.y, r.w, r.h, 3)) return;
+    if (pokemon_art::DrawHero(species, r.x, r.y, r.w, r.h, 3)) return;
+    Disc(r.CenterX(), r.CenterY(), 90, kTrack);
+    TextCenter(UiSize::kHuge, DexNumber(species), r.CenterX(), r.CenterY() + 14, kBlack, kTrack, 150);
+}
+
 int Permille(int have, int total) {
     if (total <= 0) return 0;
     return std::clamp(have * 1000 / total, 0, 1000);
@@ -467,16 +481,9 @@ void PokemonView::ShowBattle(const Battle& b, bool full) {
 
     int y = kStatusH + 6;
     info(b.opponent, kPad, y + 6, 300, false);
-    if (!pokemon_art::DrawHero(b.opponent.species, kW - kPad - 300, y, 300, 224, 3)) {
-        Disc(kW - kPad - 150, y + 112, 90, kTrack);
-        TextCenter(UiSize::kHuge, DexNumber(b.opponent.species), kW - kPad - 150, y + 126, kBlack, kTrack, 150);
-    }
+    FighterArt(true, b.opponent.species);
     y += 236;
-    if (!pokemon_art::DrawFile(pokemon_art::BackPath(b.player.species), kPad, y, 300, 224, 3) &&
-        !pokemon_art::DrawHero(b.player.species, kPad, y, 300, 224, 3)) {
-        Disc(kPad + 150, y + 112, 90, kTrack);
-        TextCenter(UiSize::kHuge, DexNumber(b.player.species), kPad + 150, y + 126, kBlack, kTrack, 150);
-    }
+    FighterArt(false, b.player.species);
     info(b.player, kW - kPad - 300, y + 30, 300, true);
     y += 240;
 
@@ -594,6 +601,14 @@ void PokemonView::ShowCard(const Card& c) {
         TextMiddle(UiSize::kBodyBold, c.buttons[i], r, true);
     }
     metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+void PokemonView::BattleArtFrame(bool opponent_side, uint16_t species, const std::string& overlay, bool hidden) {
+    const Rect r = opponent_side ? kOpponentArt : kPlayerArt;
+    Fill(r, kWhite);
+    if (!hidden) FighterArt(opponent_side, species);
+    if (!overlay.empty()) pokemon_art::DrawFile(overlay, r.x, r.y, r.w, r.h, 2, true);
+    metalio_panel_refresh_area(METALIO_REFRESH_FAST, r.x, r.y, r.w, r.h);
 }
 
 void PokemonView::ShowError(const std::string& text) {

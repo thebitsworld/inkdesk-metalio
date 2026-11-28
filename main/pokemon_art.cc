@@ -140,7 +140,7 @@ bool DrawHero(uint16_t species, int x, int y, int w, int h, int max_scale) {
     return DrawFile(HeroPath(species), x, y, w, h, max_scale);
 }
 
-bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale) {
+bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale, bool transparent) {
     Bitmap bm;
     if (!LoadBmp(path, &bm)) return false;
     int bx = 0, by = 0, bw = bm.w, bh = bm.h;
@@ -149,7 +149,7 @@ bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale
     scale = std::max(1, std::min(scale, max_scale));
     // Only the picture's own black pixels and the white inside its bounds: the margins stay the card's.
     const int ox = x + (w - bw * scale) / 2, oy = y + (h - bh * scale) / 2;
-    metalio_panel_fill_rect(ox, oy, bw * scale, bh * scale, 15);
+    if (!transparent) metalio_panel_fill_rect(ox, oy, bw * scale, bh * scale, 15);
     for (int r = 0; r < bh; ++r) {
         const uint8_t* row = &bm.black[static_cast<size_t>(by + r) * bm.w + bx];
         int c = 0;
@@ -167,4 +167,13 @@ bool DrawFile(const std::string& path, int x, int y, int w, int h, int max_scale
     return true;
 }
 
+} // namespace pokemon_art
+
+namespace pokemon_art {
+bool FileExists(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    std::fclose(f);
+    return true;
+}
 } // namespace pokemon_art

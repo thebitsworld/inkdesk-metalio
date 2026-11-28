@@ -28,8 +28,13 @@ public:
         int streak = 0;
         uint32_t week_sec[7] = {}; // six days ago .. today
         std::function<void(int x, int y, int w, int h)> draw_cover;
+        // The Pokémon companion in place of the word card (pokemon_app.h, PokemonApp::Home).
+        bool pokemon = false;
+        uint16_t pokemon_species = 0;
+        std::string pokemon_name, pokemon_notice;
+        int pokemon_level = 0, pokemon_hp = 0, pokemon_max_hp = 0;
     };
-    enum class Item { kNone, kContinue, kTask, kStats, kWeather, kWord };
+    enum class Item { kNone, kContinue, kTask, kStats, kWeather, kWord, kPokemon };
 
     void Show(const Data& d);
     /** What a tap hits; for kTask, Task() is its index. */
@@ -50,6 +55,7 @@ private:
 
     std::vector<TaskLine> tasks_;
     ui::Rect continue_, tasks_card_, stats_, weather_, word_;
+    bool word_is_pokemon_ = false;
     std::vector<ui::Rect> task_rows_;
     int task_ = -1;
 };

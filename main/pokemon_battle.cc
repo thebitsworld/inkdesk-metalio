@@ -401,6 +401,8 @@ void PokemonBattle::Fight(int slot) {
         BattleTurnResult r = game_.resolvePlayerOnlyTurn(player_, opponent_, static_cast<uint8_t>(slot));
         if (r.player.event == BattleLogEvent::Teleported) r.player.event = BattleLogEvent::MoveFailed;
         SavePlayer();
+        last_turn_ = r;
+        has_turn_ = true;
         const std::string p = Action(player_, opponent_, r.player);
         log_ = trainer_line + (p.empty() ? "" : "\n" + p);
         AfterTurn(r);
@@ -409,6 +411,8 @@ void PokemonBattle::Fight(int slot) {
     BattleTurnResult r = game_.resolveBattleTurn(player_, opponent_, static_cast<uint8_t>(slot), kind_ == Kind::Wild);
     if (kind_ != Kind::Wild && r.player.event == BattleLogEvent::Teleported) r.player.event = BattleLogEvent::MoveFailed;
     SavePlayer();
+    last_turn_ = r;
+    has_turn_ = true;
     log_ = Turn(r);
     AfterTurn(r);
 }
