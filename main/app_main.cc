@@ -70,6 +70,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <sys/stat.h>
 #include <string>
@@ -512,7 +513,7 @@ public:
         std::string st;
         if (w.Connected()) st = "Đã nối: " + w.SavedSsid() + " · " + w.Ip();
         else st = w.SavedSsids().empty() ? "Chạm một mạng để nối" : std::to_string(w.SavedSsids().size()) + " mạng đã lưu";
-        if (transfer_pending_) st = "Chọn mạng để gửi sách. " + st;
+        if (net_after_) st = "Chọn mạng cho: " + net_purpose_ + ". " + st;
         return st;
     }
 
@@ -528,15 +529,23 @@ public:
     void ShowWifiList(const std::string& status = {}) {
         mode_ = Mode::Wifi;
         wifi_sheet_open_ = false;
-        wifi_view_.ShowList(networks_, status.empty() ? WifiStatus() : status);
+        std::string st = status.empty() ? WifiStatus() : status;
+        if (!status.empty() && net_after_) st = "Chọn mạng cho: " + net_purpose_ + " (" + status + ")";
+        wifi_view_.ShowList(networks_, st);
     }
 
     // Joined a network: sending books goes on if that is what it was for.
     void Joined() {
         if (!MetalioRtc_TimeValid()) Wifi::Get().SyncTime(); // the clock, while we are online
         UpdateStatusLine();
-        if (transfer_pending_) StartTransfer();
-        else ShowWifiList();
+        if (net_after_) { // the task that was waiting for a network
+            std::function<void()> next = std::move(net_after_);
+            net_after_ = nullptr;
+            net_cancel_ = nullptr;
+            next();
+        } else {
+            ShowWifiList();
+        }
     }
 
     void JoinNetwork(std::string ssid, const std::string& pass) { // ssid by value: callers pass wifi_password_for_, cleared below
@@ -569,13 +578,22 @@ public:
         g_presses.Clear();
     }
 
+    void SetClockFromNetwork() {
+        if (!EnsureOnline("Lấy giờ từ mạng", [this] { SetClockFromNetwork(); }, [this] { ShowWifiList(); })) return;
+        wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
+        const bool ok = Wifi::Get().SyncTime();
+        ShowWifiList(ok ? "Đã đặt giờ theo mạng." : "Không lấy được giờ từ mạng.");
+    }
+
     // Out of the Wi-Fi screen: back to where it was opened (sending books: Khám phá).
     void LeaveWifi() {
         Wifi::Get().Stop();
         UpdateStatusLine();
-        if (transfer_pending_) {
-            transfer_pending_ = false;
-            ShowExplore();
+        net_after_ = nullptr;
+        if (net_cancel_) { // back to the task's screen, the task given up
+            std::function<void()> back = std::move(net_cancel_);
+            net_cancel_ = nullptr;
+            back();
         } else {
             ShowSettings();
         }
@@ -616,9 +634,7 @@ public:
         } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
             StartTransfer();
         } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
-            wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
-            const bool ok = (w.Connected() || w.ConnectSaved()) && w.SyncTime();
-            ShowWifiList(ok ? "Đã đặt giờ theo mạng." : "Không lấy được giờ (chưa nối mạng?)");
+            SetClockFromNetwork();
         } else if (wifi_view_.HitRescan(p.start_x, p.start_y)) {
             OpenWifi();
         } else if (wifi_view_.HitOther(p.start_x, p.start_y)) {
@@ -641,20 +657,8 @@ public:
     // joined, the network list comes up to pick or type one, and sending
     // starts once joined. "Đổi mạng" goes back to that list.
     void StartTransfer() {
-        WaitDeskFetch();
         Wifi& w = Wifi::Get();
-        if (!w.Connected()) {
-            mode_ = Mode::Transfer;
-            wifi_view_.ShowBusy("Đang nối mạng Wi-Fi đã lưu…");
-            if (!w.ConnectSaved()) {
-                transfer_pending_ = true;
-                networks_ = w.Scan();
-                ShowWifiList("Chọn mạng để gửi sách (" + w.LastError() + ")");
-                return;
-            }
-            if (!MetalioRtc_TimeValid()) w.SyncTime();
-        }
-        transfer_pending_ = false;
+        if (!EnsureOnline("Gửi sách qua Wi-Fi", [this] { StartTransfer(); }, [this] { GoTab(tab_); })) return;
         UpdateStatusLine();
         if (!server_.Start()) {
             ShowWifiList("Không mở được máy chủ gửi sách.");
@@ -672,7 +676,9 @@ public:
             StopTransfer();
         } else if (wifi_view_.HitChangeNetwork(p.start_x, p.start_y)) {
             server_.Stop();
-            transfer_pending_ = true;
+            net_after_ = [this] { StartTransfer(); };
+            net_cancel_ = [this] { StopTransfer(); };
+            net_purpose_ = "Gửi sách qua Wi-Fi";
             OpenWifi();
         }
     }
@@ -680,7 +686,6 @@ public:
     void StopTransfer() {
         server_.Stop();
         Wifi::Get().Stop();
-        transfer_pending_ = false;
         UpdateStatusLine();
         // New books, fonts or dictionaries may have arrived.
         library_.Scan(sd_ok_);
@@ -765,13 +770,30 @@ public:
         UpdateSyncButton();
     }
 
-    // Wi-Fi for a network feature: the saved network, joined if needed.
-    bool EnsureOnline(const char* title) {
+    // Wi-Fi for a feature asked for by hand (KOSync, OPDS, the clock, an
+    // update, sending books): already joined, or a saved network in reach
+    // joined now; else the network list comes up to pick or type one, and
+    // `retry` runs once joined (`cancel` if the list is left). True when
+    // online now; false: the list is on screen, the caller just returns.
+    bool EnsureOnline(const std::string& title, std::function<void()> retry, std::function<void()> cancel) {
         WaitDeskFetch();
         Wifi& w = Wifi::Get();
         if (w.Connected()) return true;
-        panel_.ShowBusy(title, "Đang nối Wi-Fi…");
-        return w.ConnectSaved();
+        panel_.ShowBusy(title, "Đang nối mạng Wi-Fi đã lưu…");
+        if (w.ConnectSaved()) {
+            if (!MetalioRtc_TimeValid()) w.SyncTime();
+            UpdateStatusLine();
+            return true;
+        }
+        net_after_ = std::move(retry);
+        net_cancel_ = std::move(cancel);
+        net_purpose_ = title;
+        const std::string why = w.LastError();
+        mode_ = Mode::Wifi;
+        wifi_view_.ShowBusy("Đang tìm mạng Wi-Fi…");
+        networks_ = w.Scan();
+        ShowWifiList(why);
+        return false;
     }
 
     // ---- KOReader sync ----
@@ -825,11 +847,16 @@ public:
             break;
         }
         const int button = panel_.HitButton(p.start_x, p.start_y);
-        if (button < 0) return;
+        if (button >= 0) KosyncAccount(button);
+    }
+
+    // "Đăng nhập" (0) or "Tạo tài khoản" (1).
+    void KosyncAccount(int button) {
+        KoSync& ks = KoSync::Get();
         if (!ks.Configured()) {
             ko_status_ = "Nhập tên đăng nhập và mật khẩu trước.";
-        } else if (!EnsureOnline("Đồng bộ KOReader")) {
-            ko_status_ = "Chưa nối được Wi-Fi.";
+        } else if (!EnsureOnline("Đồng bộ KOReader", [this, button] { KosyncAccount(button); }, [this] { ShowKosync(); })) {
+            return;
         } else {
             panel_.ShowBusy("Đồng bộ KOReader", button == 0 ? "Đang đăng nhập…" : "Đang tạo tài khoản…");
             const KoSync::Result r = button == 0 ? ks.Login() : ks.Register();
@@ -864,10 +891,21 @@ public:
 
     // The reader menu's sync button: the server's place for this book; if
     // another reader left it elsewhere, ask which one wins, else send ours.
-    void SyncBook() {
-        if (!EnsureOnline("Đồng bộ vị trí")) {
-            LeaveSync("Chưa nối được Wi-Fi (Cài đặt › Wi-Fi).");
-            return;
+    void SyncBook(bool by_hand = true) {
+        if (by_hand) {
+            auto back = [this] {
+                mode_ = Mode::Reader;
+                reader_.Show(METALIO_REFRESH_GRAY);
+            };
+            if (!EnsureOnline("Đồng bộ vị trí", [this] { SyncBook(); }, back)) return;
+        } else {
+            Wifi& w = Wifi::Get();
+            WaitDeskFetch();
+            if (!w.Connected()) panel_.ShowBusy("Đồng bộ vị trí", "Đang nối mạng Wi-Fi đã lưu…");
+            if (!w.Connected() && !w.ConnectSaved()) {
+                LeaveSync("Chưa nối được mạng Wi-Fi đã lưu.");
+                return;
+            }
         }
         panel_.ShowBusy("Đồng bộ vị trí", "Đang hỏi máy chủ…");
         UpdateDocId();
@@ -1037,8 +1075,12 @@ public:
     void OpenFeed(const std::string& url) {
         const std::string title = catalogs_[static_cast<size_t>(catalog_)].name;
         std::string error;
-        if (!EnsureOnline(title.c_str())) {
-            error = "Chưa nối được Wi-Fi.";
+        auto back = [this] {
+            if (feeds_.empty()) ShowCatalogs();
+            else ShowFeed();
+        };
+        if (!EnsureOnline(title, [this, url] { OpenFeed(url); }, back)) {
+            return;
         } else {
             panel_.ShowBusy(title, "Đang tải danh mục…");
             const HttpResponse r = HttpRequest("GET", url, CatalogHeaders(), {}, 1024 * 1024);
@@ -1116,11 +1158,7 @@ public:
     void SearchFeed(const std::string& words) {
         OpdsFeed& feed = feeds_.back();
         if (!feed.search_is_template) { // an OpenSearch description: its template first
-            if (!EnsureOnline(feed.title.c_str())) {
-                ShowFeed();
-                DrawBanner("Chưa nối được Wi-Fi.");
-                return;
-            }
+            if (!EnsureOnline(feed.title, [this, words] { SearchFeed(words); }, [this] { ShowFeed(); })) return;
             panel_.ShowBusy(feed.title, "Đang tìm…");
             const HttpResponse r = HttpRequest("GET", feed.search, CatalogHeaders(), {}, 64 * 1024);
             const std::string tmpl = r.Ok() ? OpenSearchTemplate(r.body, r.url.empty() ? feed.search : r.url) : "";
@@ -1191,7 +1229,10 @@ public:
             return;
         }
         const int button = panel_.HitButton(p.start_x, p.start_y);
-        if (button < 0) return;
+        if (button >= 0) OpdsBookAction(button);
+    }
+
+    void OpdsBookAction(int button) {
         const OpdsEntry e = feeds_.back().entries[opds_book_];
         const std::string path = OpdsBookPath(e);
         struct stat st = {};
@@ -1202,11 +1243,7 @@ public:
             if (!OpenBook(path)) ShowLibrary();
             return;
         }
-        if (!EnsureOnline(e.title.c_str())) {
-            opds_status_ = "Chưa nối được Wi-Fi.";
-            ShowOpdsBook();
-            return;
-        }
+        if (!EnsureOnline(e.title, [this, button] { OpdsBookAction(button); }, [this] { ShowOpdsBook(); })) return;
         mkdir((std::string(METALIO_SD_MOUNT) + "/books").c_str(), 0775);
         panel_.ShowBusy(e.title, "Đang tải về…");
         int shown = -1;
@@ -1836,7 +1873,7 @@ private:
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
-        if (AutoSyncOn()) SyncBook(); // the server's place first (asks, or the smart choice)
+        if (AutoSyncOn()) SyncBook(false); // the server's place first (asks, or the smart choice)
         // The cover for the library's grid, once per book.
         struct stat st = {};
         if (!path.empty() && stat(Thumbnail::PathFor(path).c_str(), &st) != 0) {
@@ -1944,6 +1981,8 @@ private:
         if (mode_ == Mode::Reader) PushQuietly(); // automatic sync: the place before sleeping
         Wifi::Get().Stop();
         if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
+        net_after_ = nullptr;
+        net_cancel_ = nullptr;
         if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;
         if (mode_ == Mode::Quick) mode_ = quick_under_;
         if (mode_ == Mode::LibHold) mode_ = Mode::Library;
@@ -2502,7 +2541,11 @@ private:
             return;
         }
         const int button = panel_.HitButton(p.start_x, p.start_y);
-        if (button < 0) return;
+        if (button >= 0) UpdateAction(button);
+    }
+
+    // "Cài từ thẻ" (0) or "Tải và cài" (1).
+    void UpdateAction(int button) {
         std::string error;
         if (!updater::BatteryOk(&error)) {
             update_status_ = error;
@@ -2517,11 +2560,7 @@ private:
                 ShowUpdate();
                 return;
             }
-            if (!EnsureOnline(kTitle)) {
-                update_status_ = "Chưa nối được Wi-Fi.";
-                ShowUpdate();
-                return;
-            }
+            if (!EnsureOnline(kTitle, [this] { UpdateAction(1); }, [this] { ShowUpdate(); })) return;
             panel_.ShowBusy(kTitle, "Đang tải…");
             int shown = -1;
             const bool ok = HttpDownload(url, {}, updater::CardFile(), [&](size_t done, size_t total) {
@@ -2634,16 +2673,19 @@ private:
             if (w.Connected()) {
                 w.Stop();
             } else {
-                DrawBanner("Đang nối Wi-Fi…");
-                if (!w.ConnectSaved()) {
-                    quick_.Show(QuickState());
-                    DrawBanner("Chưa nối được: chọn mạng trong Cài đặt › Wi-Fi.");
-                    return;
-                }
-                if (!MetalioRtc_TimeValid()) w.SyncTime();
+                // Joined: back to the screen under the panel (also after picking a network).
+                const Mode under = quick_under_;
+                auto back = [this, under] {
+                    mode_ = under;
+                    RedrawCurrent();
+                };
+                mode_ = under;
+                if (!EnsureOnline("Wi-Fi", back, back)) return;
+                back(); // joined: the screen under it again (the joining screen covered it)
+                return;
             }
             UpdateStatusLine();
-            quick_.Show(QuickState()); // the banner covered part of the screen
+            quick_.Show(QuickState());
             return;
         }
         case QuickPanel::Event::kUsb:
@@ -2693,7 +2735,9 @@ private:
     std::vector<Wifi::Network> networks_;
     std::string wifi_password_for_; // the network whose password is being typed
     bool wifi_sheet_open_ = false;   // the sheet of a saved network over the list
-    bool transfer_pending_ = false;  // sending books waits for a network to be joined
+    // A task waiting for a network (EnsureOnline): run once joined, or the way back when the list is left.
+    std::function<void()> net_after_, net_cancel_;
+    std::string net_purpose_;
     std::string password_title_, transfer_url_;
     size_t shown_received_ = 0;
     Dictionary::Result looked_up_;

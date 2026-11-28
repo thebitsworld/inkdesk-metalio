@@ -127,3 +127,15 @@ the Wi-Fi page), or an address typed on the device (downloaded to that
 file). The cable (`flash.ps1`, the web installer's update) now writes the
 bootloader and the initial otadata with the app, NVS kept, so the app in
 ota_0 boots even after an update without the cable.
+
+## Wi-Fi for a task (`EnsureOnline`)
+
+Every task asked for by hand that needs the network (sending books, KOSync
+login and syncing a book, online libraries, "Lấy giờ", downloading an
+update, the quick panel's Wi-Fi tile) goes the same way: already joined;
+else a saved network in reach is joined (up to 8 saved, the last used
+first); else the network list comes up, titled with the task ("Chọn mạng
+cho: Đồng bộ KOReader"), and the task goes on by itself once a network is
+picked or typed; leaving the list gives the task up and goes back to its
+screen. Tasks that run by themselves (automatic sync, Desk's weather)
+only join a saved network and never bring the list up.
