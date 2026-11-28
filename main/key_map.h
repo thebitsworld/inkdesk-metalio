@@ -64,6 +64,9 @@ public:
     /** A tick of the motor when a key goes down: 0 off, 1 light, 2 medium, 3 strong. */
     int Haptic() const { return haptic_; }
     void SetHaptic(int level);
+    /** The same when a finger touches the screen (the keyboard's keys too). */
+    int TouchHaptic() const { return touch_haptic_; }
+    void SetTouchHaptic(int level);
 
     static const char* InputName(Input in);
     static const char* ActionName(Action a);
@@ -80,4 +83,5 @@ private:
     Action long_[kInputCount] = {};
     bool edge_left_ = true, edge_right_ = true;
     int haptic_ = 0;
+    int touch_haptic_ = 0;
 };

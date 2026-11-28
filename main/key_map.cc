@@ -36,6 +36,7 @@ void KeyMap::Defaults() {
     long_[kTouchNext] = kNextChapter;
     edge_left_ = edge_right_ = true;
     haptic_ = 0;
+    touch_haptic_ = 0;
 }
 
 void KeyMap::Load(bool vol_down_forward, bool hold_steps_chapters) {
@@ -56,6 +57,7 @@ void KeyMap::Load(bool vol_down_forward, bool hold_steps_chapters) {
     if (nvs_get_u8(h, "edgel", &v) == ESP_OK) edge_left_ = v != 0;
     if (nvs_get_u8(h, "edger", &v) == ESP_OK) edge_right_ = v != 0;
     if (nvs_get_u8(h, "haptic", &v) == ESP_OK && v <= 3) haptic_ = v;
+    if (nvs_get_u8(h, "thaptic", &v) == ESP_OK && v <= 3) touch_haptic_ = v;
     nvs_close(h);
 }
 
@@ -72,6 +74,7 @@ void KeyMap::Save() {
     nvs_set_u8(h, "edgel", edge_left_);
     nvs_set_u8(h, "edger", edge_right_);
     nvs_set_u8(h, "haptic", static_cast<uint8_t>(haptic_));
+    nvs_set_u8(h, "thaptic", static_cast<uint8_t>(touch_haptic_));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -94,6 +97,11 @@ void KeyMap::SetEdgeBrightness(bool on) {
 
 void KeyMap::SetHaptic(int level) {
     haptic_ = level < 0 ? 0 : (level > 3 ? 3 : level);
+    Save();
+}
+
+void KeyMap::SetTouchHaptic(int level) {
+    touch_haptic_ = level < 0 ? 0 : (level > 3 ? 3 : level);
     Save();
 }
 

@@ -532,7 +532,8 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
 
 namespace {
 constexpr int kKeyRowH = 132;
-constexpr int kItemReset = 1000, kItemEdgeLeft = 1001, kItemEdgeRight = 1002, kItemHaptic = 1003;
+constexpr int kItemReset = 1000, kItemEdgeLeft = 1001, kItemEdgeRight = 1002, kItemHaptic = 1003,
+              kItemTouchHaptic = 1004;
 } // namespace
 
 void SettingsView::DrawKeys() {
@@ -546,6 +547,7 @@ void SettingsView::DrawKeys() {
     std::vector<Line> lines;
     for (int i = 0; i < KeyMap::kInputCount; ++i) lines.push_back({i, kKeyRowH});
     lines.push_back({kItemHaptic, 150});
+    lines.push_back({kItemTouchHaptic, 150});
     lines.push_back({kItemEdgeLeft, 104});
     lines.push_back({kItemEdgeRight, 104});
     lines.push_back({kItemReset, 92});
@@ -583,11 +585,12 @@ void SettingsView::DrawKeys() {
         } else if (item == kItemReset) {
             const Rect r = ValueRow(y, box.h, "Đặt lại như ban đầu", "các phím và cử chỉ", "");
             rows_.push_back({r, r, item});
-        } else if (item == kItemHaptic) {
-            Text(UiSize::kBody, "Rung khi bấm phím", box.x, y + 40);
-            TextRight(UiSize::kCaption, "nút bấm và phím chạm", box.Right(), y + 40, kInk2);
+        } else if (item == kItemHaptic || item == kItemTouchHaptic) {
+            const bool keys = item == kItemHaptic;
+            Text(UiSize::kBody, keys ? "Rung khi bấm phím" : "Rung khi chạm màn hình", box.x, y + 40);
+            TextRight(UiSize::kCaption, keys ? "nút bấm và phím chạm" : "cả bàn phím trên màn", box.Right(), y + 40, kInk2);
             const Rect c{box.x, y + 62, box.w, 64};
-            Segmented(c, {"Tắt", "Nhẹ", "Vừa", "Mạnh"}, km.Haptic());
+            Segmented(c, {"Tắt", "Nhẹ", "Vừa", "Mạnh"}, keys ? km.Haptic() : km.TouchHaptic());
             HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
             rows_.push_back({box, c, item});
         } else {
@@ -636,13 +639,15 @@ SettingsView::Event SettingsView::TouchKeys(int x, int y) {
         if (r.item == kItemReset) {
             km.Reset();
             Show();
-        } else if (r.item == kItemHaptic) {
+        } else if (r.item == kItemHaptic || r.item == kItemTouchHaptic) {
+            const bool keys = r.item == kItemHaptic;
             const int i = HitSegment(r.control, 4, x, y);
-            if (i < 0 || i == km.Haptic()) return Event::kNone;
-            km.SetHaptic(i);
+            if (i < 0 || i == (keys ? km.Haptic() : km.TouchHaptic())) return Event::kNone;
+            if (keys) km.SetHaptic(i);
+            else km.SetTouchHaptic(i);
             changed_ = Setting::kCount;
             Show();
-            return Event::kHaptic; // the app ticks once at the new strength
+            return keys ? Event::kHaptic : Event::kTouchHaptic; // the app ticks once at the new strength
         } else if (r.item == kItemEdgeLeft || r.item == kItemEdgeRight) {
             if (r.item == kItemEdgeLeft) km.SetEdgeBrightness(!km.EdgeBrightness());
             else km.SetEdgeWarmth(!km.EdgeWarmth());

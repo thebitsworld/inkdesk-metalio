@@ -300,6 +300,7 @@ public:
     /** Apply one press; the screen is updated by FlushPresses after a batch. */
     void OnPress(int x, int y) {
         if (mode_ != Mode::NoteEdit) return;
+        TouchTick();
         switch (note_editor_.ApplyTouch(x, y)) {
         case NoteEditor::Result::Save:
             if (typing_ != Typing::None) {
@@ -411,6 +412,9 @@ public:
                 break;
             case SettingsView::Event::kHaptic:
                 KeyTick();
+                break;
+            case SettingsView::Event::kTouchHaptic:
+                TouchTick();
                 break;
             case SettingsView::Event::kDeskOpen:
                 ShowDesk();
@@ -1436,10 +1440,17 @@ public:
 
     // A key went down: a short tick of the motor when chosen (the long-press
     // buzz follows the same strength).
-    void KeyTick() {
-        const int level = KeyMap::Get().Haptic();
-        MetalioVibe_SetIntensity(static_cast<uint8_t>(level > 0 ? level : 1));
-        if (level > 0) MetalioVibe_PulseFor(30);
+    void KeyTick() { Tick(KeyMap::Get().Haptic()); }
+    // A finger touched the screen.
+    void TouchTick() { Tick(KeyMap::Get().TouchHaptic()); }
+
+    static void Tick(int level) {
+        if (level <= 0) {
+            MetalioVibe_SetIntensity(static_cast<uint8_t>(std::max(1, KeyMap::Get().Haptic()))); // the long-press buzz
+            return;
+        }
+        MetalioVibe_SetIntensity(static_cast<uint8_t>(level));
+        MetalioVibe_PulseFor(30);
     }
 
     // The power key's short press.
@@ -2557,7 +2568,7 @@ extern "C" void app_main(void) {
                     vTaskDelay(pdMS_TO_TICKS(10));
                 }
                 app.OnTouchKey(key, buzzed);
-            } else if (app.InHardwareTest()) {
+            } else if (app.TouchTick(), app.InHardwareTest()) {
                 app.OnTouchDown(p);
             } else {
                 // Act on release; a long hold buzzes once when it starts to count.
