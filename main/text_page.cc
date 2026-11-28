@@ -557,6 +557,28 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                     }
                     break;
                 }
+                if (line.empty() && ww > avail) {
+                    // A word wider than the line (a long file name, a URL):
+                    // cut it at the last letter that fits, the rest below.
+                    const char* cut = q;
+                    int cut_w = 0;
+                    for (const char* c = q + 1; c < we; ++c) {
+                        if ((static_cast<unsigned char>(*c) & 0xC0) == 0x80) continue; // inside a letter
+                        int st = word_style;
+                        const int cw = MeasureWord(q, c, &st);
+                        if (cw > avail) break;
+                        cut = c;
+                        cut_w = cw;
+                    }
+                    if (cut > q) {
+                        run_style = word_style;
+                        MeasureWord(q, cut, &run_style);
+                        line.push_back({q, cut, cut_w, word_style, false});
+                        used = cut_w;
+                        q = cut;
+                        break;
+                    }
+                }
                 line.push_back({q, we, ww, word_style, false});
                 used = need;
                 q = we;
