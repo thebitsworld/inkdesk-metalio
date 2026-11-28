@@ -532,7 +532,7 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
 
 namespace {
 constexpr int kKeyRowH = 132;
-constexpr int kItemReset = 1000, kItemEdgeLeft = 1001, kItemEdgeRight = 1002;
+constexpr int kItemReset = 1000, kItemEdgeLeft = 1001, kItemEdgeRight = 1002, kItemHaptic = 1003;
 } // namespace
 
 void SettingsView::DrawKeys() {
@@ -545,6 +545,7 @@ void SettingsView::DrawKeys() {
     };
     std::vector<Line> lines;
     for (int i = 0; i < KeyMap::kInputCount; ++i) lines.push_back({i, kKeyRowH});
+    lines.push_back({kItemHaptic, 150});
     lines.push_back({kItemEdgeLeft, 104});
     lines.push_back({kItemEdgeRight, 104});
     lines.push_back({kItemReset, 92});
@@ -582,6 +583,13 @@ void SettingsView::DrawKeys() {
         } else if (item == kItemReset) {
             const Rect r = ValueRow(y, box.h, "Đặt lại như ban đầu", "các phím và cử chỉ", "");
             rows_.push_back({r, r, item});
+        } else if (item == kItemHaptic) {
+            Text(UiSize::kBody, "Rung khi bấm phím", box.x, y + 40);
+            TextRight(UiSize::kCaption, "nút bấm và phím chạm", box.Right(), y + 40, kInk2);
+            const Rect c{box.x, y + 62, box.w, 64};
+            Segmented(c, {"Tắt", "Nhẹ", "Vừa", "Mạnh"}, km.Haptic());
+            HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+            rows_.push_back({box, c, item});
         } else {
             const bool left = item == kItemEdgeLeft;
             Text(UiSize::kBody, left ? "Vuốt dọc mép trái" : "Vuốt dọc mép phải", box.x, box.CenterY() - 4);
@@ -628,6 +636,13 @@ SettingsView::Event SettingsView::TouchKeys(int x, int y) {
         if (r.item == kItemReset) {
             km.Reset();
             Show();
+        } else if (r.item == kItemHaptic) {
+            const int i = HitSegment(r.control, 4, x, y);
+            if (i < 0 || i == km.Haptic()) return Event::kNone;
+            km.SetHaptic(i);
+            changed_ = Setting::kCount;
+            Show();
+            return Event::kHaptic; // the app ticks once at the new strength
         } else if (r.item == kItemEdgeLeft || r.item == kItemEdgeRight) {
             if (r.item == kItemEdgeLeft) km.SetEdgeBrightness(!km.EdgeBrightness());
             else km.SetEdgeWarmth(!km.EdgeWarmth());

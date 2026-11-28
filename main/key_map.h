@@ -61,6 +61,9 @@ public:
     bool EdgeWarmth() const { return edge_right_; }
     void SetEdgeBrightness(bool on);
     void SetEdgeWarmth(bool on);
+    /** A tick of the motor when a key goes down: 0 off, 1 light, 2 medium, 3 strong. */
+    int Haptic() const { return haptic_; }
+    void SetHaptic(int level);
 
     static const char* InputName(Input in);
     static const char* ActionName(Action a);
@@ -76,4 +79,5 @@ private:
     Action short_[kInputCount] = {};
     Action long_[kInputCount] = {};
     bool edge_left_ = true, edge_right_ = true;
+    int haptic_ = 0;
 };

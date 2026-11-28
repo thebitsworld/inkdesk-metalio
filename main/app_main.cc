@@ -273,6 +273,7 @@ public:
         Settings::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
         KeyMap::Get().Load(Settings::Get().Index(Setting::kKeyDirection) == 0, Settings::Get().Index(Setting::kKeyHold) == 0);
+        if (KeyMap::Get().Haptic() > 0) MetalioVibe_SetIntensity(static_cast<uint8_t>(KeyMap::Get().Haptic()));
         KoSync::Get().Load();
         DeskService::Get().Load();
         // Building a .ttf font size takes seconds: say so.
@@ -407,6 +408,9 @@ public:
             case SettingsView::Event::kClock:
                 mode_ = Mode::Clock;
                 clock_.Open();
+                break;
+            case SettingsView::Event::kHaptic:
+                KeyTick();
                 break;
             case SettingsView::Event::kDeskOpen:
                 ShowDesk();
@@ -1428,6 +1432,14 @@ public:
         }
         LeaveBook();
         if (to != ui::Tab::kNone) GoTab(to);
+    }
+
+    // A key went down: a short tick of the motor when chosen (the long-press
+    // buzz follows the same strength).
+    void KeyTick() {
+        const int level = KeyMap::Get().Haptic();
+        MetalioVibe_SetIntensity(static_cast<uint8_t>(level > 0 ? level : 1));
+        if (level > 0) MetalioVibe_PulseFor(30);
     }
 
     // The power key's short press.
@@ -2536,6 +2548,7 @@ extern "C" void app_main(void) {
                 // bottom edge): held 0.5 s is a long press, it buzzes then.
                 const int64_t down_at = esp_timer_get_time();
                 bool buzzed = false;
+                app.KeyTick();
                 while (metalio_touch_read(&p)) {
                     if (!buzzed && esp_timer_get_time() - down_at >= kTouchKeyLongUs) {
                         MetalioVibe_Pulse();
@@ -2568,6 +2581,7 @@ extern "C" void app_main(void) {
             const int64_t now = esp_timer_get_time();
             if (down && !was_down[k]) {
                 app.NoteActivity();
+                app.KeyTick();
                 // In a book the volume keys act on release (a hold steps a
                 // chapter, dpReader-style); elsewhere at once.
                 held_keys[k] = app.WantsKeyHold(); // all three in a book: short and long
@@ -2586,6 +2600,7 @@ extern "C" void app_main(void) {
         }
         if (MetalioKeys_TakePowerClick()) {
             app.NoteActivity();
+            app.KeyTick();
             app.OnPowerClick();
         }
         if (MetalioKeys_TakeShutdownPulse()) {

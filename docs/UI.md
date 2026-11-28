@@ -75,7 +75,8 @@ touch key: next page, the middle touch key: previous page, BOOT and the
 left touch key: back one level (the tabs: Hôm nay), the left one held:
 Hôm nay). Touch keys by default, the owner's layout: left back / held Hôm
 nay, middle left, right right. Switches turn off the
-light gestures on the page edges. The touch keys are found from the panel's
+light gestures on the page edges; "Rung khi bấm phím" (off, light, medium,
+strong) ticks the motor when a key or touch key goes down. The touch keys are found from the panel's
 raw coordinates past the display (y 1600, x 100/200/300, vendor
 `TOUCH_VK_*`); a touch there never reaches the screen below.
 

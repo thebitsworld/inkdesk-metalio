@@ -32,6 +32,7 @@ public:
         kDeskCity,  // type the city for the weather
         kDeskAgent, // type the PC agent's address
         kDeskOpen,  // show Desk now
+        kHaptic,    // the key tick's strength changed
     };
 
     /** States shown on the first level (the app knows them). */
