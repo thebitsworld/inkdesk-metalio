@@ -46,6 +46,17 @@ public:
     /** Forget them all. */
     void Forget();
 
+    /**
+     * The device's own Wi-Fi, for transferring files with no network around:
+     * "inkdesk-XXXX" (from its MAC), WPA2 with an 8-digit password made once
+     * and kept (NVS "hotspot"); the device is at 192.168.4.1. Stop() ends it.
+     */
+    bool StartHotspot();
+    bool HotspotOn() const { return hotspot_; }
+    std::string HotspotSsid() const;
+    std::string HotspotPassword() const;
+    static constexpr const char* kHotspotIp = "192.168.4.1";
+
     /** Set the clock from the network (NTP) and write the RTC; needs a connection. */
     bool SyncTime();
 
@@ -60,6 +71,7 @@ private:
     static void OnEvent(void* arg, const char* base, int32_t id, void* data);
 
     bool started_ = false, inited_ = false;
+    bool hotspot_ = false;
     volatile bool connected_ = false;
     volatile bool failed_ = false;
     std::string ip_;

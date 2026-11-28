@@ -8,7 +8,7 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
 ## Screens
 
 - **Tab bar** at the bottom of the four first-level screens: Hôm nay,
-  Thư viện, Khám phá, Cài đặt (`ui::TabBar`). Tapping the current tab again
+  Thư viện, Cài đặt, Thêm (`ui::TabBar`; "Thêm" is "more": the apps). Tapping the current tab again
   goes back to its first level.
 - **Hôm nay** (`home_view`): clock, solar and lunar date, the next lunar or
   public holiday, the weather (once Desk fetches it), "Đọc tiếp", today's
@@ -19,8 +19,18 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
   "Lưới | Danh sách" at the bottom left. Search (the round button) filters
   by title. Holding a book opens its sheet: read, mark as read / unread,
   KOReader sync, convert again (clears the cache), delete (asks twice).
-- **Khám phá** (`explore_view`): online libraries, sending books over
-  Wi-Fi, USB drive, KOReader sync, reading statistics, Desk.
+- **Thêm** (`explore_view`, more): the apps: file manager, transferring
+  files over Wi-Fi (the file manager web page) or USB, online libraries,
+  KOReader sync, reading statistics, Desk; later dictionary, translator.
+- **Quản lý tệp** (`files_view`, `file_ops`): the card's folders and files;
+  a tap opens a folder, a book, or a .bin in the update screen; holding an
+  entry: open, rename, delete (asked twice); "+ Thư mục mới". The open
+  book cannot be deleted or renamed.
+- **Truyền tệp qua Wi-Fi** (`book_server`): a file manager web page
+  (as CrossPoint's): browse, upload into the open folder with progress,
+  download, rename, delete, new folder; JSON API under /api. Over a saved
+  network, or with none about, the device's own Wi-Fi ("Phát Wi-Fi riêng
+  của máy": inkdesk-XXXX, an 8-digit password kept, http://192.168.4.1).
 - **Cài đặt** (`settings_view`): groups with a summary each, then the
   screens of their own (Wi-Fi, KOReader, online libraries, date and time,
   Desk).

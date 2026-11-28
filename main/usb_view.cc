@@ -23,7 +23,7 @@ UsbView::UsbView() : ui_(UiFont()) {}
 
 void UsbView::Draw(bool started) {
     metalio_panel_clear();
-    ui_.DrawLine("Chép sách qua USB", kMarginX, 84);
+    ui_.DrawLine("Truyền tệp qua USB", kMarginX, 84);
     metalio_panel_fill_rect(kMarginX, 114, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
 
     std::string body;

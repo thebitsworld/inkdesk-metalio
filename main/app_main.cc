@@ -55,6 +55,8 @@
 #include "txt_book.h"
 #include "usb_view.h"
 #include "explore_view.h"
+#include "file_ops.h"
+#include "files_view.h"
 #include "gesture.h"
 #include "home_view.h"
 #include "quick_panel.h"
@@ -101,6 +103,7 @@ enum class Mode {
     Quick,      // the quick panel over another screen (quick_under_)
     Desk,       // Desk's pages (clock, month, PC, Pomodoro)
     Update,     // firmware update (Settings › Cập nhật phần mềm)
+    Files,      // the file manager (Thêm › Quản lý tệp)
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -253,7 +256,7 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid, FileRename, NewFolder };
     void Start() {
         Settings::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
@@ -378,6 +381,9 @@ public:
             break;
         case Mode::Update:
             OnUpdateTouch(p, g);
+            break;
+        case Mode::Files:
+            OnFilesTouch(p, g);
             break;
         case Mode::Desk:
             if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
@@ -507,7 +513,8 @@ public:
         }
     }
 
-    // ---- Wi-Fi (Settings › Wi-Fi): networks, sending books, the clock ----
+    // ---- Wi-Fi (Settings › Wi-Fi): networks, transferring files, the clock ----
+    static constexpr const char* kTransferTitle = "Truyền tệp qua Wi-Fi";
     std::string WifiStatus() const {
         Wifi& w = Wifi::Get();
         std::string st;
@@ -531,7 +538,8 @@ public:
         wifi_sheet_open_ = false;
         std::string st = status.empty() ? WifiStatus() : status;
         if (!status.empty() && net_after_) st = "Chọn mạng cho: " + net_purpose_ + " (" + status + ")";
-        wifi_view_.ShowList(networks_, st);
+        // Transferring files can also go over the device's own Wi-Fi.
+        wifi_view_.ShowList(networks_, st, net_after_ && net_purpose_ == kTransferTitle);
     }
 
     // Joined a network: sending books goes on if that is what it was for.
@@ -637,6 +645,8 @@ public:
             SetClockFromNetwork();
         } else if (wifi_view_.HitRescan(p.start_x, p.start_y)) {
             OpenWifi();
+        } else if (wifi_view_.HitHotspot(p.start_x, p.start_y)) {
+            StartHotspotTransfer();
         } else if (wifi_view_.HitOther(p.start_x, p.start_y)) {
             StartTyping(Typing::WifiSsid, "Mạng Wi-Fi khác", "Tên mạng (SSID), đúng chữ hoa chữ thường", "", "Tiếp ›", true);
         } else if (const Wifi::Network* n = wifi_view_.HitNetwork(p.start_x, p.start_y)) {
@@ -658,16 +668,44 @@ public:
     // starts once joined. "Đổi mạng" goes back to that list.
     void StartTransfer() {
         Wifi& w = Wifi::Get();
-        if (!EnsureOnline("Gửi sách qua Wi-Fi", [this] { StartTransfer(); }, [this] { GoTab(tab_); })) return;
+        if (!EnsureOnline(kTransferTitle, [this] { StartTransfer(); }, [this] { GoTab(tab_); })) return;
         UpdateStatusLine();
         if (!server_.Start()) {
-            ShowWifiList("Không mở được máy chủ gửi sách.");
+            ShowWifiList("Không mở được máy chủ truyền tệp.");
             return;
         }
         mode_ = Mode::Transfer;
         transfer_url_ = "http://" + w.Ip();
         shown_received_ = 0;
-        wifi_view_.ShowTransfer(w.SavedSsid(), transfer_url_, {}, 0);
+        server_.SetProtected(book_.Path());
+        ShowTransferScreen();
+    }
+
+    // No network about: the device's own Wi-Fi, the phone joins it.
+    void StartHotspotTransfer() {
+        net_after_ = nullptr;
+        net_cancel_ = nullptr;
+        Wifi& w = Wifi::Get();
+        wifi_view_.ShowBusy("Đang phát Wi-Fi của máy…");
+        if (!w.StartHotspot() || !server_.Start()) {
+            ShowWifiList("Không phát được Wi-Fi của máy.");
+            return;
+        }
+        mode_ = Mode::Transfer;
+        transfer_url_ = std::string("http://") + Wifi::kHotspotIp;
+        shown_received_ = 0;
+        server_.SetProtected(book_.Path());
+        UpdateStatusLine();
+        ShowTransferScreen();
+    }
+
+    void ShowTransferScreen() {
+        Wifi& w = Wifi::Get();
+        if (w.HotspotOn()) {
+            wifi_view_.ShowTransfer(w.HotspotSsid(), transfer_url_, server_.Received(), server_.Bytes(), w.HotspotPassword());
+        } else {
+            wifi_view_.ShowTransfer(w.SavedSsid(), transfer_url_, server_.Received(), server_.Bytes());
+        }
     }
 
     void OnTransferTouch(const metalio_touch_point_t& p, Gesture g) {
@@ -678,7 +716,7 @@ public:
             server_.Stop();
             net_after_ = [this] { StartTransfer(); };
             net_cancel_ = [this] { StopTransfer(); };
-            net_purpose_ = "Gửi sách qua Wi-Fi";
+            net_purpose_ = kTransferTitle;
             OpenWifi();
         }
     }
@@ -701,7 +739,7 @@ public:
         const std::vector<std::string> got = server_.Received();
         if (got.size() != shown_received_) {
             shown_received_ = got.size();
-            wifi_view_.ShowTransfer(Wifi::Get().SavedSsid(), transfer_url_, got, server_.Bytes());
+            ShowTransferScreen();
         }
     }
 
@@ -763,6 +801,16 @@ public:
         case Typing::WifiSsid:
             if (save && !text.empty()) AskWifiPassword(text); // then its password (empty: an open network)
             else ShowWifiList();
+            break;
+        case Typing::FileRename:
+            mode_ = Mode::Files;
+            if (save && !text.empty()) files_.Rename(text);
+            else files_.Show();
+            break;
+        case Typing::NewFolder:
+            mode_ = Mode::Files;
+            if (save && !text.empty()) files_.MakeFolder(text);
+            else files_.Show();
             break;
         case Typing::None:
             break;
@@ -1619,6 +1667,9 @@ public:
         case Mode::Desk:
             GoTab(tab_);
             break;
+        case Mode::Files:
+            if (!files_.Up()) ShowExplore();
+            break;
         default:
             OnKey(kBoot); // each screen's own back (the reader's menu, the contents, the network screens)
             break;
@@ -1688,6 +1739,13 @@ public:
             break;
         case Mode::Update:
             if (k == kBoot) ShowSettings();
+            break;
+        case Mode::Files:
+            if (k == kBoot) {
+                if (!files_.Up()) ShowExplore();
+            } else {
+                files_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight);
+            }
             break;
         case Mode::Desk:
             if (k == kBoot) GoTab(tab_);
@@ -1933,7 +1991,7 @@ private:
             ShowWifiList();
             break;
         case Mode::Transfer:
-            wifi_view_.ShowTransfer(Wifi::Get().SavedSsid(), transfer_url_, server_.Received(), server_.Bytes());
+            ShowTransferScreen();
             break;
         case Mode::Kosync:
             ShowKosync();
@@ -1955,6 +2013,9 @@ private:
             break;
         case Mode::Update:
             ShowUpdate();
+            break;
+        case Mode::Files:
+            files_.Show();
             break;
         default:
             ShowLibrary();
@@ -2125,7 +2186,9 @@ private:
     }
 
     // The status line's Wi-Fi word.
-    void UpdateStatusLine() { ui::SetWifiState(Wifi::Get().Connected() ? "Wi-Fi" : ""); }
+    void UpdateStatusLine() {
+        ui::SetWifiState(Wifi::Get().HotspotOn() ? "Wi-Fi của máy" : (Wifi::Get().Connected() ? "Wi-Fi" : ""));
+    }
 
     static std::string ClockText() {
         if (!MetalioRtc_TimeValid()) return "Chưa đặt";
@@ -2216,6 +2279,9 @@ private:
     void OnExploreTouch(const metalio_touch_point_t& p, Gesture g) {
         if (g != Gesture::kTap) return;
         switch (explore_.Hit(p.start_x, p.start_y)) {
+        case ExploreView::Item::kFiles:
+            ShowFiles();
+            break;
         case ExploreView::Item::kOpds:
             net_from_ = NetFrom::Explore;
             ShowCatalogs();
@@ -2507,21 +2573,36 @@ private:
         }
     }
 
+    // Firmware files on the card, the chosen one marked; the download address; the log.
     void ShowUpdate() {
         mode_ = Mode::Update;
-        size_t bytes = 0;
-        char file[64] = "không có";
-        if (updater::CardFileSize(&bytes)) snprintf(file, sizeof(file), "có · %.1f MB", bytes / (1024.0 * 1024.0));
+        update_images_ = updater::FindImages();
+        if (update_images_.size() > 4) update_images_.resize(4);
+        if (std::find(update_images_.begin(), update_images_.end(), update_selected_) == update_images_.end()) {
+            // The file manager's choice is kept even out of these folders.
+            if (!update_selected_.empty() && fileops::Extension(update_selected_) == ".bin") {
+                update_images_.insert(update_images_.begin(), update_selected_);
+                if (update_images_.size() > 4) update_images_.resize(4);
+            } else {
+                update_selected_ = update_images_.size() == 1 ? update_images_.front() : std::string();
+            }
+        }
+        std::vector<PanelView::Row> rows = {{"Đang chạy", updater::RunningVersion() + " · " + updater::BuildDate()}};
+        for (const std::string& path : update_images_) {
+            struct stat st = {};
+            stat(path.c_str(), &st);
+            rows.push_back({(path == update_selected_ ? "● " : "○ ") + fileops::ToCardPath(path),
+                            fileops::HumanSize(static_cast<uint64_t>(st.st_size))});
+        }
+        if (update_images_.empty()) rows.push_back({"Tệp .bin trên thẻ", "không có"});
         const std::string url = updater::Url();
-        panel_.Show("Cập nhật phần mềm", update_status_,
-                    {{"Đang chạy", updater::RunningVersion() + " · " + updater::BuildDate()},
-                     {"inkdesk-update.bin trên thẻ", file},
-                     {"Địa chỉ tải", url.empty() ? std::string("(chạm để nhập)") : url},
-                     {"Lưu nhật ký vào thẻ", "chạm để lưu (gửi cho người sửa lỗi)"}},
-                    "Chép inkdesk.bin vào gốc thẻ nhớ với tên inkdesk-update.bin (qua USB hoặc Gửi sách), "
+        rows.push_back({"Địa chỉ tải", url.empty() ? std::string("(chạm để nhập)") : url});
+        rows.push_back({"Lưu nhật ký vào thẻ", "chạm để lưu (gửi cho người sửa lỗi)"});
+        panel_.Show("Cập nhật phần mềm", update_status_, rows,
+                    "Chọn một tệp .bin trên thẻ (ở gốc, update hoặc firmware; hoặc chạm tệp trong Quản lý tệp), "
                     "hoặc nhập địa chỉ tải. Bản mới chỉ được giữ khi máy khởi động lên và chạy 15 giây; nếu không, "
                     "máy tự quay về bản đang chạy. Cần pin từ 30% hoặc cắm sạc.",
-                    {"Cài từ thẻ", "Tải và cài"});
+                    {"Cài tệp đã chọn", "Tải và cài"});
     }
 
     void OnUpdateTouch(const metalio_touch_point_t& p, Gesture g) {
@@ -2530,13 +2611,22 @@ private:
             return;
         }
         if (g != Gesture::kTap) return;
-        if (panel_.HitRow(p.start_x, p.start_y) == 3) {
+        const int row = panel_.HitRow(p.start_x, p.start_y);
+        const int images = static_cast<int>(update_images_.size());
+        const int first_after = 1 + std::max(images, 1); // the address row
+        if (row >= 1 && row <= images) {
+            update_selected_ = update_images_[row - 1];
+            update_status_ = "Đã chọn " + fileops::ToCardPath(update_selected_) + ".";
+            ShowUpdate();
+            return;
+        }
+        if (row == first_after + 1) {
             const std::string name = logbook::SaveToCard();
             update_status_ = name.empty() ? "Không lưu được nhật ký (thẻ nhớ?)." : "Đã lưu " + name + " ở gốc thẻ nhớ.";
             ShowUpdate();
             return;
         }
-        if (panel_.HitRow(p.start_x, p.start_y) == 2) {
+        if (row == first_after) {
             StartTyping(Typing::UpdateUrl, "Địa chỉ tải firmware", "http(s)://…/inkdesk.bin", updater::Url(), "Lưu ›", true);
             return;
         }
@@ -2579,14 +2669,16 @@ private:
                 ShowUpdate();
                 return;
             }
-        } else if (size_t bytes = 0; !updater::CardFileSize(&bytes)) {
-            update_status_ = "Không thấy inkdesk-update.bin ở gốc thẻ.";
+            update_selected_ = updater::CardFile(); // downloaded there
+        } else if (update_selected_.empty()) {
+            update_status_ = update_images_.empty() ? "Không có tệp .bin nào trên thẻ." : "Chạm một tệp .bin để chọn.";
             ShowUpdate();
             return;
         }
         panel_.ShowBusy(kTitle, "Đang ghi firmware… đừng tắt máy");
         int shown = -1;
-        const bool ok = updater::InstallFile(updater::CardFile(), [&](size_t done, size_t total) {
+        const std::string image = update_selected_;
+        const bool ok = updater::InstallFile(image, [&](size_t done, size_t total) {
             NoteActivity();
             const int pct = total ? static_cast<int>(done * 100 / total) : 0;
             if (pct / 10 == shown / 10) return;
@@ -2594,7 +2686,7 @@ private:
             char t[48];
             snprintf(t, sizeof(t), "Đang ghi… %d%%", pct);
             panel_.UpdateBusy(t);
-        }, &error);
+        }, &error, image == updater::CardFile()); // the user's own files stay
         if (!ok) {
             update_status_ = error;
             ShowUpdate();
@@ -2604,6 +2696,40 @@ private:
         stats_.Pause();
         vTaskDelay(pdMS_TO_TICKS(1500));
         esp_restart();
+    }
+
+    // ---- The file manager ----
+    void ShowFiles() {
+        mode_ = Mode::Files;
+        files_.SetProtected(book_.Path());
+        files_.Open("/");
+    }
+
+    void OnFilesTouch(const metalio_touch_point_t& p, Gesture g) {
+        const std::string name = files_.Path().substr(files_.Path().find_last_of('/') + 1);
+        switch (files_.Touch(p.start_x, p.start_y, g)) {
+        case FilesView::Event::kNone:
+            break;
+        case FilesView::Event::kExit:
+            ShowExplore();
+            break;
+        case FilesView::Event::kOpenBook:
+            if (!OpenBook(files_.Path())) files_.Show();
+            break;
+        case FilesView::Event::kInstall:
+            update_selected_ = files_.Path();
+            update_status_.clear();
+            ShowUpdate();
+            break;
+        case FilesView::Event::kRename:
+            StartTyping(Typing::FileRename, "Đổi tên", "Tên mới", files_.Path().substr(files_.Path().find_last_of('/') + 1),
+                        "Lưu ›", true);
+            break;
+        case FilesView::Event::kNewFolder:
+            StartTyping(Typing::NewFolder, "Thư mục mới", "Tên thư mục", "", "Tạo ›", true);
+            break;
+        }
+        (void)name;
     }
 
     // ---- The quick panel ----
@@ -2711,6 +2837,9 @@ private:
     bool pending_firmware_ = false;   // this boot runs a new firmware on trial
     std::string rolled_back_from_;    // a new firmware that was rolled back (said once)
     std::string update_status_;       // the update screen's message
+    std::vector<std::string> update_images_; // the .bin files listed there
+    std::string update_selected_;     // the one to install
+    FilesView files_;
     int64_t desk_minute_ = -1;      // the minute Desk shows
     int64_t desk_turn_check_ = 0;   // esp_timer time of the last orientation check
     int desk_turn_seen_ = 0;        // the orientation that check saw

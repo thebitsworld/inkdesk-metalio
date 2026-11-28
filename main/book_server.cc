@@ -1,151 +1,144 @@
 #include "book_server.h"
 
+#include "file_ops.h"
 #include "metalio_bsp.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
-#include <strings.h>
-#include <dirent.h>
 #include <mutex>
 #include <sys/stat.h>
 
 #include <esp_http_server.h>
 #include <esp_log.h>
 
-#define TAG "BookServer"
+#define TAG "FileServer"
 
 namespace {
 
 std::mutex g_mu;
 std::vector<std::string> g_received;
 uint64_t* g_bytes = nullptr;
+std::string g_protected; // full path of the open book
 
-std::string BooksDir() { return std::string(METALIO_SD_MOUNT) + "/books"; }
-
-std::string UrlDecode(const char* s) {
+std::string UrlDecode(const std::string& s) {
     std::string out;
-    for (; *s; ++s) {
-        if (*s == '%' && s[1] && s[2]) {
-            char hex[3] = {s[1], s[2], 0};
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size()) {
+            char hex[3] = {s[i + 1], s[i + 2], 0};
             out += static_cast<char>(strtol(hex, nullptr, 16));
-            s += 2;
+            i += 2;
         } else {
-            out += *s == '+' ? ' ' : *s;
+            out += s[i] == '+' ? ' ' : s[i];
         }
     }
     return out;
 }
 
-// A plain file name: no folders, no "..", no characters FAT refuses.
-std::string SafeName(const std::string& raw) {
-    std::string name = raw.substr(raw.find_last_of("/\\") == std::string::npos ? 0 : raw.find_last_of("/\\") + 1);
+// A query value, decoded ("" if missing).
+std::string Query(httpd_req_t* req, const char* key) {
+    const size_t len = httpd_req_get_url_query_len(req);
+    if (len == 0 || len > 2048) return {};
+    std::string q(len + 1, '\0');
+    if (httpd_req_get_url_query_str(req, q.data(), q.size()) != ESP_OK) return {};
+    std::string v(len + 1, '\0');
+    if (httpd_query_key_value(q.c_str(), key, v.data(), v.size()) != ESP_OK) return {};
+    v.resize(strlen(v.c_str()));
+    return UrlDecode(v);
+}
+
+std::string JsonEscape(const std::string& s) {
     std::string out;
-    for (char c : name) {
-        if (strchr("<>:\"|?*", c) || static_cast<unsigned char>(c) < 0x20) continue;
+    for (char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (static_cast<unsigned char>(c) < 0x20) continue;
         out += c;
     }
-    while (!out.empty() && (out[0] == '.' || out[0] == ' ')) out.erase(0, 1);
-    return out.substr(0, 200);
+    return out;
 }
 
-bool IsBookName(const std::string& name) {
-    std::string lower = name;
-    for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    auto ends = [&](const char* e) {
-        const size_t n = strlen(e);
-        return lower.size() > n && lower.compare(lower.size() - n, n, e) == 0;
-    };
-    return ends(".epub") || ends(".txt") || ends(".cpfont") || ends(".ttf") || ends(".otf") || ends(".ifo") ||
-           ends(".idx") || ends(".dict") || ends(".dz") || ends(".bin");
-}
+esp_err_t Fail(httpd_req_t* req, httpd_err_code_t code, const char* why) { return httpd_resp_send_err(req, code, why); }
 
-// Fonts and dictionaries go to their own folders; books to /sd/books.
-std::string FolderFor(const std::string& name) {
-    std::string lower = name;
-    for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    if (lower.size() > 7 && lower.compare(lower.size() - 7, 7, ".cpfont") == 0) return std::string(METALIO_SD_MOUNT) + "/fonts";
-    if (lower.size() > 4 && (lower.compare(lower.size() - 4, 4, ".ttf") == 0 || lower.compare(lower.size() - 4, 4, ".otf") == 0)) {
-        return std::string(METALIO_SD_MOUNT) + "/fonts";
-    }
-    for (const char* e : {".ifo", ".idx", ".dict", ".dz"}) {
-        const size_t n = strlen(e);
-        if (lower.size() > n && lower.compare(lower.size() - n, n, e) == 0) return std::string(METALIO_SD_MOUNT) + "/dict";
-    }
-    return BooksDir();
+bool IsProtected(const std::string& abs) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return !g_protected.empty() && (abs == g_protected || g_protected.compare(0, abs.size() + 1, abs + "/") == 0);
 }
 
 const char kPage[] = R"HTML(<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>inkdesk</title>
-<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:24px auto;padding:0 16px;color:#111}
-h1{font-size:22px}.box{border:2px dashed #888;border-radius:8px;padding:24px;text-align:center}
-button{font-size:16px;padding:8px 16px;margin-top:12px}li{margin:6px 0}
-.del{margin-left:8px;font-size:13px;padding:2px 8px}#log{white-space:pre-line;color:#333}</style></head>
-<body><h1>Gửi sách vào inkdesk</h1>
-<div class="box"><input type="file" id="f" multiple accept=".epub,.txt,.cpfont,.ttf,.otf,.ifo,.idx,.dict,.dz,.bin">
-<br><button onclick="send()">Gửi</button><p id="log"></p></div>
-<p>Sách .epub, .txt vào thư mục books; phông .cpfont vào fonts; từ điển StarDict vào dict; firmware .bin thành inkdesk-update.bin (Cài đặt › Cập nhật phần mềm).</p>
-<h2>Sách trên máy</h2><ul id="books"></ul>
-<script>
-async function send(){const files=document.getElementById('f').files,log=document.getElementById('log');
-for(const f of files){log.textContent+='Đang gửi '+f.name+'…\n';
-const r=await fetch('/upload/'+encodeURIComponent(f.name),{method:'PUT',body:f});
-log.textContent+=(r.ok?'Xong: ':'Lỗi: ')+f.name+'\n';}list();}
-async function del(n){if(!confirm('Xoá '+n+'?'))return;await fetch('/books/'+encodeURIComponent(n),{method:'DELETE'});list();}
-async function list(){const r=await fetch('/books');const b=await r.json();const ul=document.getElementById('books');ul.innerHTML='';
-for(const x of b){const li=document.createElement('li');li.textContent=x.name+' ('+Math.round(x.size/1024)+' KB)';
-const d=document.createElement('button');d.className='del';d.textContent='Xoá';d.onclick=()=>del(x.name);li.appendChild(d);ul.appendChild(li);}}
-list();
-</script></body></html>)HTML";
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>inkdesk · tệp</title>
+<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:16px auto;padding:0 14px;color:#111}
+h1{font-size:20px;margin:8px 0}#path{font-size:15px;margin:8px 0;word-break:break-all}#path a{color:#111}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}button,label.b{font-size:15px;padding:7px 14px;border:2px solid #111;
+background:#fff;border-radius:18px;cursor:pointer}label.b{display:inline-block}.p{background:#111;color:#fff}
+table{width:100%;border-collapse:collapse}td{padding:9px 4px;border-bottom:1px solid #ccc;font-size:15px}
+td.s{color:#666;white-space:nowrap;text-align:right}td.a{white-space:nowrap;text-align:right}td.a button{font-size:13px;padding:3px 9px;margin-left:4px}
+.d{cursor:pointer;font-weight:600}#log{white-space:pre-line;color:#333;font-size:14px}progress{width:100%}</style></head>
+<body><h1>inkdesk · Quản lý tệp</h1><div id="path"></div>
+<div class="bar"><label class="b p">Tải tệp lên<input type="file" id="f" multiple hidden onchange="up()"></label>
+<button onclick="mk()">Thư mục mới</button><button onclick="ls(cur)">Làm mới</button></div>
+<progress id="pg" value="0" max="1" hidden></progress><p id="log"></p><table id="t"></table>
+<script>let cur='/';const q=s=>encodeURIComponent(s);const j=(a,b)=>a=='/'?'/'+b:a+'/'+b;
+function kb(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB'}
+async function ls(p){const r=await fetch('/api/list?path='+q(p));if(!r.ok){log('Không mở được '+p);return}
+const o=await r.json();cur=o.path;let h='<a href="#" onclick="ls(\'/\')">Thẻ nhớ</a>',acc='';
+for(const x of cur.split('/').filter(Boolean)){acc+='/'+x;h+=' / <a href="#" onclick="ls(\''+acc.replace(/'/g,"\\'")+'\')">'+x+'</a>'}
+document.getElementById('path').innerHTML=h;const t=document.getElementById('t');t.innerHTML='';
+if(cur!='/'){const tr=t.insertRow();tr.innerHTML='<td class="d" colspan=3>‹ Lên trên</td>';tr.onclick=()=>ls(cur.replace(/\/[^/]*$/,'')||'/')}
+for(const e of o.entries){const tr=t.insertRow(),p=j(cur,e.name);const n=tr.insertCell();n.textContent=(e.dir?'▸ ':'')+e.name;
+if(e.dir){n.className='d';n.onclick=()=>ls(p)}tr.insertCell().className='s';tr.cells[1].textContent=e.dir?'':kb(e.size);
+const a=tr.insertCell();a.className='a';if(!e.dir)a.appendChild(btn('Tải về',()=>location='/api/download?path='+q(p)));
+a.appendChild(btn('Đổi tên',()=>rn(p,e.name)));a.appendChild(btn('Xoá',()=>del(p,e.name,e.dir)))}}
+function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=ev=>{ev.stopPropagation();f()};return b}
+function log(s){document.getElementById('log').textContent=s}
+async function post(u){const r=await fetch(u,{method:'POST'});if(!r.ok)log(await r.text());ls(cur)}
+function del(p,n,d){if(confirm('Xoá '+(d?'thư mục ':'')+n+(d?' và mọi thứ trong đó':'')+'?'))post('/api/delete?path='+q(p))}
+function rn(p,n){const v=prompt('Tên mới',n);if(v&&v!=n)post('/api/rename?path='+q(p)+'&name='+q(v))}
+function mk(){const v=prompt('Tên thư mục mới');if(v)post('/api/mkdir?path='+q(cur)+'&name='+q(v))}
+function send(f){return new Promise(ok=>{const x=new XMLHttpRequest(),pg=document.getElementById('pg');
+x.open('PUT','/api/upload?path='+q(cur)+'&name='+q(f.name));pg.hidden=false;
+x.upload.onprogress=e=>{pg.max=e.total;pg.value=e.loaded};x.onloadend=()=>ok(x.status==200);x.send(f)})}
+async function up(){const fs=document.getElementById('f').files;let s='';
+for(const f of fs){log(s+'Đang gửi '+f.name+'…');s+=(await send(f)?'Xong: ':'Lỗi: ')+f.name+'\n'}
+log(s);document.getElementById('pg').hidden=true;document.getElementById('f').value='';ls(cur)}
+ls('/');</script></body></html>)HTML";
 
 esp_err_t GetPage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, kPage, HTTPD_RESP_USE_STRLEN);
 }
 
-esp_err_t GetBooks(httpd_req_t* req) {
-    std::string json = "[";
-    if (DIR* d = opendir(BooksDir().c_str())) {
-        while (dirent* e = readdir(d)) {
-            const std::string name = e->d_name;
-            if (name.empty() || name[0] == '.') continue;
-            struct stat st = {};
-            if (stat((BooksDir() + "/" + name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-            std::string esc;
-            for (char c : name) {
-                if (c == '"' || c == '\\') esc += '\\';
-                esc += c;
-            }
-            if (json.size() > 1) json += ',';
-            json += "{\"name\":\"" + esc + "\",\"size\":" + std::to_string(static_cast<long long>(st.st_size)) + "}";
-        }
-        closedir(d);
+esp_err_t GetList(httpd_req_t* req) {
+    std::string card = Query(req, "path");
+    if (card.empty()) card = "/";
+    std::string abs;
+    struct stat st = {};
+    if (!fileops::ToAbsolute(card, &abs) || stat(abs.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return Fail(req, HTTPD_404_NOT_FOUND, "no such folder");
     }
-    json += "]";
+    std::string json = "{\"path\":\"" + JsonEscape(fileops::ToCardPath(abs)) + "\",\"entries\":[";
+    bool first = true;
+    for (const fileops::Entry& e : fileops::List(abs)) {
+        if (!first) json += ',';
+        first = false;
+        json += "{\"name\":\"" + JsonEscape(e.name) + "\",\"dir\":" + (e.dir ? "true" : "false") +
+                ",\"size\":" + std::to_string(static_cast<unsigned long long>(e.size)) + "}";
+    }
+    json += "]}";
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json.c_str(), json.size());
 }
 
-esp_err_t DeleteBook(httpd_req_t* req) {
-    const std::string name = SafeName(UrlDecode(req->uri + strlen("/books/")));
-    if (name.empty() || remove((BooksDir() + "/" + name).c_str()) != 0) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
-    }
-    ESP_LOGI(TAG, "deleted %s", name.c_str());
-    return httpd_resp_sendstr(req, "ok");
-}
-
 esp_err_t PutUpload(httpd_req_t* req) {
-    const std::string name = SafeName(UrlDecode(req->uri + strlen("/upload/")));
-    if (name.empty() || !IsBookName(name)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "not a book");
-    const std::string dir = FolderFor(name);
-    mkdir(dir.c_str(), 0775);
-    // A firmware (.bin) becomes the update file at the card's root (Settings › Cập nhật phần mềm).
-    const bool firmware = name.size() > 4 && strcasecmp(name.c_str() + name.size() - 4, ".bin") == 0;
-    const std::string path = firmware ? std::string(METALIO_SD_MOUNT) + "/inkdesk-update.bin" : dir + "/" + name;
-    const std::string tmp = path + ".part";
+    std::string dir;
+    const std::string name = fileops::SafeName(Query(req, "name"));
+    std::string card = Query(req, "path");
+    if (card.empty()) card = "/";
+    if (name.empty() || !fileops::ToAbsolute(card, &dir)) return Fail(req, HTTPD_400_BAD_REQUEST, "bad name or folder");
+    const std::string path = dir + "/" + name, tmp = path + ".part";
+    if (IsProtected(path)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi thử lại");
     FILE* f = fopen(tmp.c_str(), "wb");
-    if (f == nullptr) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
+    if (f == nullptr) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
     static char buf[16 * 1024];
     size_t left = req->content_len, total = 0;
     bool ok = true;
@@ -162,16 +155,69 @@ esp_err_t PutUpload(httpd_req_t* req) {
     ok = fclose(f) == 0 && ok;
     if (!ok) {
         remove(tmp.c_str());
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write");
+        return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write");
     }
     remove(path.c_str());
     rename(tmp.c_str(), path.c_str());
     {
         std::lock_guard<std::mutex> lock(g_mu);
-        g_received.push_back(name);
+        g_received.push_back(fileops::ToCardPath(path));
         if (g_bytes) *g_bytes += total;
     }
-    ESP_LOGI(TAG, "received %s (%u bytes)", name.c_str(), static_cast<unsigned>(total));
+    ESP_LOGI(TAG, "received %s (%u bytes)", path.c_str(), static_cast<unsigned>(total));
+    return httpd_resp_sendstr(req, "ok");
+}
+
+esp_err_t GetDownload(httpd_req_t* req) {
+    std::string abs;
+    struct stat st = {};
+    if (!fileops::ToAbsolute(Query(req, "path"), &abs) || stat(abs.c_str(), &st) != 0 || S_ISDIR(st.st_mode)) {
+        return Fail(req, HTTPD_404_NOT_FOUND, "no such file");
+    }
+    FILE* f = fopen(abs.c_str(), "rb");
+    if (f == nullptr) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
+    const std::string name = abs.substr(abs.find_last_of('/') + 1);
+    std::string encoded;
+    for (unsigned char c : name) { // RFC 5987: the UTF-8 name, percent-encoded
+        if (isalnum(c) || strchr("-._~", c)) encoded += static_cast<char>(c);
+        else {
+            char h[4];
+            snprintf(h, sizeof(h), "%%%02X", c);
+            encoded += h;
+        }
+    }
+    const std::string disposition = "attachment; filename*=UTF-8''" + encoded;
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Content-Disposition", disposition.c_str());
+    static char buf[8 * 1024];
+    size_t n;
+    esp_err_t err = ESP_OK;
+    while (err == ESP_OK && (n = fread(buf, 1, sizeof(buf), f)) > 0) err = httpd_resp_send_chunk(req, buf, n);
+    fclose(f);
+    if (err == ESP_OK) err = httpd_resp_send_chunk(req, nullptr, 0);
+    return err;
+}
+
+esp_err_t PostDelete(httpd_req_t* req) {
+    std::string abs;
+    if (!fileops::ToAbsolute(Query(req, "path"), &abs) || abs == METALIO_SD_MOUNT) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
+    if (IsProtected(abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi xoá");
+    if (!fileops::Remove(abs)) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không xoá được");
+    return httpd_resp_sendstr(req, "ok");
+}
+
+esp_err_t PostRename(httpd_req_t* req) {
+    std::string abs;
+    if (!fileops::ToAbsolute(Query(req, "path"), &abs) || abs == METALIO_SD_MOUNT) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
+    if (IsProtected(abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi đổi tên");
+    if (!fileops::Rename(abs, Query(req, "name"))) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không đổi tên được (tên đã có?)");
+    return httpd_resp_sendstr(req, "ok");
+}
+
+esp_err_t PostMkdir(httpd_req_t* req) {
+    std::string abs;
+    if (!fileops::ToAbsolute(Query(req, "path"), &abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
+    if (!fileops::MakeDir(abs, Query(req, "name"))) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không tạo được thư mục");
     return httpd_resp_sendstr(req, "ok");
 }
 
@@ -186,17 +232,21 @@ bool BookServer::Start() {
         bytes_ = 0;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.stack_size = 8192;
     cfg.recv_wait_timeout = 20;
+    cfg.send_wait_timeout = 20;
+    cfg.max_uri_handlers = 12;
     httpd_handle_t h = nullptr;
     if (httpd_start(&h, &cfg) != ESP_OK) return false;
     const httpd_uri_t uris[] = {
         {"/", HTTP_GET, GetPage, nullptr},
-        {"/books", HTTP_GET, GetBooks, nullptr},
-        {"/books/*", HTTP_DELETE, DeleteBook, nullptr},
-        {"/upload/*", HTTP_PUT, PutUpload, nullptr},
-        {"/upload/*", HTTP_POST, PutUpload, nullptr},
+        {"/api/list", HTTP_GET, GetList, nullptr},
+        {"/api/upload", HTTP_PUT, PutUpload, nullptr},
+        {"/api/upload", HTTP_POST, PutUpload, nullptr},
+        {"/api/download", HTTP_GET, GetDownload, nullptr},
+        {"/api/delete", HTTP_POST, PostDelete, nullptr},
+        {"/api/rename", HTTP_POST, PostRename, nullptr},
+        {"/api/mkdir", HTTP_POST, PostMkdir, nullptr},
     };
     for (const httpd_uri_t& u : uris) httpd_register_uri_handler(h, &u);
     handle_ = h;
@@ -215,4 +265,9 @@ void BookServer::Stop() {
 std::vector<std::string> BookServer::Received() const {
     std::lock_guard<std::mutex> lock(g_mu);
     return g_received;
+}
+
+void BookServer::SetProtected(const std::string& abs_path) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_protected = abs_path;
 }

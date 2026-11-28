@@ -1,8 +1,9 @@
 #pragma once
 
-// Explore tab (design A+): where books and data come from and go to, one
-// large row each: online libraries (OPDS), sending books over Wi-Fi, the
-// card as a USB drive, KOReader sync, reading statistics and Desk.
+// "Thêm" tab (more, design A+): the apps, one large row each: the file
+// manager, transferring files over Wi-Fi or USB, online libraries (OPDS),
+// KOReader sync, reading statistics and Desk; later the dictionary, a
+// translator and others.
 
 #include <string>
 #include <vector>
@@ -11,7 +12,7 @@
 
 class ExploreView {
 public:
-    enum class Item { kNone, kOpds, kSend, kUsb, kSync, kStats, kDesk };
+    enum class Item { kNone, kFiles, kOpds, kSend, kUsb, kSync, kStats, kDesk };
 
     /** Notes under the rows that change (sync account, today's reading). */
     void Show(const std::string& sync_note, const std::string& stats_note);

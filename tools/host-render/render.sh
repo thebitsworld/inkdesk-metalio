@@ -132,7 +132,7 @@ ID=$R/components/image_decode
 # The interface kit and the screens built on it (design A+).
 DK=$R/components/desk
 UI_SRCS="$R/main/ui.cc $R/main/gesture.cc $R/main/explore_view.cc $R/main/quick_panel.cc $R/main/home_view.cc \
-  $R/main/desk_view.cc $R/main/desk_service.cc $R/main/key_map.cc $R/main/safe_file.cc $BUILD/http_stub.cc \
+  $R/main/desk_view.cc $R/main/desk_service.cc $R/main/key_map.cc $R/main/safe_file.cc $R/main/file_ops.cc $R/main/files_view.cc $BUILD/http_stub.cc \
   $DK/Lunar.cpp $DK/Pomodoro.cpp $DK/DeskWeather.cpp $DK/OpenMeteo.cpp $DK/AgentStats.cpp $DK/json_lite.cc"
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
 # The firmware embeds the hyphenation patterns with EMBED_TXTFILES; same symbols here.

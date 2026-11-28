@@ -47,7 +47,7 @@ void WifiView::ShowBusy(const char* text) {
     metalio_panel_refresh(METALIO_REFRESH_GRAY);
 }
 
-void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::string& status) {
+void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::string& status, bool offer_hotspot) {
     Wifi& w = Wifi::Get();
     metalio_panel_clear();
     StatusBar();
@@ -58,10 +58,20 @@ void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::s
     }
     y += 24;
     const int bw = (kW - 2 * kPad - 16) / 2;
-    send_ = Button({kPad, y, bw, 72}, "Gửi sách", true);
+    send_ = Button({kPad, y, bw, 72}, "Truyền tệp", true);
     clock_ = Button({kPad + bw + 16, y, bw, 72}, "Lấy giờ", false);
     y += 72 + 16;
     y = Section("MẠNG WI-FI", y);
+    hotspot_ = {};
+    if (offer_hotspot) {
+        // No network about: the device's own.
+        hotspot_ = {kPad, y, kW - 2 * kPad, kRowH};
+        DrawIcon(Icon::kWifi, hotspot_.x, hotspot_.CenterY() - 18, 36);
+        Text(UiSize::kBodyBold, "Phát Wi-Fi riêng của máy", hotspot_.x + 56, hotspot_.CenterY() - 2);
+        Text(UiSize::kCaption, "khi không có mạng: điện thoại nối thẳng vào máy", hotspot_.x + 56, hotspot_.CenterY() + 30, kInk2);
+        HLine(hotspot_.x, hotspot_.Bottom() - 1, hotspot_.w, 1, kRule);
+        y += kRowH;
+    }
     // In reach (strongest first), then the saved ones not seen.
     rows_.clear();
     row_rects_.clear();
@@ -102,19 +112,25 @@ void WifiView::ShowList(const std::vector<Wifi::Network>& networks, const std::s
 }
 
 void WifiView::ShowTransfer(const std::string& ssid, const std::string& url, const std::vector<std::string>& received,
-                            unsigned long long bytes) {
+                            unsigned long long bytes, const std::string& hotspot_password) {
     metalio_panel_clear();
     StatusBar();
-    int y = Header("Gửi sách qua Wi-Fi", true);
-    // The network, and a way to another one.
+    int y = Header("Truyền tệp qua Wi-Fi", true);
+    // The network (or the device's own, with its password), and a way to another one.
     change_ = {kW - kPad - 200, y + 18, 200, 64};
-    Text(UiSize::kCaption, "MẠNG", kPad, y + 40, kInk2);
+    const bool own = !hotspot_password.empty();
+    Text(UiSize::kCaption, own ? "WI-FI CỦA MÁY: NỐI ĐIỆN THOẠI VÀO" : "MẠNG", kPad, y + 40, kInk2);
     Text(UiSize::kBodyBold, ssid, kPad, y + 76, kBlack, kWhite, change_.x - kPad - 16);
     Button(change_, "Đổi mạng", false);
     y += 100;
+    if (own) {
+        Text(UiSize::kBody, "Mật khẩu: " + hotspot_password, kPad, y + 20);
+        y += 40;
+    }
     HLine(kPad, y, kW - 2 * kPad, 1, kRule);
     int ty = y + 8;
-    for (const std::string& l : Wrap(UiSize::kSmall, "Trên điện thoại hoặc máy tính cùng mạng, mở trình duyệt và vào:",
+    for (const std::string& l : Wrap(UiSize::kSmall, own ? "Rồi mở trình duyệt và vào:"
+                                                            : "Trên điện thoại hoặc máy tính cùng mạng, mở trình duyệt và vào:",
                                      kW - 2 * kPad, 2)) {
         ty += LineHeight(UiSize::kSmall);
         Text(UiSize::kSmall, l, kPad, ty, kInk2);
@@ -124,8 +140,8 @@ void WifiView::ShowTransfer(const std::string& ssid, const std::string& url, con
     TextMiddle(UiSize::kHuge, url, box, true);
     y = box.Bottom() + 40;
     for (const std::string& l : Wrap(UiSize::kCaption,
-                                     "Sách .epub/.txt vào books; phông .ttf/.otf/.cpfont vào fonts; từ điển vào dict; "
-                                     "firmware .bin thành bản cập nhật.",
+                                     "Trang quản lý tệp: xem các thư mục trên thẻ nhớ, tải tệp lên thư mục đang mở, "
+                                     "tải về, đổi tên, xoá, tạo thư mục. Sách để trong books, phông trong fonts, từ điển trong dict.",
                                      kW - 2 * kPad, 3)) {
         Text(UiSize::kCaption, l, kPad, y, kInk2);
         y += LineHeight(UiSize::kCaption);

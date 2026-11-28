@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace updater {
 
@@ -33,7 +34,10 @@ bool BatteryOk(std::string* why);
  * `progress(done, total)` runs every few blocks. The file is removed once
  * installed. False with the reason in `error`.
  */
-bool InstallFile(const std::string& path, const std::function<void(size_t, size_t)>& progress, std::string* error);
+bool InstallFile(const std::string& path, const std::function<void(size_t, size_t)>& progress, std::string* error,
+                 bool remove_after = true);
+/** Firmware files (.bin) on the card: the root, /update, /firmware; full paths. */
+std::vector<std::string> FindImages();
 
 /** This boot runs an image waiting to be accepted. */
 bool PendingVerify();

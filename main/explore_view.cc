@@ -10,18 +10,19 @@ void ExploreView::Show(const std::string& sync_note, const std::string& stats_no
         std::string note;
     };
     const Row rows[] = {
+        {Item::kFiles, Icon::kFolder, "Quản lý tệp", "Thư mục và tệp trên thẻ nhớ"},
+        {Item::kSend, Icon::kSend, "Truyền tệp qua Wi-Fi", "Quản lý tệp từ điện thoại, máy tính"},
+        {Item::kUsb, Icon::kUsb, "Truyền tệp qua USB", "Thẻ nhớ thành ổ đĩa trên máy tính"},
         {Item::kOpds, Icon::kGlobe, "Thư viện mạng", "Gutenberg và thư viện OPDS bạn thêm"},
-        {Item::kSend, Icon::kSend, "Gửi sách qua Wi-Fi", "Mở trang web của máy trên điện thoại"},
-        {Item::kUsb, Icon::kUsb, "Chép sách qua USB", "Thẻ nhớ thành ổ đĩa trên máy tính"},
         {Item::kSync, Icon::kSync, "Đồng bộ KOReader", sync_note},
         {Item::kStats, Icon::kStats, "Thống kê đọc", stats_note},
         {Item::kDesk, Icon::kCalendar, "Desk", "Đồng hồ, lịch âm, thời tiết, máy tính"},
     };
     metalio_panel_clear();
     StatusBar();
-    int y = Header("Khám phá", false) + 8;
+    int y = Header("Thêm", false) + 8;
     rows_.clear();
-    constexpr int kRowH = 128;
+    constexpr int kRowH = 118;
     for (const Row& r : rows) {
         const Rect box{kPad, y, kW - 2 * kPad, kRowH};
         DrawIcon(r.icon, box.x + 4, box.CenterY() - 24, 48);

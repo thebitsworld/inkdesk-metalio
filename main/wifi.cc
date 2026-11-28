@@ -11,6 +11,8 @@
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
+#include <esp_mac.h>
+#include <esp_random.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -23,6 +25,7 @@ namespace {
 constexpr const char* kNvs = "wifi";
 constexpr size_t kMaxSaved = 8;
 esp_netif_t* g_netif = nullptr;
+esp_netif_t* g_ap_netif = nullptr;
 
 } // namespace
 
@@ -64,6 +67,7 @@ void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
 }
 
 bool Wifi::Start() {
+    if (hotspot_) Stop(); // the hotspot ends: a station again
     if (started_) return true;
     if (!inited_) {
         esp_err_t err = esp_netif_init();
@@ -71,14 +75,15 @@ bool Wifi::Start() {
         err = esp_event_loop_create_default();
         if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
         g_netif = esp_netif_create_default_wifi_sta();
+        g_ap_netif = esp_netif_create_default_wifi_ap();
         wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
         if (esp_wifi_init(&cfg) != ESP_OK) return false;
         esp_wifi_set_storage(WIFI_STORAGE_RAM); // the network is saved by us, not by the driver
         esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &Wifi::OnEvent, this);
         esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &Wifi::OnEvent, this);
-        esp_wifi_set_mode(WIFI_MODE_STA);
         inited_ = true;
     }
+    esp_wifi_set_mode(WIFI_MODE_STA);
     if (esp_wifi_start() != ESP_OK) return false;
     started_ = true;
     return true;
@@ -87,9 +92,10 @@ bool Wifi::Start() {
 void Wifi::Stop() {
     joined_.clear();
     if (!started_) return;
-    esp_wifi_disconnect();
+    if (!hotspot_) esp_wifi_disconnect();
     esp_wifi_stop();
     started_ = false;
+    hotspot_ = false;
     connected_ = false;
     ip_.clear();
     ESP_LOGI(TAG, "off");
@@ -313,4 +319,54 @@ bool Wifi::SyncTime() {
         ESP_LOGW(TAG, "no time from the network");
     }
     return ok;
+}
+
+std::string Wifi::HotspotSsid() const {
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    char ssid[24];
+    snprintf(ssid, sizeof(ssid), "inkdesk-%02X%02X", mac[4], mac[5]);
+    return ssid;
+}
+
+std::string Wifi::HotspotPassword() const {
+    nvs_handle_t h;
+    char pass[16] = {};
+    size_t len = sizeof(pass);
+    if (nvs_open("hotspot", NVS_READWRITE, &h) != ESP_OK) return "inkdesk1";
+    if (nvs_get_str(h, "pass", pass, &len) != ESP_OK || strlen(pass) < 8) {
+        snprintf(pass, sizeof(pass), "%08lu", static_cast<unsigned long>(esp_random() % 100000000UL));
+        nvs_set_str(h, "pass", pass);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    return pass;
+}
+
+bool Wifi::StartHotspot() {
+    if (hotspot_) return true;
+    if (!Start()) return false; // initialised (as a station), then turned into an access point
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    connected_ = false;
+    ip_.clear();
+    joined_.clear();
+    const std::string ssid = HotspotSsid(), pass = HotspotPassword();
+    wifi_config_t cfg = {};
+    strncpy(reinterpret_cast<char*>(cfg.ap.ssid), ssid.c_str(), sizeof(cfg.ap.ssid) - 1);
+    cfg.ap.ssid_len = static_cast<uint8_t>(ssid.size());
+    strncpy(reinterpret_cast<char*>(cfg.ap.password), pass.c_str(), sizeof(cfg.ap.password) - 1);
+    cfg.ap.channel = 6;
+    cfg.ap.max_connection = 4;
+    cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    if (esp_wifi_set_mode(WIFI_MODE_AP) != ESP_OK || esp_wifi_set_config(WIFI_IF_AP, &cfg) != ESP_OK ||
+        esp_wifi_start() != ESP_OK) {
+        ESP_LOGW(TAG, "hotspot not started");
+        started_ = false;
+        return false;
+    }
+    started_ = true;
+    hotspot_ = true;
+    ESP_LOGI(TAG, "hotspot \"%s\" on, the device at %s", ssid.c_str(), kHotspotIp);
+    return true;
 }

@@ -42,6 +42,7 @@
 #include "explore_view.h"
 #include "quick_panel.h"
 #include "home_view.h"
+#include "files_view.h"
 #include "desk_view.h"
 #include "desk_service.h"
 #include "AgentStats.h"
@@ -343,6 +344,19 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       else desk_view.SetPage(DeskView::Page::kMain);
       if (step == "deskpomo") DeskService::Get().Pomodoro().toggle(DeskService::Seconds() - 7 * 60);
       desk_view.Show(d, rotation);
+    } else if (step == "files" || step == "fileshold") {
+      static FilesView files;
+      mkdir((out + "/sd/fonts").c_str(), 0775);
+      mkdir((out + "/sd/update").c_str(), 0775);
+      if (FILE* f = fopen((out + "/sd/inkdesk-0.2.99.bin").c_str(), "w")) { fputs("x", f); fclose(f); }
+      files.Open("/");
+      if (step == "fileshold") files.Touch(100, 300, Gesture::kLongPress);
+    } else if (step == "transferap") {
+      WifiView view;
+      view.ShowTransfer("inkdesk-1A2B", "http://192.168.4.1", {"/books/Atomic Habits.epub"}, 1900000, "48203915");
+    } else if (step == "wifiap") {
+      WifiView view;
+      view.ShowList(Wifi::Get().Scan(), "Chọn mạng cho: Truyền tệp qua Wi-Fi (Không thấy mạng đã lưu nào ở đây.)", true);
     } else if (step == "explore") {
       ExploreView view;
       view.Show("Đã đăng nhập: mickbo", "Hôm nay 25 phút · chuỗi 6 ngày");

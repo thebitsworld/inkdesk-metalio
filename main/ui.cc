@@ -432,6 +432,24 @@ void DrawIcon(Icon icon, int x, int y, int size, uint8_t ink, uint8_t paper) {
     case Icon::kBookmark:
         s.Poly({6, 3, 18, 3, 18, 21, 12, 16, 6, 21}, true);
         break;
+    case Icon::kFolder:
+        s.Poly({3, 6, 9, 6, 11, 8.5f, 21, 8.5f, 21, 19, 3, 19}, true);
+        break;
+    case Icon::kFile:
+        s.Poly({6, 3, 14, 3, 19, 8, 19, 21, 6, 21}, true).Poly({14, 3, 14, 8, 19, 8});
+        break;
+    case Icon::kApps:
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) s.Dot(5.5f + c * 6.5f, 5.5f + r * 6.5f, 2.2f);
+        }
+        break;
+    case Icon::kChip:
+        s.Poly({6, 6, 18, 6, 18, 18, 6, 18}, true).Poly({9.5f, 9.5f, 14.5f, 9.5f, 14.5f, 14.5f, 9.5f, 14.5f}, true);
+        for (int i = 0; i < 3; ++i) {
+            const float p = 8.5f + i * 3.5f;
+            s.Line(p, 2.5f, p, 6).Line(p, 18, p, 21.5f).Line(2.5f, p, 6, p).Line(18, p, 21.5f, p);
+        }
+        break;
     }
     s.Draw(ink, paper);
 }
@@ -487,7 +505,7 @@ const char* TabName(Tab t) {
     switch (t) {
     case Tab::kToday: return "Hôm nay";
     case Tab::kLibrary: return "Thư viện";
-    case Tab::kExplore: return "Khám phá";
+    case Tab::kExplore: return "Thêm";
     case Tab::kSettings: return "Cài đặt";
     case Tab::kNone: break;
     }
@@ -495,7 +513,7 @@ const char* TabName(Tab t) {
 }
 
 void TabBar(Tab active) {
-    static const Icon kIcons[] = {Icon::kToday, Icon::kLibrary, Icon::kExplore, Icon::kSettings};
+    static const Icon kIcons[] = {Icon::kToday, Icon::kLibrary, Icon::kSettings, Icon::kApps};
     Fill({0, kTabBarY, kW, kTabBarH}, kWhite);
     HLine(0, kTabBarY, kW, 3, kBlack);
     const int cell = kW / 4;

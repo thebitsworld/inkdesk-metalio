@@ -105,6 +105,7 @@ enum class Icon {
     kToday, kLibrary, kExplore, kSettings, kStats, kSearch, kBack, kNext, kWifi, kSync, kUsb, kSleep, kRead,
     kCheck, kTrash, kRefresh, kInfo, kLight, kVolume, kVolumeOff, kPlay, kPause, kSkip, kStop, kCalendar,
     kComputer, kTimer, kSun, kPartly, kCloud, kRain, kStorm, kSnow, kFog, kMoon, kGlobe, kSend, kBookmark,
+    kFolder, kFile, kApps, kChip,
 };
 /** An icon `size` px square with its top-left at x, y. */
 void DrawIcon(Icon icon, int x, int y, int size, uint8_t ink = kBlack, uint8_t paper = kWhite);
@@ -123,7 +124,7 @@ int Header(const std::string& title, bool back, const std::string& note = {}, bo
 /** The back button's place (Header with back). */
 Rect BackButton();
 
-enum class Tab { kToday, kLibrary, kExplore, kSettings, kNone };
+enum class Tab { kToday, kLibrary, kSettings, kExplore, kNone }; // kExplore: "Thêm" (more: the apps), last
 void TabBar(Tab active);
 /** The tab under a touch, kNone outside the tab bar. */
 Tab HitTab(int x, int y);

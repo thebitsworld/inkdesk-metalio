@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <algorithm>
+#include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include <esp_app_desc.h>
@@ -53,7 +56,8 @@ bool BatteryOk(std::string* why) {
     return true;
 }
 
-bool InstallFile(const std::string& path, const std::function<void(size_t, size_t)>& progress, std::string* error) {
+bool InstallFile(const std::string& path, const std::function<void(size_t, size_t)>& progress, std::string* error,
+                 bool remove_after) {
     if (!BatteryOk(error)) return false;
     FILE* f = fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -121,8 +125,25 @@ bool InstallFile(const std::string& path, const std::function<void(size_t, size_
         return false;
     }
     ESP_LOGI(TAG, "installed %s (%s) in %s; next boot runs it", desc.version, desc.date, target->label);
-    remove(path.c_str());
+    if (remove_after) remove(path.c_str());
     return true;
+}
+
+std::vector<std::string> FindImages() {
+    std::vector<std::string> out;
+    for (const char* sub : {"", "/update", "/firmware"}) {
+        const std::string dir = std::string(METALIO_SD_MOUNT) + sub;
+        DIR* d = opendir(dir.c_str());
+        if (d == nullptr) continue;
+        while (dirent* e = readdir(d)) {
+            const std::string name = e->d_name;
+            if (name.size() < 5 || name[0] == '.' || strcasecmp(name.c_str() + name.size() - 4, ".bin") != 0) continue;
+            out.push_back(dir + "/" + name);
+        }
+        closedir(d);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 bool PendingVerify() {

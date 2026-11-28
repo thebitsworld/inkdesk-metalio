@@ -1,0 +1,132 @@
+#include "file_ops.h"
+
+#include "metalio_bsp.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <esp_log.h>
+
+#define TAG "FileOps"
+
+namespace fileops {
+
+namespace {
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+} // namespace
+
+std::vector<Entry> List(const std::string& abs_dir) {
+    std::vector<Entry> out;
+    DIR* d = opendir(abs_dir.c_str());
+    if (d == nullptr) return out;
+    while (dirent* e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.empty() || name[0] == '.') continue;
+        struct stat st = {};
+        if (stat((abs_dir + "/" + name).c_str(), &st) != 0) continue;
+        out.push_back({name, S_ISDIR(st.st_mode), S_ISDIR(st.st_mode) ? 0 : static_cast<uint64_t>(st.st_size)});
+    }
+    closedir(d);
+    std::sort(out.begin(), out.end(), [](const Entry& a, const Entry& b) {
+        if (a.dir != b.dir) return a.dir;
+        return Lower(a.name) < Lower(b.name);
+    });
+    return out;
+}
+
+bool ToAbsolute(const std::string& card_path, std::string* abs) {
+    if (card_path.empty() || card_path[0] != '/') return false;
+    // No ".." anywhere, and no empty or "." parts that could hide one.
+    size_t i = 0;
+    while (i < card_path.size()) {
+        size_t j = card_path.find('/', i + 1);
+        if (j == std::string::npos) j = card_path.size();
+        const std::string part = card_path.substr(i + 1, j - i - 1);
+        if (part == ".." || part == ".") return false;
+        i = j;
+    }
+    std::string p = card_path;
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    *abs = std::string(METALIO_SD_MOUNT) + (p == "/" ? "" : p);
+    return true;
+}
+
+std::string ToCardPath(const std::string& abs) {
+    const std::string root = METALIO_SD_MOUNT;
+    if (abs.compare(0, root.size(), root) != 0) return "/";
+    const std::string rest = abs.substr(root.size());
+    return rest.empty() ? "/" : rest;
+}
+
+std::string SafeName(const std::string& raw) {
+    const size_t slash = raw.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? raw : raw.substr(slash + 1);
+    std::string out;
+    for (char c : name) {
+        if (strchr("<>:\"|?*", c) || static_cast<unsigned char>(c) < 0x20) continue;
+        out += c;
+    }
+    while (!out.empty() && (out[0] == '.' || out[0] == ' ')) out.erase(0, 1);
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
+    return out.substr(0, 200);
+}
+
+bool Remove(const std::string& abs) {
+    struct stat st = {};
+    if (stat(abs.c_str(), &st) != 0) return false;
+    if (S_ISDIR(st.st_mode)) {
+        if (DIR* d = opendir(abs.c_str())) {
+            std::vector<std::string> names;
+            while (dirent* e = readdir(d)) {
+                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) names.push_back(e->d_name);
+            }
+            closedir(d);
+            for (const std::string& n : names) Remove(abs + "/" + n);
+        }
+        const bool ok = rmdir(abs.c_str()) == 0;
+        ESP_LOGI(TAG, "removed folder %s: %s", abs.c_str(), ok ? "ok" : "failed");
+        return ok;
+    }
+    const bool ok = remove(abs.c_str()) == 0;
+    ESP_LOGI(TAG, "removed %s: %s", abs.c_str(), ok ? "ok" : "failed");
+    return ok;
+}
+
+bool Rename(const std::string& abs, const std::string& new_name) {
+    const std::string name = SafeName(new_name);
+    if (name.empty()) return false;
+    const size_t slash = abs.find_last_of('/');
+    const std::string to = abs.substr(0, slash + 1) + name;
+    struct stat st = {};
+    if (to == abs || stat(to.c_str(), &st) == 0) return false; // the same, or taken
+    return rename(abs.c_str(), to.c_str()) == 0;
+}
+
+bool MakeDir(const std::string& abs_parent, const std::string& name) {
+    const std::string n = SafeName(name);
+    return !n.empty() && mkdir((abs_parent + "/" + n).c_str(), 0775) == 0;
+}
+
+std::string HumanSize(uint64_t bytes) {
+    char buf[24];
+    if (bytes >= 1024 * 1024) snprintf(buf, sizeof(buf), "%.1f MB", bytes / (1024.0 * 1024.0));
+    else snprintf(buf, sizeof(buf), "%u KB", static_cast<unsigned>((bytes + 1023) / 1024));
+    return buf;
+}
+
+std::string Extension(const std::string& name) {
+    const size_t dot = name.find_last_of('.');
+    return dot == std::string::npos || dot == 0 ? std::string() : Lower(name.substr(dot));
+}
+
+} // namespace fileops
