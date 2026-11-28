@@ -77,6 +77,16 @@ public:
     void Throw(pokemon::BallKind ball);
     /** Try to run (wild only). */
     void Run();
+    /** Give up a trainer or gym battle: a road trainer counts it as a loss, a gym records nothing. */
+    void Forfeit();
+    /**
+     * Mid-charge, mid-trap (its own Wrap or the opponent's), bracing for Bide, or recharging: Gen 1
+     * offers no menu then, so only FIGHT (which repeats the move) is allowed, not a switch, item or escape.
+     */
+    bool Locked() const {
+        return player_.forcedMoveId != 0 || player_.bideTurnsRemaining > 0 || player_.trappedTurnsRemaining > 0 ||
+               player_.mustRecharge;
+    }
     /** Send out party member `slot`; voluntary switches cost the turn. */
     bool Switch(int slot);
     /** Use a medicine on party member `target` (the one fighting or another); costs the turn. */

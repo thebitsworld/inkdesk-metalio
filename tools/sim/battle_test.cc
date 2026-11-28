@@ -122,6 +122,25 @@ int main(int argc, char** argv) {
         std::printf("  ended: %d  %s\n", (int)b.end(), b.result_text().c_str());
     }
 
+    // 4b. Giving up a gym: ends Passed, the gym stays available, nothing recorded.
+    {
+        Heal();
+        PokemonSnapshot before;
+        Game().loadSnapshot(before);
+        PokemonBattle b;
+        CHECK(b.StartGym(1));
+        b.Run(); // wild only: no effect here
+        CHECK(b.end() == PokemonBattle::End::None);
+        if (!b.Locked()) {
+            b.Forfeit();
+            CHECK(b.end() == PokemonBattle::End::Passed);
+            PokemonSnapshot after;
+            Game().loadSnapshot(after);
+            CHECK(after.state.battleProgress == before.state.battleProgress);
+            std::printf("gym forfeit: %s\n", b.result_text().c_str());
+        }
+    }
+
     Heal();
     Heal();
     // 5. A road trainer (needs one to have turned up while reading).
@@ -136,6 +155,18 @@ int main(int argc, char** argv) {
         CHECK(b.end() != PokemonBattle::End::None);
     } else {
         std::printf("trainer: none turned up (ok)\n");
+    }
+    // 5b. Walking away from a road trainer: a loss, and the trainer is gone from the queue.
+    Heal();
+    if (WaitForEvent(PendingEventKind::Trainer)) {
+        PokemonBattle b;
+        CHECK(b.StartTrainer(Front()));
+        b.Forfeit();
+        CHECK(b.end() == PokemonBattle::End::Lost);
+        PokemonSnapshot s5;
+        Game().loadSnapshot(s5);
+        const PendingEvent* f = pendingEventFront(s5.state);
+        std::printf("trainer forfeit: %s (next event %d)\n", b.result_text().c_str(), f ? (int)f->kind : -1);
     }
 
     // 6. A strong Pokémon beats all 13 gyms in order (the trainer AI heals and swaps); the Champion fills the Hall of Fame.

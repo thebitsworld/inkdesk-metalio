@@ -69,7 +69,7 @@ int PokemonApp::OwnedCount(uint8_t id) const {
     if (id == PP_UP_ITEM_ID) return s.ppUpCount;
     if (id >= BATTLE_BOOST_ITEM_ID_FIRST && id <= BATTLE_BOOST_ITEM_ID_LAST) return s.battleBoostCounts[id - BATTLE_BOOST_ITEM_ID_FIRST];
     if (id >= VITAMIN_ITEM_ID_FIRST && id <= VITAMIN_ITEM_ID_LAST) return s.vitaminCounts[id - VITAMIN_ITEM_ID_FIRST];
-    if (id > EVOLUTION_ITEM_COUNT && id - EVOLUTION_ITEM_COUNT - 1 < static_cast<int>(s.bagCounts.size())) {
+    if (id > EVOLUTION_ITEM_COUNT && static_cast<size_t>(id - EVOLUTION_ITEM_COUNT - 1) < s.bagCounts.size()) {
         return s.bagCounts[id - EVOLUTION_ITEM_COUNT - 1];
     }
     return 0;
@@ -598,11 +598,12 @@ PokemonView::Battle PokemonApp::BattleScreen() const {
         if (bt.empty()) b.menu_title = "Không có vật phẩm dùng được";
         b.back_button = true;
     } else {
+        const bool free = !battle_->Locked(); // locked into a move: only FIGHT goes on
         bt.push_back({"Chiến đấu", {}, true});
-        if (wild) bt.push_back({"Bóng", {}, true});
-        bt.push_back({"Túi", {}, true});
-        bt.push_back({"Đổi", {}, true});
-        if (wild) bt.push_back({"Chạy", {}, true});
+        if (wild) bt.push_back({"Bóng", {}, free});
+        bt.push_back({"Túi", {}, free});
+        bt.push_back({"Đổi", {}, free});
+        bt.push_back({wild ? "Chạy" : "Bỏ cuộc", {}, free});
     }
     return b;
 }
@@ -683,8 +684,12 @@ void PokemonApp::BattleTouch(const PokemonView::Hit& hit) {
     }
     switch (bmenu_) {
     case BattleMenu::Main: {
-        // Buttons: Fight, [Balls], Bag, Switch, [Run]
+        // Buttons: Fight, [Balls], Bag, Switch, Run (wild) or Forfeit
         int i = hit.index;
+        if (i != 0 && b.Locked()) { // charging, trapped, Bide or recharging: the move goes on
+            view_.ShowError("Không thể làm việc khác lúc này. Hãy chọn Chiến đấu.");
+            return;
+        }
         if (i == 0) {
             // Recharging, in the middle of a move, or nothing usable (Struggle): no choice to make.
             const int forced = b.ForcedSlot();
@@ -738,8 +743,9 @@ void PokemonApp::BattleTouch(const PokemonView::Hit& hit) {
             ShowBattle();
             return;
         }
-        if (wild && i == 2) { // run
-            b.Run();
+        if (i == 2) { // run, or give up a trainer or gym battle
+            if (wild) b.Run();
+            else b.Forfeit();
             AfterBattleAction();
         }
         return;

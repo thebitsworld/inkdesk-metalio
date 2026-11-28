@@ -480,7 +480,7 @@ void PokemonBattle::SyncPlayerAfterXp() {
         constexpr size_t hp = static_cast<size_t>(StatIndex::Hp);
         const uint16_t max_hp = battleMaxHp(stats->hp, level, player_.iv[hp], player_.ev[hp]);
         if (player_.currentHp > 0 && max_hp > player_.maxHp) {
-            player_.currentHp = std::min<uint16_t>(max_hp, player_.currentHp + (max_hp - player_.maxHp));
+            player_.currentHp = static_cast<uint16_t>(std::min<int>(max_hp, player_.currentHp + (max_hp - player_.maxHp)));
         }
         player_.maxHp = max_hp;
     }
@@ -601,7 +601,7 @@ namespace {
 }
 
 void PokemonBattle::Throw(BallKind ball) {
-    if (end_ != End::None || kind_ != Kind::Wild || must_switch_) return;
+    if (end_ != End::None || kind_ != Kind::Wild || must_switch_ || Locked()) return;
     const size_t index = static_cast<size_t>(ball);
     if (index >= 4 || snap_.state.bagCounts[index] == 0) return;
     const bool caught = game_.attemptBattleCatch(opponent_, ball);
@@ -636,8 +636,20 @@ void PokemonBattle::Throw(BallKind ball) {
     }
 }
 
+void PokemonBattle::Forfeit() {
+    if (end_ != End::None || kind_ == Kind::Wild || must_switch_ || Locked()) return;
+    SavePlayer();
+    if (kind_ == Kind::Trainer) { // the trainer leaves: a loss, nothing gained or lost
+        FinishTrainer(false, false);
+        if (end_ == End::Lost) result_ = "Bạn đã bỏ cuộc. " + TrainerName() + " rời đi.";
+        return;
+    }
+    Refresh();
+    Finish(End::Passed, "Bạn đã bỏ cuộc. Có thể thách đấu " + TrainerName() + " lại bất cứ lúc nào.");
+}
+
 void PokemonBattle::Run() {
-    if (end_ != End::None || kind_ != Kind::Wild || must_switch_) return;
+    if (end_ != End::None || kind_ != Kind::Wild || must_switch_ || Locked()) return;
     const bool escaped = game_.attemptRunFromBattle(player_, opponent_, run_attempts_);
     if (run_attempts_ < 255) ++run_attempts_;
     if (escaped) {
@@ -658,6 +670,7 @@ void PokemonBattle::Run() {
 bool PokemonBattle::Switch(int slot) {
     if (end_ != End::None || slot == slot_ || !HasHp(slot)) return false;
     const bool forced = must_switch_;
+    if (!forced && Locked()) return false;
     SavePlayer();
     if (!SetupPlayer(slot, true)) {
         Finish(End::Error, "Không lưu được. Kiểm tra thẻ nhớ.");
@@ -687,7 +700,7 @@ void PokemonBattle::OpponentTurnAfter(const std::string& line) {
 }
 
 bool PokemonBattle::UseMedicine(uint8_t item_id, int target) {
-    if (end_ != End::None || must_switch_ || slot_ < 0 || target < 0 || target >= snap_.partyCount) return false;
+    if (end_ != End::None || must_switch_ || Locked() || slot_ < 0 || target < 0 || target >= snap_.partyCount) return false;
     SavePlayer();
     const bool active = target == slot_;
     const PokemonRecord who = snap_.party[target];
@@ -713,7 +726,7 @@ bool PokemonBattle::UseMedicine(uint8_t item_id, int target) {
 }
 
 bool PokemonBattle::UseBoost(uint8_t item_id) {
-    if (end_ != End::None || must_switch_ || !battleBoostItemWouldApply(player_, item_id)) return false;
+    if (end_ != End::None || must_switch_ || Locked() || !battleBoostItemWouldApply(player_, item_id)) return false;
     if (game_.consumeBagItem(item_id) != ServiceStatus::Ok) return false;
     applyBattleBoostItem(player_, item_id);
     Refresh();
