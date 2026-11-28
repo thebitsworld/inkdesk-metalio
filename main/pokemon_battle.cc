@@ -342,7 +342,9 @@ void PokemonBattle::SavePlayer() {
 std::string PokemonBattle::Action(const BattleCombatant& a, const BattleCombatant& d, const BattleActionResult& r) const {
     if (!r.acted) return {};
     const std::string an = SpeciesName(a.speciesId), dn = SpeciesName(d.speciesId);
-    uint8_t move_id = r.redirectedMoveId ? r.redirectedMoveId : (r.moveSlot < BATTLE_MOVE_SLOTS ? a.moves[r.moveSlot].moveId : 0);
+    // A slot past the four is Struggle.
+    uint8_t move_id = r.redirectedMoveId ? r.redirectedMoveId
+                                         : (r.moveSlot < BATTLE_MOVE_SLOTS ? a.moves[r.moveSlot].moveId : STRUGGLE_MOVE_ID);
     const MoveData* move = moveData(move_id);
     const std::string mn = move ? move->name : "đòn đánh";
     std::string s;
@@ -392,6 +394,33 @@ std::string PokemonBattle::Action(const BattleCombatant& a, const BattleCombatan
 std::string PokemonBattle::Turn(const BattleTurnResult& r) const {
     const std::string p = Action(player_, opponent_, r.player), o = Action(opponent_, player_, r.opponent);
     return p.empty() ? o : (o.empty() ? p : p + "\n" + o);
+}
+
+bool PokemonBattle::MoveUsable(int slot) const {
+    if (slot < 0 || slot >= static_cast<int>(BATTLE_MOVE_SLOTS)) return false;
+    const BattleMoveSlot& m = player_.moves[slot];
+    if (m.moveId == 0 || m.currentPp == 0) return false;
+    return !(player_.disableTurnsRemaining > 0 && player_.disabledMoveSlot == slot);
+}
+
+int PokemonBattle::ForcedSlot() {
+    if (player_.mustRecharge) return BATTLE_MOVE_SLOTS; // the turn is spent recharging
+    // Mid-charge (Fly, Dig...), mid-trap (Wrap...), or bracing for Bide: the same move again.
+    const uint8_t continuing = player_.bideTurnsRemaining > 0 ? BIDE_MOVE_ID : player_.forcedMoveId;
+    if (continuing != 0) {
+        for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+            if (player_.moves[i].moveId == continuing) return static_cast<int>(i);
+        }
+        // Not among its moves (should not happen): drop the forced state rather than lock the battle.
+        player_.forcedMoveId = 0;
+        player_.forcedTurnsRemaining = 0;
+        player_.invulnerable = false;
+        player_.bideTurnsRemaining = 0;
+    }
+    for (int i = 0; i < static_cast<int>(BATTLE_MOVE_SLOTS); ++i) {
+        if (MoveUsable(i)) return -1;
+    }
+    return BATTLE_MOVE_SLOTS; // nothing usable: Struggle
 }
 
 void PokemonBattle::Fight(int slot) {

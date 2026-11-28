@@ -72,6 +72,7 @@ private:
         Hub,                             // the main screen
         Party, Summary, Box,             // Pokémon
         Moveset, MovePick,               // a Pokémon's four moves: relearn or forget
+        ReleaseAsk, EvolveAsk,           // confirming a release or an evolution from the summary
         Dex, DexDetail,
         Bag, ItemTarget, ItemSlot,
         Gyms, GymAsk,
@@ -106,7 +107,6 @@ private:
     void ShowMovePick();
     std::vector<uint8_t> Learnable(const pokemon::PokemonRecord& r) const;
     void ShowHof();
-    bool MovesHavePp() const;
 
     // ---- Actions ----
     bool Refresh();

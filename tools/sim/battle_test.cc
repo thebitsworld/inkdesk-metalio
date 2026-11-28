@@ -163,6 +163,32 @@ int main(int argc, char** argv) {
         CHECK(won >= 1);
     }
 
+    // 7. Every move out of PP: a 0-PP slot does nothing, only the Struggle sentinel (what ForcedSlot
+    //    returns then) attacks. This is why FIGHT must not pass the 0-PP slot.
+    {
+        auto make = [](uint16_t species, uint8_t level) {
+            BattleCombatant c{};
+            c.speciesId = species;
+            c.level = level;
+            const BaseStats* bs = baseStatsFor(species);
+            c.maxHp = c.currentHp = battleMaxHp(bs->hp, level);
+            std::array<uint8_t, BATTLE_MOVE_SLOTS> ids{}, pp{};
+            defaultMovesetForLevel(species, level, ids, pp);
+            for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) c.moves[i] = BattleMoveSlot{ids[i], pp[i]};
+            return c;
+        };
+        BattleCombatant p = make(4, 30), o = make(19, 30);
+        for (auto& m : p.moves) m.currentPp = 0;
+        const uint16_t before = o.currentHp;
+        BattleTurnResult stuck = Game().resolveBattleTurn(p, o, 0, true);
+        std::printf("0-PP slot: event=%d, opponent hp %u -> %u\n", (int)stuck.player.event, before, o.currentHp);
+        CHECK(stuck.player.event == BattleLogEvent::MoveHadNoPp);
+        CHECK(o.currentHp == before);
+        BattleTurnResult struggle = Game().resolveBattleTurn(p, o, BATTLE_MOVE_SLOTS, true);
+        std::printf("struggle: event=%d, opponent hp %u -> %u\n", (int)struggle.player.event, before, o.currentHp);
+        CHECK(struggle.player.event != BattleLogEvent::MoveHadNoPp);
+    }
+
     std::printf("pokemon_battle host test OK\n");
     return 0;
 }

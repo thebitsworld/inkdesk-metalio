@@ -50,7 +50,15 @@ public:
     /** Opponent Pokémon this trainer has left, counting the one out (0 for wild). */
     int OpponentsLeft() const;
 
-    /** Use move slot `slot` of the player's Pokémon. */
+    /**
+     * The move the player's Pokémon must use this turn, with no choice to make (as the game does):
+     * BATTLE_MOVE_SLOTS while it recharges or when no move can be used (Struggle), the slot of a move
+     * it is in the middle of (Fly, Dig, Bide, Wrap...). -1: the player picks a move.
+     */
+    int ForcedSlot();
+    /** A move the player may pick: learned, with PP, not disabled. */
+    bool MoveUsable(int slot) const;
+    /** Use move slot `slot` of the player's Pokémon (BATTLE_MOVE_SLOTS: Struggle or a recharge turn). */
     void Fight(int slot);
     // The turn the last Fight resolved, with both fighters as they were right after it (before a fainted
     // opponent is replaced by the next one): for its move effects.

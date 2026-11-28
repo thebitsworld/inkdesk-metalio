@@ -174,6 +174,8 @@ void PokemonApp::Redraw() {
     case Screen::Nick: view_.ShowNickAsk(species_, gender_); break;
     case Screen::Party: ShowParty(); break;
     case Screen::Summary: ShowSummary(); break;
+    case Screen::ReleaseAsk:
+    case Screen::EvolveAsk: ShowSummary(); break;
     case Screen::Moveset: ShowMoveset(); break;
     case Screen::MovePick: ShowMovePick(); break;
     case Screen::Box: ShowBox(); break;
@@ -229,7 +231,8 @@ void PokemonApp::ShowNotice() {
     std::string text;
     for (uint8_t id = 1; id <= snap_.state.receivedItems.size(); ++id) {
         const int n = snap_.state.receivedItems[id - 1];
-        if (n > 0) text += ItemLabel(id) + " ×" + std::to_string(n) + "\n";
+        // One run of text: many kinds of items still fit the message's lines.
+        if (n > 0) text += (text.empty() ? "" : ", ") + ItemLabel(id) + " ×" + std::to_string(n);
     }
     screen_ = Screen::Message;
     message_next_ = Screen::Hub;
@@ -569,7 +572,7 @@ PokemonView::Battle PokemonApp::BattleScreen() const {
             if (!d) continue;
             bt.push_back({d->name, std::string(PokemonView::TypeName(d->type)) + " · PP " + std::to_string(m.currentPp) + "/" +
                                        std::to_string(maxPpFor(d->pp, battle_->player().ppUp[i])),
-                          m.currentPp > 0 || !MovesHavePp()});
+                          battle_->MoveUsable(static_cast<int>(i))});
         }
         b.back_button = true;
     } else if (bmenu_ == BattleMenu::Balls) {
@@ -682,10 +685,37 @@ void PokemonApp::BattleTouch(const PokemonView::Hit& hit) {
     case BattleMenu::Main: {
         // Buttons: Fight, [Balls], Bag, Switch, [Run]
         int i = hit.index;
-        if (i == 0) { bmenu_ = BattleMenu::Moves; ShowBattle(); return; }
+        if (i == 0) {
+            // Recharging, in the middle of a move, or nothing usable (Struggle): no choice to make.
+            const int forced = b.ForcedSlot();
+            if (forced >= 0) {
+                b.Fight(forced);
+                PlayEffects();
+                AfterBattleAction();
+                return;
+            }
+            bmenu_ = BattleMenu::Moves;
+            ShowBattle();
+            return;
+        }
         --i;
         if (wild) {
-            if (i == 0) { bmenu_ = BattleMenu::Balls; ShowBattle(); return; }
+            if (i == 0) {
+                const PokemonSnapshot& sn = b.snapshot();
+                bool any = false;
+                for (int k = 0; k < 4; ++k) any = any || sn.state.bagCounts[k] > 0;
+                if (!any) {
+                    view_.ShowError("Bạn không còn bóng nào.");
+                    return;
+                }
+                if (catchBlockedByFullBox(sn.partyCount, sn.ownedCount)) { // the ball would be thrown for nothing
+                    view_.ShowError("Đội hình và Hộp PC đều đầy. Hãy thả bớt Pokémon.");
+                    return;
+                }
+                bmenu_ = BattleMenu::Balls;
+                ShowBattle();
+                return;
+            }
             --i;
         }
         if (i == 0) { // bag
@@ -719,7 +749,7 @@ void PokemonApp::BattleTouch(const PokemonView::Hit& hit) {
         for (size_t slot = 0; slot < BATTLE_MOVE_SLOTS; ++slot) {
             if (!moveData(b.player().moves[slot].moveId)) continue;
             if (n++ != hit.index) continue;
-            if (b.player().moves[slot].currentPp == 0 && MovesHavePp()) return;
+            if (!b.MoveUsable(static_cast<int>(slot))) return; // no PP, or disabled
             bmenu_ = BattleMenu::Main;
             b.Fight(static_cast<int>(slot));
             PlayEffects();
@@ -843,12 +873,15 @@ void PokemonApp::SummaryButton(int index) {
         if (st == ServiceStatus::Ok) { page_ = 0; ShowBox(); }
         else view_.ShowError(st == ServiceStatus::PartyFull ? "Đội hình đã đầy (6 Pokémon)." : "Không đưa vào được.");
     } else if (label == "Thả đi") {
-        const ServiceStatus st = g.releasePokemon(picked_.recordId);
-        if (st == ServiceStatus::Ok) { page_ = 0; ShowBox(); }
-        else view_.ShowError("Không thả được Pokémon này.");
+        screen_ = Screen::ReleaseAsk;
+        view_.ShowPrompt("Thả đi", picked_.speciesId, "Thả " + NameOf(picked_) + "?",
+                         "Pokémon được thả sẽ không quay lại. Pokédex vẫn giữ ghi nhận.", {"Giữ lại", "Thả đi"});
     } else if (label == "Tiến hóa") {
-        if (g.evolveNow(picked_.recordId) == ServiceStatus::Ok) ShowParty();
-        else view_.ShowError("Chưa thể tiến hóa.");
+        const EvolutionRule* rule = levelEvolutionAvailable(picked_);
+        screen_ = Screen::EvolveAsk;
+        view_.ShowPrompt("Tiến hóa", picked_.speciesId, NameOf(picked_) + " có thể tiến hóa",
+                         rule ? "Cho tiến hóa thành " + PokemonBattle::SpeciesName(rule->targetSpeciesId) + "?" : "Cho tiến hóa chứ?",
+                         {"Tiến hóa", "Để sau"});
     } else if (label == "Chiêu") {
         ShowMoveset();
     } else if (label == "Đổi tên") {
@@ -932,6 +965,8 @@ void PokemonApp::Back() {
         else ShowParty();
         break;
     case Screen::DexDetail: ShowDex(); break;
+    case Screen::ReleaseAsk:
+    case Screen::EvolveAsk: ShowSummary(); break;
     case Screen::Moveset: ShowSummary(); break;
     case Screen::MovePick: ShowMoveset(); break;
     case Screen::ItemTarget: ShowBag(); break;
@@ -1070,6 +1105,34 @@ void PokemonApp::Touch(int x, int y, Gesture g) {
         return;
     case Screen::Summary:
         if (hit.kind == PokemonView::Kind::kOption) SummaryButton(hit.index);
+        return;
+    case Screen::ReleaseAsk:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 1) {
+            if (Game().releasePokemon(picked_.recordId) == ServiceStatus::Ok) {
+                page_ = 0;
+                ShowBox();
+            } else {
+                ShowSummary();
+                view_.ShowError("Không thả được Pokémon này.");
+            }
+        } else {
+            ShowSummary();
+        }
+        return;
+    case Screen::EvolveAsk:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 0) {
+            if (Game().evolveNow(picked_.recordId) == ServiceStatus::Ok) {
+                Game().readRecord(picked_.recordId, picked_);
+                ShowSummary();
+            } else {
+                ShowSummary();
+                view_.ShowError("Chưa thể tiến hóa.");
+            }
+        } else {
+            ShowSummary();
+        }
         return;
     case Screen::Moveset:
         if (hit.kind == PokemonView::Kind::kRow && hit.index >= 0 && hit.index < static_cast<int>(BATTLE_MOVE_SLOTS)) {
@@ -1284,15 +1347,6 @@ void PokemonApp::Touch(int x, int y, Gesture g) {
 }
 
 // ---- Trainer card, Hall of Fame, resetting the save ---------------------------------------
-
-bool PokemonApp::MovesHavePp() const {
-    if (!battle_) return true;
-    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
-        const BattleMoveSlot& m = battle_->player().moves[i];
-        if (m.moveId != 0 && m.currentPp > 0) return true;
-    }
-    return false;
-}
 
 void PokemonApp::ShowCard() {
     if (!Refresh() || snap_.partyCount == 0) {
