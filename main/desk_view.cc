@@ -84,7 +84,8 @@ void Gauge(const Rect& r, int percent, const std::string& label, const std::stri
 
 // ---- Shared parts --------------------------------------------------------------
 
-int DeskView::DrawClockBlock(int x, int y, bool big) {
+int DeskView::DrawClockBlock(int x, int y, int w, bool big) {
+    const int mid = x + w / 2; // everything centred in [x, x + w)
     const bool timed = MetalioRtc_TimeValid();
     const struct tm t = LocalNow();
     char clock[8] = "--:--";
@@ -92,19 +93,19 @@ int DeskView::DrawClockBlock(int x, int y, bool big) {
     const int digit_h = Ascender(UiSize::kClock) * 7 / 10;
     const int base = y + digit_h + 8;
     const int cw = Width(UiSize::kClock, clock);
-    clock_area_ = {x - 4, y, cw + 16, digit_h + 32};
-    Text(UiSize::kClock, clock, x - 6, base);
+    clock_area_ = {mid - cw / 2 - 12, y, cw + 24, digit_h + 32};
+    Text(UiSize::kClock, clock, mid - cw / 2, base);
     int cy = base + 4;
     if (!timed) {
         cy += 52;
-        Text(UiSize::kBody, "Chưa có giờ: Cài đặt › Ngày giờ, hoặc nối Wi-Fi", x, cy, kInk2);
+        TextCenter(UiSize::kBody, "Chưa có giờ: Cài đặt › Ngày giờ, hoặc nối Wi-Fi", mid, cy, kInk2, kWhite, w);
         return cy + 20;
     }
     const int day = t.tm_mday, month = t.tm_mon + 1, year = t.tm_year + 1900;
     char line[96];
     snprintf(line, sizeof(line), "%s, %d tháng %d năm %d", desk::weekdayName(t.tm_wday), day, month, year);
     cy += big ? 56 : 50;
-    Text(UiSize::kLarge, line, x, cy);
+    TextCenter(UiSize::kLarge, line, mid, cy, kBlack, kWhite, w);
     const desk::LunarDate l = desk::solarToLunar(day, month, year);
     char year_cc[32], month_cc[32], day_cc[32];
     desk::canChiOfYear(l.year, year_cc, sizeof(year_cc));
@@ -112,15 +113,16 @@ int DeskView::DrawClockBlock(int x, int y, bool big) {
     desk::canChiOfDay(desk::julianDay(day, month, year), day_cc, sizeof(day_cc));
     snprintf(line, sizeof(line), "%d tháng %d%s âm lịch · năm %s", l.day, l.month, l.leap ? " nhuận" : "", year_cc);
     cy += 46;
-    Text(UiSize::kBody, line, x, cy);
+    TextCenter(UiSize::kBody, line, mid, cy, kBlack, kWhite, w);
     snprintf(line, sizeof(line), "ngày %s · tháng %s", day_cc, month_cc);
     cy += 38;
-    Text(UiSize::kSmall, line, x, cy, kInk2);
+    TextCenter(UiSize::kSmall, line, mid, cy, kInk2, kWhite, w);
     const desk::CalendarEvent e = desk::nextCalendarEvent(day, month, year);
     if (e.found) {
         const std::string pill =
             (e.daysUntil == 0 ? std::string("Hôm nay") : "Còn " + std::to_string(e.daysUntil) + " ngày") + " · " + EventName(e);
-        const Rect r{x, cy + 18, std::min(Width(UiSize::kSmall, pill) + 36, 560), 48};
+        const int pw = std::min(Width(UiSize::kSmall, pill) + 36, w);
+        const Rect r{mid - pw / 2, cy + 18, pw, 48};
         RoundFill(r, 24, kBlack);
         TextMiddle(UiSize::kSmall, pill, r, true, kWhite, kBlack);
         cy = r.Bottom();
@@ -280,7 +282,7 @@ static void DeskStatus(int width) {
 
 void DeskView::DrawMain(const Data& d) {
     DeskStatus(W());
-    int y = DrawClockBlock(kPad, 56, true) + 24;
+    int y = DrawClockBlock(kPad, 56, W() - 2 * kPad, true) + 24;
     DrawWeatherCard({kPad, y, W() - 2 * kPad, 290}, false);
     y += 290 + 24;
     DrawBookAndTasks({kPad, y, W() - 2 * kPad, 150}, d);
@@ -293,7 +295,7 @@ void DeskView::DrawMain(const Data& d) {
 void DeskView::DrawLandscape(const Data& d) {
     constexpr int kSplit = 600;
     DeskStatus(W());
-    const int bottom = DrawClockBlock(kPad, 50, true);
+    const int bottom = DrawClockBlock(kPad, 50, kSplit - kPad - 30, true);
     Fill({kSplit, 56, 2, H() - 90}, kBlack);
     if (!d.book_title.empty() && bottom < H() - 100) {
         HLine(kPad, H() - 104, kSplit - kPad - 30, 1, kRule);

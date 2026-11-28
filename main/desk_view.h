@@ -50,7 +50,7 @@ private:
     void DrawPc();
     void DrawPomodoro();
     void DrawFooter();
-    int DrawClockBlock(int x, int y, bool big); // returns the bottom
+    int DrawClockBlock(int x, int y, int w, bool big); // centred in w; returns the bottom
     void DrawWeatherCard(const ui::Rect& r, bool compact);
     void DrawPcStrip(int x, int y, int w);
     void DrawBookAndTasks(const ui::Rect& r, const Data& d);

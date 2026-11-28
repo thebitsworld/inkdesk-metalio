@@ -2055,10 +2055,19 @@ private:
         if (choice == 1) return 0;
         int gx = 0, gy = 0, gz = 0;
         const bool known = MetalioAccel_GetAppGravity(&gx, &gy, &gz);
-        int rotation = 0;
-        if (choice == 2) rotation = known && gx < 0 ? 3 : 1;
-        else if (known && std::abs(gz) < 700 && std::abs(gx) > 2 * std::abs(gy)) rotation = gx > 0 ? 1 : 3;
-        ESP_LOGI(TAG, "desk: gravity %d,%d,%d (%s) -> rotation %d", gx, gy, gz, known ? "fresh" : "none", rotation);
+        int rotation = desk_.Rotation(); // flat or unclear: as it is
+        if (choice == 2) {
+            rotation = known && gx < 0 ? 3 : 1;
+        } else if (known) {
+            // x runs along the short side: about ±650 mg on its side, a few
+            // tens upright or flat (log of 28 November 2026).
+            const int ax = std::abs(gx), ay = std::abs(gy);
+            if (ax > 400 && ax * 2 > ay * 3) rotation = gx > 0 ? 1 : 3;
+            else if (ay > 400 && ay * 2 > ax * 3) rotation = 0;
+        }
+        if (rotation != desk_.Rotation() || !known) {
+            ESP_LOGI(TAG, "desk: gravity %d,%d,%d (%s) -> rotation %d", gx, gy, gz, known ? "fresh" : "none", rotation);
+        }
         return rotation;
     }
 
@@ -2147,6 +2156,17 @@ private:
             if (mode_ == Mode::Desk) desk_.Show(DeskData(), desk_.Rotation());
         }
         if (mode_ != Mode::Desk) return;
+        // Turned on its side (or back): redraw the other way, after the
+        // reading held for two checks (a hand moving it is not a turn).
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - desk_turn_check_ >= 1000 * 1000) {
+            desk_turn_check_ = now_us;
+            const int r = DeskRotation();
+            if (r != desk_.Rotation() && r == desk_turn_seen_) {
+                desk_.Show(DeskData(), r);
+            }
+            desk_turn_seen_ = r;
+        }
         const int64_t minute = time(nullptr) / 60;
         if (minute == desk_minute_) return;
         desk_minute_ = minute;
@@ -2253,6 +2273,8 @@ private:
     QuickPanel quick_;
     DeskView desk_;
     int64_t desk_minute_ = -1;      // the minute Desk shows
+    int64_t desk_turn_check_ = 0;   // esp_timer time of the last orientation check
+    int desk_turn_seen_ = 0;        // the orientation that check saw
     int64_t desk_pc_at_ = 0;        // esp_timer time of the last PC poll
     int64_t desk_failed_at_ = 0;    // of the last failed fetch (tried again after 5 minutes)
     std::string desk_note_;         // a line on Desk (an error)
