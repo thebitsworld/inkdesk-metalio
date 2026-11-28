@@ -60,6 +60,7 @@
 #include "quick_panel.h"
 #include "safe_file.h"
 #include "updater.h"
+#include "logbook.h"
 #include "desk_service.h"
 #include "desk_view.h"
 #include "key_map.h"
@@ -2385,7 +2386,8 @@ private:
         panel_.Show("Cập nhật phần mềm", update_status_,
                     {{"Đang chạy", updater::RunningVersion() + " · " + updater::BuildDate()},
                      {"inkdesk-update.bin trên thẻ", file},
-                     {"Địa chỉ tải", url.empty() ? std::string("(chạm để nhập)") : url}},
+                     {"Địa chỉ tải", url.empty() ? std::string("(chạm để nhập)") : url},
+                     {"Lưu nhật ký vào thẻ", "chạm để lưu (gửi cho người sửa lỗi)"}},
                     "Chép inkdesk.bin vào gốc thẻ nhớ với tên inkdesk-update.bin (qua USB hoặc Gửi sách), "
                     "hoặc nhập địa chỉ tải. Bản mới chỉ được giữ khi máy khởi động lên và chạy 15 giây; nếu không, "
                     "máy tự quay về bản đang chạy. Cần pin từ 30% hoặc cắm sạc.",
@@ -2398,6 +2400,12 @@ private:
             return;
         }
         if (g != Gesture::kTap) return;
+        if (panel_.HitRow(p.start_x, p.start_y) == 3) {
+            const std::string name = logbook::SaveToCard();
+            update_status_ = name.empty() ? "Không lưu được nhật ký (thẻ nhớ?)." : "Đã lưu " + name + " ở gốc thẻ nhớ.";
+            ShowUpdate();
+            return;
+        }
         if (panel_.HitRow(p.start_x, p.start_y) == 2) {
             StartTyping(Typing::UpdateUrl, "Địa chỉ tải firmware", "http(s)://…/inkdesk.bin", updater::Url(), "Lưu ›", true);
             return;
@@ -2639,6 +2647,7 @@ private:
 } // namespace
 
 extern "C" void app_main(void) {
+    logbook::Start(); // the recent log kept for "Lưu nhật ký"
     ESP_LOGI(TAG, "inkdesk starting");
     setenv("TZ", "ICT-7", 1); // Vietnam (GMT+7, no daylight saving); the RTC holds UTC
     tzset();
