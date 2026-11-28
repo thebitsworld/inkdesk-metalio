@@ -169,7 +169,10 @@ bool Bq27220Gauge::GetBatteryLevel(int& level, bool& charging, bool& discharging
         return false;
     }
     const int64_t now = esp_timer_get_time();
-    if (last_sample_us_ != 0 && now - last_sample_us_ > 2 * kSamplePeriodUs) {
+    // inkdesk: the battery monitor reads every 3 s (metalio_battery_start), so
+    // a 2 s gap restarted the 30 s full check at every read and full was never
+    // confirmed; only a real pause (standby) restarts it now.
+    if (last_sample_us_ != 0 && now - last_sample_us_ > 10 * kSamplePeriodUs) {
         full_above_since_us_ = 0;
     }
     last_sample_us_ = now;
