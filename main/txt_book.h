@@ -95,6 +95,20 @@ const char* BookCacheDir();
 /** True for "*.epub" (any case); TxtBook::Open converts those to text. */
 bool IsEpubPath(const std::string& path);
 
+/**
+ * How far a book has been read, in per mille, saved with its position: -1
+ * never opened, 1 opened, 1000 finished (or marked as read). Read without
+ * opening the book (the library).
+ */
+int BookProgress(const std::string& path);
+/** Mark as read (1000), or forget the progress and the position (-1). */
+void SetBookProgress(const std::string& path, int permille);
+/** Delete the book's converted text, index and pictures (made again when it opens); returns the files removed. */
+int ClearBookCache(const std::string& path);
+/** The chapter where the last book was left (the "Đọc tiếp" card). */
+void SaveLastChapter(const std::string& chapter);
+std::string LoadLastChapter();
+
 /** Remember / recall the last opened book (empty when none). */
 void SaveLastBookPath(const std::string& path);
 std::string LoadLastBookPath();

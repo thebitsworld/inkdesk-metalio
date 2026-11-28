@@ -1,0 +1,45 @@
+#include "explore_view.h"
+
+using namespace ui;
+
+void ExploreView::Show(const std::string& sync_note, const std::string& stats_note) {
+    struct Row {
+        Item item;
+        Icon icon;
+        const char* title;
+        std::string note;
+    };
+    const Row rows[] = {
+        {Item::kOpds, Icon::kGlobe, "Thư viện mạng", "Gutenberg và thư viện OPDS bạn thêm"},
+        {Item::kSend, Icon::kSend, "Gửi sách qua Wi-Fi", "Mở trang web của máy trên điện thoại"},
+        {Item::kUsb, Icon::kUsb, "Chép sách qua USB", "Thẻ nhớ thành ổ đĩa trên máy tính"},
+        {Item::kSync, Icon::kSync, "Đồng bộ KOReader", sync_note},
+        {Item::kStats, Icon::kStats, "Thống kê đọc", stats_note},
+        {Item::kDesk, Icon::kCalendar, "Desk", "Đồng hồ, lịch âm, thời tiết, máy tính"},
+    };
+    metalio_panel_clear();
+    StatusBar();
+    int y = Header("Khám phá", false) + 8;
+    rows_.clear();
+    constexpr int kRowH = 128;
+    for (const Row& r : rows) {
+        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        DrawIcon(r.icon, box.x + 4, box.CenterY() - 24, 48);
+        const int x = box.x + 80, w = box.Right() - 40 - x;
+        Text(UiSize::kLargeBold, r.title, x, box.y + 56, kBlack, kWhite, w);
+        if (!r.note.empty()) Text(UiSize::kSmall, r.note, x, box.y + 96, kInk2, kWhite, w);
+        DrawIcon(Icon::kNext, box.Right() - 30, box.CenterY() - 15, 30, kInk2);
+        HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+        rows_.push_back({box, r.item});
+        y += kRowH;
+    }
+    TabBar(Tab::kExplore);
+    metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+ExploreView::Item ExploreView::Hit(int x, int y) const {
+    for (const auto& [r, item] : rows_) {
+        if (r.Hit(x, y)) return item;
+    }
+    return Item::kNone;
+}

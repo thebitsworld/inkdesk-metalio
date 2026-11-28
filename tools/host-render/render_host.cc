@@ -37,6 +37,13 @@
 #include "panel_view.h"
 #include "md5.h"
 #include "net_util.h"
+#include "ui.h"
+#include "gesture.h"
+#include "explore_view.h"
+#include "quick_panel.h"
+#include "home_view.h"
+#include "OpenMeteo.h"
+#include <sys/stat.h>
 
 static uint8_t g_fb[1216][684];
 
@@ -97,6 +104,53 @@ static std::string NoteTest(const std::string& quote, const char* keys, const st
   WritePgm(out + "/page-note.pgm");
   return editor.Text();
 }
+
+// "uikit": every part of the interface kit on one screen, to look at.
+static void UiKitGallery() {
+  using namespace ui;
+  metalio_panel_clear();
+  SetWifiState("Wi-Fi");
+  StatusBar();
+  int y = Header("Bộ giao diện", true, "A+");
+  static const Icon kIcons[] = {Icon::kToday, Icon::kLibrary, Icon::kExplore, Icon::kSettings, Icon::kStats, Icon::kSearch,
+                                Icon::kBack, Icon::kNext, Icon::kWifi, Icon::kSync, Icon::kUsb, Icon::kSleep, Icon::kRead,
+                                Icon::kCheck, Icon::kTrash, Icon::kRefresh, Icon::kInfo, Icon::kLight, Icon::kVolume,
+                                Icon::kVolumeOff, Icon::kPlay, Icon::kPause, Icon::kSkip, Icon::kStop, Icon::kCalendar,
+                                Icon::kComputer, Icon::kTimer, Icon::kSun, Icon::kPartly, Icon::kCloud, Icon::kRain,
+                                Icon::kStorm, Icon::kSnow, Icon::kFog, Icon::kGlobe, Icon::kSend, Icon::kBookmark};
+  int i = 0;
+  for (Icon ic : kIcons) {
+    DrawIcon(ic, kPad + (i % 10) * 62, y + 16 + (i / 10) * 62, 44);
+    ++i;
+  }
+  y += 16 + 4 * 62 + 8;
+  y = Section("ĐIỀU KHIỂN", y);
+  Toggle(kPad, y + 16, true);
+  Toggle(kPad + 100, y + 16, false);
+  Stepper({kPad + 220, y + 6, 300, 60}, "30 phút");
+  y += 80;
+  Segmented({kPad, y, kW - 2 * kPad, 60}, {"Đều hai bên", "Trái", "Giữa"}, 0);
+  y += 76;
+  int x = kPad;
+  for (const char* c : {"Tất cả 24", "Đang đọc 5", "Chưa đọc"}) x = Chip(x, y, c, x == kPad).Right() + 12;
+  y += 70;
+  ProgressBar({kPad, y, 280, 12}, 420);
+  ProgressBar({kPad + 320, y - 6, 280, 26}, 550, true);
+  y += 40;
+  ValueRow(y, 90, "Chân trang", "góc dưới bên trái", "% sách");
+  y += 100;
+  Text(UiSize::kCaption, "Chữ chú thích 10", kPad, y);
+  Text(UiSize::kSmall, "Chữ nhỏ 12", kPad + 220, y);
+  Text(UiSize::kBodyBold, "Đậm 14", kPad + 420, y);
+  y += 60;
+  Text(UiSize::kDigits, "08:42 24°", kPad, y + 50);
+  RoundFrame({kPad + 380, y - 10, 260, 90}, 18, 3, kBlack);
+  TextMiddle(UiSize::kLargeBold, "Thẻ bo", {kPad + 380, y - 10, 260, 90}, true);
+  PageFooter(1, 4, true);
+  TabBar(Tab::kLibrary);
+}
+
+static SettingsView settings_view; // kept between steps (its level and page)
 
 // --reader: ReaderView as on the device (menu, layout settings, jumps).
 static int ReaderTest(const TxtBook& book, const char* steps, const std::string& out) {
@@ -200,10 +254,19 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
                 "country gentleman, and Fitzwilliam Darcy, a rich aristocratic landowner. They must overcome the "
                 "titular sins of pride and prejudice in order to fall in love and marry.",
                 {"Đọc ngay", "Tải lại"});
-    } else if (step == "library") {
-      LibraryView library;
+    } else if (step == "library" || step == "libhold" || step == "liblist") {
+      // The first book of <outdir>/sd as the last one read.
+      static LibraryView library;
       library.Scan(true);
+      if (const std::string* first = library.Hit(-1, -1); first == nullptr) {
+        library.Show(); // places the cells
+      }
+      const std::string* book = library.LastBook().empty() ? library.Hit(ui::kPad + 10, 300) : &library.LastBook();
+      if (book) library.SetLastBook(*book, "Chương 3: Sức mạnh của thói quen nhỏ");
+      library.SetTodayLine("Hôm nay 25/30 phút · chuỗi 6 ngày");
+      if (step == "liblist") Settings::Get().Cycle(Setting::kLibraryView);
       library.Show();
+      if (step == "libhold" && book) library.ShowHold(*book, true);
     } else if (step == "stats") {
       ReadingStats stats;
       stats.Load();
@@ -213,8 +276,62 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       ClockView clock;
       clock.Open();
     } else if (step == "settings") {
-      SettingsView view;
-      view.Show();
+      settings_view.SetStatus({"Nha Minh 5G", "mickbo", "Gutenberg", "08:42 28/11", "Khi đang sạc"});
+      settings_view.ShowTop();
+    } else if (sscanf(step.c_str(), "stap %d,%d", &x, &y) == 2) { // a tap on the settings
+      const SettingsView::Event e = settings_view.Touch(x, y, Gesture::kTap);
+      fprintf(stderr, "SETTINGS tap %d,%d: event %d, changed %d\n", x, y, static_cast<int>(e),
+              static_cast<int>(settings_view.Changed()));
+    } else if (step == "sswipe") {
+      settings_view.Touch(400, 600, Gesture::kSwipeLeft);
+    } else if (step == "sback") {
+      settings_view.Back();
+    } else if (step == "explore") {
+      ExploreView view;
+      view.Show("Đã đăng nhập: mickbo", "Hôm nay 25 phút · chuỗi 6 ngày");
+    } else if (step == "quick" || step == "quickoff") {
+      reader.Show(METALIO_REFRESH_GRAY); // the page under the panel
+      QuickPanel panel;
+      QuickPanel::State s;
+      s.light_on = step == "quick";
+      s.level = 55;
+      s.warmth = 70;
+      s.wifi_on = step == "quick";
+      s.wifi_note = "Nha Minh 5G · 192.168.1.23";
+      panel.Show(s);
+    } else if (step == "home" || step == "homeempty") {
+      HomeView view;
+      HomeView::Data d;
+      if (step == "home") {
+        d.weather_valid = true;
+        const char* json = R"({"current":{"time":"2026-11-28T08:00","temperature_2m":23.6,"weather_code":2,"is_day":1},)"
+                           R"("hourly":{"time":["2026-11-28T08:00"],"weather_code":[2],"temperature_2m":[23.6]},)"
+                           R"("daily":{"temperature_2m_max":[26.2],"temperature_2m_min":[19.1]}})";
+        desk::parseForecast(json, strlen(json), 0, d.weather);
+        d.place = "Hà Nội";
+        d.book_title = "Atomic Habits – Thay đổi tí hon, hiệu quả bất ngờ";
+        d.book_path = "x";
+        d.chapter = "Chương 3: Hệ thống quan trọng hơn mục tiêu";
+        d.progress = 420;
+        d.today_sec = 25 * 60;
+        d.goal_sec = 30 * 60;
+        d.streak = 6;
+        const uint32_t week[7] = {1200, 2250, 1650, 3000, 600, 1950, 1500};
+        std::copy(week, week + 7, d.week_sec);
+        mkdir((out + "/notes").c_str(), 0775);
+        FILE* f = fopen((out + "/notes/Việc cần làm.md").c_str(), "w");
+        fputs("# Việc cần làm\n- [x] Gửi báo cáo tuần\n- [ ] Họp 14:00\n- [x] Đi chợ\n- [ ] Đọc 30 phút\n- [ ] Gọi cho mẹ\n", f);
+        fclose(f);
+        f = fopen((out + "/notes/Từ vựng.md").c_str(), "w");
+        fputs("- **habit**: (n) thói quen; điều làm thường xuyên _(Atomic Habits)_\n", f);
+        fclose(f);
+      } else {
+        remove((out + "/notes/Việc cần làm.md").c_str());
+        remove((out + "/notes/Từ vựng.md").c_str());
+      }
+      view.Show(d);
+    } else if (step == "uikit") {
+      UiKitGallery();
     }
     else if (sscanf(step.c_str(), "%d,%d", &x, &y) == 2) {
       const ReaderView::MenuResult r = reader.MenuTouch(x, y);

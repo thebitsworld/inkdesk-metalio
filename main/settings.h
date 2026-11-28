@@ -64,9 +64,13 @@ public:
     void Cycle(Setting s);
     /** One choice up or down (clamped), saved at once; false if already at the end. */
     bool Step(Setting s, int delta);
+    /** A given choice, saved at once (out of range: ignored). */
+    void Set(Setting s, int index);
 
     int Index(Setting s) const { return index_[static_cast<int>(s)]; }
     int Choices(Setting s) const;
+    /** Text of choice `index`. */
+    const char* ChoiceText(Setting s, int index) const;
     const char* Label(Setting s) const;
     /** Text of the current choice, e.g. "5 phút". */
     const char* ValueText(Setting s) const;

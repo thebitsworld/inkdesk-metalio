@@ -132,11 +132,22 @@ void Settings::Load() {
 
 void Settings::Cycle(Setting s) {
     const int i = static_cast<int>(s);
-    index_[i] = (index_[i] + 1) % kSpecs[i].count;
+    Set(s, (index_[i] + 1) % kSpecs[i].count);
+}
+
+void Settings::Set(Setting s, int index) {
+    const int i = static_cast<int>(s);
+    if (index < 0 || index >= kSpecs[i].count) return;
+    index_[i] = index;
     Save(i);
     // A choice on the settings screen replaces what an edge swipe set.
     if (s == Setting::kLightLevel) SetLightLevel(kLevels[index_[i]]);
     if (s == Setting::kLightColor) SetLightWarmth(kWarmthOf[index_[i]]);
+}
+
+const char* Settings::ChoiceText(Setting s, int index) const {
+    const Spec& spec = SpecOf(s);
+    return index >= 0 && index < spec.count ? spec.texts[index] : "";
 }
 
 void Settings::SetLightLevel(int percent) {

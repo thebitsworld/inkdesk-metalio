@@ -649,8 +649,77 @@ void TxtBook::SavePosition(size_t offset) const {
     nvs_handle_t h;
     if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_u32(h, PositionKey(path_).c_str(), static_cast<uint32_t>(offset));
+    // Progress for the library (read without opening the book); a book
+    // marked as read stays read until it is read again past the start.
+    std::string qkey = PositionKey(path_);
+    qkey[0] = 'q';
+    const uint32_t permille = size_ > 0 ? static_cast<uint32_t>(static_cast<uint64_t>(offset) * 1000 / size_) : 0;
+    uint32_t old = 0;
+    if (!(nvs_get_u32(h, qkey.c_str(), &old) == ESP_OK && old == 1000 && permille == 0)) {
+        nvs_set_u32(h, qkey.c_str(), std::max<uint32_t>(permille, 1)); // 1: opened, nothing read yet
+    }
     nvs_commit(h);
     nvs_close(h);
+}
+
+int BookProgress(const std::string& path) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return -1;
+    std::string qkey = PositionKey(path);
+    qkey[0] = 'q';
+    uint32_t v = 0;
+    const bool found = nvs_get_u32(h, qkey.c_str(), &v) == ESP_OK;
+    nvs_close(h);
+    return found ? static_cast<int>(std::min<uint32_t>(v, 1000)) : -1;
+}
+
+void SetBookProgress(const std::string& path, int permille) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    std::string qkey = PositionKey(path);
+    qkey[0] = 'q';
+    if (permille < 0) {
+        nvs_erase_key(h, qkey.c_str());
+        nvs_erase_key(h, PositionKey(path).c_str());
+    } else {
+        nvs_set_u32(h, qkey.c_str(), static_cast<uint32_t>(std::min(permille, 1000)));
+    }
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+int ClearBookCache(const std::string& path) {
+    const std::string prefix = BookKey(path) + "-"; // <key>-<size>-v<N>.<ext>: text, index, pictures
+    DIR* d = opendir(kCacheDir);
+    if (d == nullptr) return 0;
+    std::vector<std::string> files;
+    while (const dirent* e = readdir(d)) {
+        if (strncmp(e->d_name, prefix.c_str(), prefix.size()) == 0) files.push_back(std::string(kCacheDir) + "/" + e->d_name);
+    }
+    closedir(d);
+    int removed = 0;
+    for (const std::string& f : files) removed += remove(f.c_str()) == 0;
+    ESP_LOGI(TAG, "%s: %d cache files removed", path.c_str(), removed);
+    return removed;
+}
+
+void SaveLastChapter(const std::string& chapter) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "lastch", chapter.substr(0, 120).c_str());
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+std::string LoadLastChapter() {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return {};
+    char buf[128];
+    size_t len = sizeof(buf);
+    std::string out;
+    if (nvs_get_str(h, "lastch", buf, &len) == ESP_OK) out = buf;
+    nvs_close(h);
+    return out;
 }
 
 void SaveLastBookPath(const std::string& path) {

@@ -58,6 +58,11 @@
 #include "toc_view.h"
 #include "txt_book.h"
 #include "usb_view.h"
+#include "explore_view.h"
+#include "gesture.h"
+#include "home_view.h"
+#include "quick_panel.h"
+#include "ui.h"
 
 #include <algorithm>
 #include <atomic>
@@ -88,7 +93,14 @@ enum class Mode {
     SyncChoice, // a book's place here and on the server differ: pick one
     Opds,       // online libraries: the catalogues, then a feed's entries
     OpdsBook,   // one book of a feed: download, read
+    Today,      // the "Hôm nay" tab
+    Explore,    // the "Khám phá" tab
+    LibHold,    // the sheet of a held book over the library
+    Quick,      // the quick panel over another screen (quick_under_)
 };
+
+// Where the KOSync and OPDS screens go back to.
+enum class NetFrom { Wifi, Settings, Explore };
 
 constexpr int64_t kLongPressUs = 600 * 1000; // hold this long on a word to select it
 
@@ -238,7 +250,7 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch };
     void Start() {
         Settings::Get().Load();
         KoSync::Get().Load();
@@ -297,13 +309,34 @@ public:
 
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
+        if (mode_ == Mode::Library) return true; // hold a book: its sheet
         return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
                !reader_.MenuOpen() && !edge_active_;
     }
 
-    // `long_press`: held at least kLongPressUs; p.x/p.y is where it was let go.
-    void OnTouchRelease(const metalio_touch_point_t& p, bool long_press) {
+    // `held_us`: how long the finger stayed; p.x/p.y is where it was let go.
+    void OnTouchRelease(const metalio_touch_point_t& p, int64_t held_us) {
+        const bool long_press = held_us >= kLongPressUs;
         if (EndEdgeDrag()) return; // the touch set the light
+        const Gesture g = ClassifyGesture(p.start_x, p.start_y, p.x, p.y, held_us);
+        if (g != Gesture::kTap) ESP_LOGI(TAG, "gesture %s", GestureName(g));
+        // Pulled down from the top edge: the quick panel, on every screen but the keyboard and tests.
+        if (g == Gesture::kPullDown && QuickAllowed()) {
+            OpenQuick();
+            return;
+        }
+        if (mode_ == Mode::Quick) {
+            OnQuickTouch(p, g);
+            return;
+        }
+        // The tab bar of the four tabs.
+        if (OnTabScreen() && g == Gesture::kTap && !(mode_ == Mode::Settings && settings_.SheetOpen())) {
+            const ui::Tab tab = ui::HitTab(p.start_x, p.start_y);
+            if (tab != ui::Tab::kNone) {
+                GoTab(tab);
+                return;
+            }
+        }
         if (mode_ == Mode::Reader && reader_.Selecting()) {
             OnSelectionTouch(p);
             return;
@@ -317,43 +350,45 @@ public:
         }
         switch (mode_) {
         case Mode::Library:
-            if (library_.HitSettingsButton(p.start_x, p.start_y)) {
-                ShowSettings();
-            } else if (library_.HitViewButton(p.start_x, p.start_y)) {
-                Settings::Get().Cycle(Setting::kLibraryView);
-                library_.ViewChanged();
-                library_.Show();
-            } else if (library_.HitStatsButton(p.start_x, p.start_y)) {
-                mode_ = Mode::Stats;
-                stats_view_.Show(stats_);
-            } else if (library_.HitUsbButton(p.start_x, p.start_y)) {
-                StartUsb();
-            } else if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
-                if (!OpenBook(*path)) library_.Show();
-            }
+            OnLibraryTouch(p, g);
+            break;
+        case Mode::LibHold:
+            OnHoldTouch(p, g);
+            break;
+        case Mode::Today:
+            OnTodayTouch(p, g);
+            break;
+        case Mode::Explore:
+            OnExploreTouch(p, g);
+            break;
+        case Mode::Quick: // handled above
             break;
         case Mode::Settings:
-            if (settings_.HitBack(p.start_x, p.start_y)) {
-                ShowLibrary();
-            } else if (settings_.HitWifi(p.start_x, p.start_y)) {
-                net_from_settings_ = false;
+            switch (settings_.Touch(p.start_x, p.start_y, g)) {
+            case SettingsView::Event::kChanged:
+                Apply(settings_.Changed());
+                break;
+            case SettingsView::Event::kWifi:
                 OpenWifi();
-            } else if (settings_.HitSync(p.start_x, p.start_y)) {
-                net_from_settings_ = true;
+                break;
+            case SettingsView::Event::kSync:
+                net_from_ = NetFrom::Settings;
                 ko_status_.clear();
                 ShowKosync();
-            } else if (settings_.HitOpds(p.start_x, p.start_y)) {
-                net_from_settings_ = true;
+                break;
+            case SettingsView::Event::kOpds:
+                net_from_ = NetFrom::Settings;
                 ShowCatalogs();
-            } else if (settings_.HitNextPage(p.start_x, p.start_y)) {
-                settings_.NextPageWrapping();
-            } else if (settings_.HitClock(p.start_x, p.start_y)) {
+                break;
+            case SettingsView::Event::kClock:
                 mode_ = Mode::Clock;
                 clock_.Open();
-            } else if (const Setting s = settings_.Hit(p.start_x, p.start_y); s != Setting::kCount) {
-                Settings::Get().Cycle(s);
-                Apply(s);
-                settings_.Show();
+                break;
+            case SettingsView::Event::kDesk:
+                DrawBanner("Desk: sắp có.");
+                break;
+            case SettingsView::Event::kNone:
+                break;
             }
             break;
         case Mode::Usb:
@@ -378,8 +413,8 @@ public:
             OnOpdsBookTouch(p);
             break;
         case Mode::Stats:
-            if (stats_view_.HitBack(p.start_x, p.start_y)) {
-                ShowLibrary();
+            if (stats_view_.HitBack(p.start_x, p.start_y) || g == Gesture::kEdgeBack) {
+                GoTab(tab_);
             } else if (stats_view_.HitGoal(p.start_x, p.start_y)) {
                 Settings::Get().Cycle(Setting::kDailyGoal);
                 stats_view_.Show(stats_);
@@ -477,11 +512,11 @@ public:
         } else if (wifi_view_.HitSend(p.start_x, p.start_y)) {
             StartTransfer();
         } else if (wifi_view_.HitSync(p.start_x, p.start_y)) {
-            net_from_settings_ = false;
+            net_from_ = NetFrom::Wifi;
             ko_status_.clear();
             ShowKosync();
         } else if (wifi_view_.HitOpds(p.start_x, p.start_y)) {
-            net_from_settings_ = false;
+            net_from_ = NetFrom::Wifi;
             ShowCatalogs();
         } else if (wifi_view_.HitClock(p.start_x, p.start_y)) {
             wifi_view_.ShowBusy("Đang lấy giờ từ mạng…");
@@ -580,6 +615,10 @@ public:
         case Typing::OpdsSearch:
             if (save && !text.empty()) SearchFeed(text);
             else ShowFeed();
+            break;
+        case Typing::LibrarySearch:
+            if (save) library_.SetQuery(text);
+            ShowLibrary();
             break;
         case Typing::None:
             break;
@@ -909,11 +948,18 @@ public:
 
     // Back from the KOSync or OPDS screens: the settings (Wi-Fi off) or the Wi-Fi list.
     void LeaveNetScreen() {
-        if (net_from_settings_) {
+        switch (net_from_) {
+        case NetFrom::Settings:
             Wifi::Get().Stop();
             ShowSettings();
-        } else {
+            break;
+        case NetFrom::Explore:
+            Wifi::Get().Stop();
+            ShowExplore();
+            break;
+        case NetFrom::Wifi:
             ShowWifiList();
+            break;
         }
     }
 
@@ -1331,7 +1377,8 @@ public:
                     DrawBanner("Đang gửi vị trí đọc…");
                     PushQuietly();
                 }
-                ShowLibrary();
+                LeaveBook();
+                GoTab(tab_ == ui::Tab::kToday ? ui::Tab::kToday : ui::Tab::kLibrary);
             } else {
                 reader_.Turn(KeyDirection(k));
             }
@@ -1340,14 +1387,25 @@ public:
             if (k == kBoot) StopUsb();
             break;
         case Mode::Settings:
-            if (k == kBoot) ShowLibrary();
-            else settings_.Page(k == kVolDown ? 1 : -1);
+            if (k == kBoot) settings_.Back();
+            else settings_.Touch(METALIO_LOGICAL_W / 2, METALIO_LOGICAL_H / 2,
+                                 k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight);
+            break;
+        case Mode::Today:
+        case Mode::Explore:
+            break;
+        case Mode::LibHold:
+            mode_ = Mode::Library; // any key closes the sheet
+            library_.Show();
+            break;
+        case Mode::Quick:
+            CloseQuick();
             break;
         case Mode::Clock:
             if (k == kBoot) ShowSettings(); // without saving
             break;
         case Mode::Stats:
-            if (k == kBoot) ShowLibrary();
+            if (k == kBoot) GoTab(tab_);
             break;
         case Mode::Wifi:
             if (k == kBoot) {
@@ -1450,7 +1508,19 @@ public:
 private:
     void ShowSettings() {
         mode_ = Mode::Settings;
+        tab_ = ui::Tab::kSettings;
+        UpdateStatusLine();
         settings_.SetCalibratedVcom(metalio_panel_loaded_vcom());
+        SettingsView::Status st;
+        Wifi& w = Wifi::Get();
+        st.wifi = w.Connected() ? w.SavedSsid() : (w.SavedSsid().empty() ? "Chưa nối" : w.SavedSsid() + " (tắt)");
+        const KoSync& ks = KoSync::Get();
+        st.sync = ks.Configured() ? ks.User() : "Chưa đăng nhập";
+        if (catalogs_.empty()) LoadCatalogs();
+        st.opds = std::to_string(catalogs_.size()) + " thư viện";
+        st.clock = ClockText();
+        st.desk = "sắp có";
+        settings_.SetStatus(st);
         settings_.Show();
     }
 
@@ -1471,6 +1541,13 @@ private:
             break;
         case Setting::kWordSpacing:
         case Setting::kLetterSpacing:
+        case Setting::kFontSize:
+        case Setting::kLineSpacing:
+        case Setting::kMargin:
+        case Setting::kAlign:
+        case Setting::kIndent:
+        case Setting::kParagraphGap:
+        case Setting::kFontFamily:
             reader_.SetLayout(cfg.Layout()); // the book is laid out again when shown
             break;
         default: // standby and power-off times are read when used
@@ -1581,8 +1658,14 @@ private:
         case Mode::OpdsBook:
             ShowOpdsBook();
             break;
+        case Mode::Today:
+            ShowToday();
+            break;
+        case Mode::Explore:
+            ShowExplore();
+            break;
         default:
-            library_.Show();
+            ShowLibrary();
             break;
         }
     }
@@ -1606,6 +1689,8 @@ private:
         Wifi::Get().Stop();
         if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
         if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;
+        if (mode_ == Mode::Quick) mode_ = quick_under_;
+        if (mode_ == Mode::LibHold) mode_ = Mode::Library;
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
         if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
@@ -1673,14 +1758,328 @@ private:
 
     void ShowLibrary() {
         mode_ = Mode::Library;
+        tab_ = ui::Tab::kLibrary;
         if (!sd_ok_) {
             sd_ok_ = MountSd(); // the card may have been inserted since boot
             library_.Scan(sd_ok_);
         }
+        UpdateStatusLine();
+        library_.RefreshProgress();
+        library_.SetLastBook(LoadLastBookPath(), LoadLastChapter());
+        library_.SetTodayLine(TodayLine());
         library_.Show();
     }
 
+    // ---- The tabs (design A+) ----
+    bool OnTabScreen() const {
+        return mode_ == Mode::Library || mode_ == Mode::Today || mode_ == Mode::Explore || mode_ == Mode::Settings;
+    }
+
+    void GoTab(ui::Tab tab) {
+        switch (tab) {
+        case ui::Tab::kToday: ShowToday(); break;
+        case ui::Tab::kLibrary: ShowLibrary(); break;
+        case ui::Tab::kExplore: ShowExplore(); break;
+        case ui::Tab::kSettings:
+            if (mode_ == Mode::Settings) settings_.ShowTop(); // the tab again: its first level
+            else ShowSettings();
+            break;
+        case ui::Tab::kNone: break;
+        }
+    }
+
+    // The status line's Wi-Fi word.
+    void UpdateStatusLine() { ui::SetWifiState(Wifi::Get().Connected() ? "Wi-Fi" : ""); }
+
+    static std::string ClockText() {
+        if (!MetalioRtc_TimeValid()) return "Chưa đặt";
+        const time_t now = time(nullptr);
+        struct tm t = {};
+        localtime_r(&now, &t);
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%02d:%02d %d/%d", t.tm_hour, t.tm_min, t.tm_mday, t.tm_mon + 1);
+        return buf;
+    }
+
+    // "Hôm nay 25/30 phút · chuỗi 6 ngày" (empty without the clock).
+    std::string TodayLine() const {
+        const ReadingStats::Day today = stats_.Today();
+        if (today.date == 0) return {};
+        std::string line = "Hôm nay " + std::to_string(today.seconds / 60);
+        const int goal = Settings::Get().DailyGoalSeconds();
+        if (goal > 0) line += "/" + std::to_string(goal / 60);
+        line += " phút";
+        const int streak = stats_.Streak(60);
+        if (streak > 1) line += " · chuỗi " + std::to_string(streak) + " ngày";
+        return line;
+    }
+
+    // Leaving a book: where it was left, for the "Đọc tiếp" cards.
+    void LeaveBook() {
+        if (!book_.Path().empty()) SaveLastChapter(ChapterAt(reader_.Position()));
+    }
+
+    void ShowToday() {
+        mode_ = Mode::Today;
+        tab_ = ui::Tab::kToday;
+        UpdateStatusLine();
+        HomeView::Data d;
+        d.book_path = LoadLastBookPath();
+        if (!d.book_path.empty()) {
+            library_.RefreshProgress();
+            d.book_title = library_.TitleOf(d.book_path);
+            if (d.book_title.empty()) d.book_path.clear(); // no longer on the card
+            d.chapter = LoadLastChapter();
+            d.progress = library_.ProgressOf(d.book_path);
+            const std::string path = d.book_path;
+            d.draw_cover = [this, path](int x, int y, int w, int h) { library_.DrawCoverOf(path, x, y, w, h); };
+        }
+        const ReadingStats::Day today = stats_.Today();
+        d.today_sec = today.seconds;
+        d.goal_sec = static_cast<uint32_t>(Settings::Get().DailyGoalSeconds());
+        d.streak = stats_.Streak(60);
+        for (int i = 0; i < 7; ++i) d.week_sec[i] = stats_.DayBefore(6 - i).seconds;
+        home_.Show(d);
+    }
+
+    void OnTodayTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g != Gesture::kTap) return;
+        switch (home_.Hit(p.start_x, p.start_y)) {
+        case HomeView::Item::kContinue: {
+            const std::string path = LoadLastBookPath();
+            if (!path.empty() && !OpenBook(path)) ShowToday();
+            break;
+        }
+        case HomeView::Item::kTask:
+            home_.ToggleTask(home_.Task());
+            break;
+        case HomeView::Item::kStats:
+            mode_ = Mode::Stats;
+            stats_view_.Show(stats_);
+            break;
+        case HomeView::Item::kWeather:
+            DrawBanner("Thời tiết: có cùng Desk (sắp có).");
+            break;
+        default:
+            break;
+        }
+    }
+
+    void ShowExplore() {
+        mode_ = Mode::Explore;
+        tab_ = ui::Tab::kExplore;
+        UpdateStatusLine();
+        const KoSync& ks = KoSync::Get();
+        const ReadingStats::Day today = stats_.Today();
+        std::string stats = today.date ? "Hôm nay " + ReadingStats::Minutes(today.seconds) : "Cần đặt giờ để đếm";
+        const int streak = stats_.Streak(60);
+        if (streak > 1) stats += " · chuỗi " + std::to_string(streak) + " ngày";
+        explore_.Show(ks.Configured() ? "Đã đăng nhập: " + ks.User() : "Chưa đăng nhập", stats);
+    }
+
+    void OnExploreTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g != Gesture::kTap) return;
+        switch (explore_.Hit(p.start_x, p.start_y)) {
+        case ExploreView::Item::kOpds:
+            net_from_ = NetFrom::Explore;
+            ShowCatalogs();
+            break;
+        case ExploreView::Item::kSend:
+            StartTransfer();
+            break;
+        case ExploreView::Item::kUsb:
+            StartUsb();
+            break;
+        case ExploreView::Item::kSync:
+            net_from_ = NetFrom::Explore;
+            ko_status_.clear();
+            ShowKosync();
+            break;
+        case ExploreView::Item::kStats:
+            mode_ = Mode::Stats;
+            stats_view_.Show(stats_);
+            break;
+        case ExploreView::Item::kDesk:
+            DrawBanner("Desk: sắp có.");
+            break;
+        case ExploreView::Item::kNone:
+            break;
+        }
+    }
+
+    void OnLibraryTouch(const metalio_touch_point_t& p, Gesture g) {
+        switch (g) {
+        case Gesture::kSwipeLeft:
+            library_.Page(1);
+            return;
+        case Gesture::kSwipeRight:
+            library_.Page(-1);
+            return;
+        case Gesture::kLongPress:
+            if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
+                mode_ = Mode::LibHold;
+                library_.ShowHold(*path, KoSync::Get().Configured());
+            }
+            return;
+        case Gesture::kTap:
+            break;
+        default:
+            return;
+        }
+        if (library_.TouchControls(p.start_x, p.start_y)) return;
+        if (library_.HitSearch(p.start_x, p.start_y)) {
+            StartTyping(Typing::LibrarySearch, "Tìm sách", "Gõ một phần tên sách", "", "Tìm ›", true);
+        } else if (library_.HitContinue(p.start_x, p.start_y)) {
+            if (!OpenBook(library_.LastBook())) ShowLibrary();
+        } else if (const std::string* path = library_.Hit(p.start_x, p.start_y)) {
+            if (!OpenBook(*path)) ShowLibrary();
+        }
+    }
+
+    void OnHoldTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g == Gesture::kSwipeDown) {
+            ShowLibrary();
+            return;
+        }
+        if (g != Gesture::kTap) return;
+        const std::string path = library_.HeldBook();
+        switch (library_.HitHold(p.start_x, p.start_y)) {
+        case LibraryView::HoldAction::kNone:
+            break;
+        case LibraryView::HoldAction::kClose:
+            ShowLibrary();
+            break;
+        case LibraryView::HoldAction::kRead:
+            if (!OpenBook(path)) ShowLibrary();
+            break;
+        case LibraryView::HoldAction::kToggleRead:
+            SetBookProgress(path, library_.ProgressOf(path) >= 980 ? -1 : 1000);
+            ShowLibrary();
+            break;
+        case LibraryView::HoldAction::kSync:
+            if (OpenBook(path)) SyncBook();
+            else ShowLibrary();
+            break;
+        case LibraryView::HoldAction::kConvertAgain:
+            if (book_.Path() == path) book_ = TxtBook(); // not open while its files go
+            ClearBookCache(path);
+            ShowLibrary();
+            DrawBanner("Sách sẽ được chuyển lại khi mở.");
+            break;
+        case LibraryView::HoldAction::kDelete:
+            if (book_.Path() == path) book_ = TxtBook();
+            ClearBookCache(path);
+            SetBookProgress(path, -1);
+            remove(Thumbnail::PathFor(path).c_str());
+            if (remove(path.c_str()) != 0) {
+                ShowLibrary();
+                DrawBanner("Không xoá được tệp.");
+                break;
+            }
+            ESP_LOGI(TAG, "deleted %s", path.c_str());
+            if (LoadLastBookPath() == path) SaveLastBookPath("");
+            library_.Remove(path);
+            ShowLibrary();
+            break;
+        }
+    }
+
+    // ---- The quick panel ----
+    bool QuickAllowed() const {
+        return mode_ != Mode::NoteEdit && mode_ != Mode::HardwareTest && mode_ != Mode::Usb && mode_ != Mode::Quick &&
+               !(mode_ == Mode::Reader && (reader_.Selecting() || reader_.NoteOpen()));
+    }
+
+    QuickPanel::State QuickState() const {
+        QuickPanel::State s;
+        const Settings& cfg = Settings::Get();
+        s.light_on = light_on_;
+        s.level = cfg.LightLevel();
+        s.warmth = cfg.LightWarmth();
+        Wifi& w = Wifi::Get();
+        s.wifi_on = w.Connected();
+        s.wifi_note = w.Connected() ? w.SavedSsid() + " · " + w.Ip() : "";
+        return s;
+    }
+
+    void OpenQuick() {
+        if (mode_ == Mode::Reader && reader_.MenuOpen()) reader_.CloseMenu();
+        quick_under_ = mode_ == Mode::LibHold ? Mode::Library : mode_;
+        mode_ = Mode::Quick;
+        quick_.Show(QuickState());
+    }
+
+    void CloseQuick() {
+        mode_ = quick_under_;
+        RedrawCurrent();
+    }
+
+    void OnQuickTouch(const metalio_touch_point_t& p, Gesture g) {
+        Settings& cfg = Settings::Get();
+        Frontlight& fl = Frontlight::GetInstance();
+        switch (quick_.Touch(p.start_x, p.start_y, g)) {
+        case QuickPanel::Event::kNone:
+            return;
+        case QuickPanel::Event::kClose:
+            CloseQuick();
+            return;
+        case QuickPanel::Event::kLight:
+            ToggleLight();
+            break;
+        case QuickPanel::Event::kLevel:
+            if (quick_.Value() <= 0) {
+                light_on_ = false;
+                ApplyLight();
+            } else {
+                cfg.SetLightLevel(quick_.Value());
+                if (!light_on_) {
+                    light_on_ = true;
+                    ApplyLight();
+                } else {
+                    fl.SetBrightness(static_cast<uint8_t>(quick_.Value()));
+                }
+            }
+            break;
+        case QuickPanel::Event::kWarmth:
+            cfg.SetLightWarmth(quick_.Value());
+            fl.SetWarmth(static_cast<uint8_t>(quick_.Value()));
+            break;
+        case QuickPanel::Event::kWifi: {
+            Wifi& w = Wifi::Get();
+            if (w.Connected()) {
+                w.Stop();
+            } else {
+                DrawBanner("Đang nối Wi-Fi…");
+                if (!w.ConnectSaved()) {
+                    quick_.Show(QuickState());
+                    DrawBanner("Chưa nối được: chọn mạng trong Cài đặt › Wi-Fi.");
+                    return;
+                }
+                if (!MetalioRtc_TimeValid()) w.SyncTime();
+            }
+            UpdateStatusLine();
+            quick_.Show(QuickState()); // the banner covered part of the screen
+            return;
+        }
+        case QuickPanel::Event::kUsb:
+            mode_ = quick_under_;
+            StartUsb();
+            return;
+        case QuickPanel::Event::kSleep:
+            mode_ = quick_under_;
+            Standby();
+            return;
+        }
+        quick_.Update(QuickState());
+    }
+
+
     Mode mode_ = Mode::Library;
+    Mode quick_under_ = Mode::Library; // the screen under the quick panel
+    ui::Tab tab_ = ui::Tab::kLibrary;  // the last tab shown
+    ExploreView explore_;
+    HomeView home_;
+    QuickPanel quick_;
     bool sd_ok_ = false;
     TxtBook book_;
     Highlights highlights_;
@@ -1723,7 +2122,7 @@ private:
     PanelView panel_;
     // KOSync.
     std::string ko_status_;
-    bool net_from_settings_ = false; // KOSync/OPDS opened from the settings list (not the Wi-Fi screen)
+    NetFrom net_from_ = NetFrom::Settings; // where KOSync/OPDS go back to
     std::string ko_doc_path_, ko_doc_id_; // the document id of the open book, computed once
     size_t sync_remote_ = 0;              // the server's place in the book (SyncChoice)
     // OPDS.
@@ -1801,7 +2200,7 @@ extern "C" void app_main(void) {
                     }
                     vTaskDelay(pdMS_TO_TICKS(10));
                 }
-                app.OnTouchRelease(p, esp_timer_get_time() - down_at >= kLongPressUs);
+                app.OnTouchRelease(p, esp_timer_get_time() - down_at);
             }
         }
 

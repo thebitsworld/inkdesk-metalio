@@ -120,9 +120,14 @@ mean "read the vendor code, write our own".
 
 ## Phase 2: Desk and standby (3-4 weeks)
 
-- [ ] Desk screen in LVGL: clock, Vietnamese lunar calendar (logic from
-      xteink-pokemon-game `src/activities/desk/`), weather (Open-Meteo, no
-      key), PC stats via a desktop agent.
+- [ ] Desk as on the owner's X4 Pro (xteink-pokemon-game, decided 28
+      November 2026): its pure code is in `components/desk` (lunar
+      calendar, Open-Meteo, PC agent, Pomodoro; its own tests pass on our
+      copy). Four pages swiped sideways: main (clock, lunar date, next
+      milestone, weather card with rain and AQI, PC strip, reading and
+      tasks), month (lunar days, giờ hoàng đạo), PC (one desk-agent serves
+      both devices), Pomodoro; a landscape main page when stood sideways.
+      Drawn with our UI kit, not LVGL.
 - [ ] Standby faces refreshed once a minute under the vendor's light sleep;
       measure current and set a target (for example more than a week of
       standby).
@@ -198,6 +203,11 @@ mean "read the vendor code, write our own".
    the REST API for text answers. The owner enters their own Gemini key on
    the device (kept in NVS, never in the firmware, URLs or the log); TLS
    with Google's root certificate checked. No backend, no xiaozhi.
+
+4. ~~Interface~~ Decided 28 November 2026: design A+ with touch gestures
+   (tabs Hôm nay / Thư viện / Khám phá / Cài đặt, pull-down quick panel,
+   controls by number of choices), our own drawing kit. See
+   [docs/UI.md](docs/UI.md).
 
 ## Handover notes (state on 27 November 2026, end of session)
 

@@ -1,40 +1,96 @@
 #pragma once
 
-// Settings screen: one row per setting (label, current choice), eleven a
-// page, then "Wi-Fi", "Đồng bộ KOReader", "Thư viện mạng" and "Ngày giờ". Touch a row to switch to its next choice; Vol+/Vol-
-// or the footer page through; touch the header ("Quay lại") or press BOOT
-// to go back.
+// Settings tab (design A+). The first level lists groups ("Trang sách",
+// "Chân trang", "Đọc và phím", "Màn hình", "Đèn nền", "Nghỉ và tắt máy")
+// and the screens of their own (Wi-Fi, KOReader sync, online libraries,
+// date and time, Desk), each with its current state. A group page shows
+// each setting with the control its number of choices calls for:
+//   2 on/off: a switch;  2-4 short choices: segmented buttons (a tap
+//   applies);  numbers: −/+ buttons;  5-8 choices: a sheet rising from the
+//   bottom (a tap chooses and closes, a tap above it cancels);  the reading
+//   font: a page of its own listing the built-in and card fonts.
+// Swipe left/right pages through long lists; the back button, a swipe in
+// from the left edge or BOOT go up one level.
 
+#include <string>
+#include <vector>
+
+#include "gesture.h"
 #include "settings.h"
-#include "text_page.h"
+#include "ui.h"
 
 class SettingsView {
 public:
-    SettingsView();
+    enum class Event {
+        kNone,
+        kChanged, // a setting changed: apply Changed()
+        kWifi,
+        kSync,
+        kOpds,
+        kClock,
+        kDesk,
+    };
 
-    void Show();
-    void Page(int delta);
-    /** Row under a logical touch point, or Setting::kCount if none. */
-    Setting Hit(int x, int y) const;
-    bool HitBack(int x, int y) const;
-    /** The "Ngày giờ" row (opens the clock setting). */
-    bool HitClock(int x, int y) const;
-    /** The "Wi-Fi" row (opens the Wi-Fi screen). */
-    bool HitWifi(int x, int y) const;
-    /** The "Đồng bộ KOReader" and "Thư viện mạng" rows. */
-    bool HitSync(int x, int y) const;
-    bool HitOpds(int x, int y) const;
-    /** The footer's page link; NextPageWrapping goes on (back to the first after the last). */
-    bool HitNextPage(int x, int y) const;
-    void NextPageWrapping();
-    /** VCOM read from the unit (mV) or 0: the black depth row is then fixed. */
+    /** States shown on the first level (the app knows them). */
+    struct Status {
+        std::string wifi, sync, opds, clock, desk;
+    };
+    void SetStatus(const Status& s) { status_ = s; }
+    /** VCOM read from the unit (mV) or 0: the black depth is then fixed. */
     void SetCalibratedVcom(int mv) { calibrated_vcom_ = mv; }
 
-private:
-    int PageCount() const;
-    int RowAt(int x, int y) const; // index over all rows, -1 outside
+    /** The tab: the first level, first page. */
+    void ShowTop();
+    /** Draw where it is (after another screen). */
+    void Show();
+    Event Touch(int x, int y, Gesture g);
+    /** One level up (BOOT, the back swipe); false when already at the first level. */
+    bool Back();
+    Setting Changed() const { return changed_; }
+    /** A sheet covers the bottom of the screen (and the tab bar). */
+    bool SheetOpen() const { return level_ == Level::kSheet; }
 
-    TextPage ui_;
+private:
+    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts };
+    struct Item {
+        Setting s;
+        Ctl ctl;
+        const char* note;
+        std::vector<const char*> labels; // short segment labels (empty: the choice texts)
+        int on_index = 0;                // kToggle: the choice meaning "on"
+        const char* unit = "";           // kStepper: after the value
+    };
+    struct Group {
+        const char* title;
+        std::vector<Item> items;
+    };
+    enum class Level { kTop, kGroup, kSheet, kFonts };
+    // A drawn row: where, and what a touch on it does.
+    struct Row {
+        ui::Rect box, control;
+        int item = -1;  // group item, or top-level entry
+    };
+
+    static const std::vector<Group>& Groups();
+    std::string Summary(int group) const;
+    int ItemHeight(const Item& it) const;
+    void DrawTop();
+    void DrawGroup();
+    void DrawItem(const Item& it, int y, Row* row);
+    void DrawFonts();
+    void OpenSheet(int item);
+    std::vector<std::string> FontChoices() const; // "" for each built-in, then card families
+    int FontChosen() const;
+    Event TouchGroup(int x, int y);
+    void Refresh();
+
+    Status status_;
     int calibrated_vcom_ = 0;
-    int page_ = 0;
+    Level level_ = Level::kTop;
+    int group_ = 0;
+    int page_ = 0, pages_ = 1;
+    int sheet_item_ = -1;
+    Setting changed_ = Setting::kCount;
+    std::vector<Row> rows_;
+    ui::Sheet sheet_;
 };

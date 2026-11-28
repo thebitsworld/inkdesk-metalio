@@ -1,8 +1,5 @@
 #include "library_view.h"
 
-#include "battery_icon.h"
-#include "fonts.h"
-#include "metalio_bsp.h"
 #include "settings.h"
 #include "thumbnail.h"
 #include "txt_book.h"
@@ -17,21 +14,15 @@
 
 #define TAG "Library"
 
+using namespace ui;
+
 namespace {
 
-constexpr int kMarginX = 40;
-constexpr int kHeaderBaseline = 84;
-constexpr int kListTop = 130;
-constexpr int kRowH = 92;
-constexpr int kRows = 10;
-constexpr int kFooterBaseline = METALIO_LOGICAL_H - 36;
-constexpr int kUsbTop = 36;
-constexpr int kUsbH = 66;
-// Grid of covers: 3 x 3 cells, the cover in a box, the title under it.
-constexpr int kGridCols = 3, kGridRows = 3;
-constexpr int kCellW = (METALIO_LOGICAL_W - 2 * kMarginX) / kGridCols;
-constexpr int kCellH = 300;
-constexpr int kCoverW = 150, kCoverH = 212;
+constexpr int kCoverW = 150, kCoverH = 212; // thumbnails are made this size
+constexpr int kCellH = kCoverH + 66;         // cover, progress bar, its label
+constexpr int kListRowH = 92;
+constexpr int kListBottom = kTabBarY - 60;   // the page footer above the tab bar
+constexpr int kFinished = 980;               // per mille counted as read through
 
 // ".txt" or ".epub" (any case); also skips hidden and macOS "._" files.
 bool IsBook(const std::string& name) {
@@ -43,23 +34,29 @@ bool IsBook(const std::string& name) {
     return ext == ".txt" || ext == ".epub";
 }
 
-std::string Stem(const std::string& name) {
-    return name.substr(0, name.find_last_of('.'));
-}
+std::string Stem(const std::string& name) { return name.substr(0, name.find_last_of('.')); }
 
 std::string HumanSize(size_t bytes) {
     char buf[24];
-    if (bytes >= 1024 * 1024) {
-        snprintf(buf, sizeof(buf), "%.1f MB", bytes / (1024.0 * 1024.0));
-    } else {
-        snprintf(buf, sizeof(buf), "%u KB", static_cast<unsigned>((bytes + 1023) / 1024));
-    }
+    if (bytes >= 1024 * 1024) snprintf(buf, sizeof(buf), "%.1f MB", bytes / (1024.0 * 1024.0));
+    else snprintf(buf, sizeof(buf), "%u KB", static_cast<unsigned>((bytes + 1023) / 1024));
+    return buf;
+}
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string ProgressText(int p) {
+    if (p < 0) return "Mới";
+    if (p >= kFinished) return "Đã đọc xong";
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d%%", std::max(1, p / 10));
     return buf;
 }
 
 } // namespace
-
-LibraryView::LibraryView() : ui_(UiFont()) {}
 
 void LibraryView::Scan(bool sd_mounted) {
     sd_mounted_ = sd_mounted;
@@ -74,33 +71,90 @@ void LibraryView::Scan(bool sd_mounted) {
                 const std::string path = dir + "/" + name;
                 struct stat st = {};
                 if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-                entries_.push_back({path, Stem(name), static_cast<size_t>(st.st_size)});
+                entries_.push_back({path, Stem(name), static_cast<size_t>(st.st_size), -1});
             }
             closedir(d);
         }
         std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) { return a.title < b.title; });
     }
-    entries_.push_back({kSample, "Trang thử chữ (có sẵn)", 0});
+    entries_.push_back({kSample, "Trang thử chữ (có sẵn)", 0, -1});
+    RefreshProgress();
     page_ = 0;
     ESP_LOGI(TAG, "%u books (sd %s)", static_cast<unsigned>(entries_.size() - 1), sd_mounted ? "mounted" : "missing");
 }
 
-bool LibraryView::Grid() const {
-    return Settings::Get().Index(Setting::kLibraryView) == 0;
+void LibraryView::RefreshProgress() {
+    for (Entry& e : entries_) e.progress = e.path.empty() ? -1 : BookProgress(e.path);
 }
 
-int LibraryView::PerPage() const {
-    return Grid() ? kGridCols * kGridRows : kRows;
+void LibraryView::SetLastBook(const std::string& path, const std::string& chapter) {
+    last_path_ = path;
+    last_chapter_ = chapter;
 }
+
+void LibraryView::SetQuery(const std::string& query) {
+    query_ = query;
+    page_ = 0;
+}
+
+bool LibraryView::Grid() const { return Settings::Get().Index(Setting::kLibraryView) == 0; }
+
+bool LibraryView::Passes(const Entry& e, Filter f) const {
+    if (!query_.empty() && Lower(e.title).find(Lower(query_)) == std::string::npos) return false;
+    switch (f) {
+    case Filter::kAll: return true;
+    case Filter::kReading: return e.progress > 0 && e.progress < kFinished;
+    case Filter::kUnread: return e.progress < 0;
+    case Filter::kFinished: return e.progress >= kFinished;
+    }
+    return true;
+}
+
+std::vector<const LibraryView::Entry*> LibraryView::Visible() const {
+    std::vector<const Entry*> out;
+    for (const Entry& e : entries_) {
+        if (Passes(e, filter_)) out.push_back(&e);
+    }
+    return out;
+}
+
+int LibraryView::CountOf(Filter f) const {
+    int n = 0;
+    for (const Entry& e : entries_) n += Passes(e, f);
+    return n;
+}
+
+const LibraryView::Entry* LibraryView::Find(const std::string& path) const {
+    for (const Entry& e : entries_) {
+        if (e.path == path) return &e;
+    }
+    return nullptr;
+}
+
+std::string LibraryView::TitleOf(const std::string& path) const {
+    const Entry* e = Find(path);
+    return e ? e->title : std::string();
+}
+
+int LibraryView::ProgressOf(const std::string& path) const {
+    const Entry* e = Find(path);
+    return e ? e->progress : -1;
+}
+
+void LibraryView::DrawCoverOf(const std::string& path, int x, int y, int w, int h) {
+    if (const Entry* e = Find(path)) DrawCover(*e, x, y, w, h);
+}
+
+int LibraryView::Rows() const {
+    const int room = kListBottom - list_top_;
+    return std::max(1, Grid() ? room / kCellH : room / kListRowH);
+}
+
+int LibraryView::PerPage() const { return Grid() ? 3 * Rows() : Rows(); }
 
 int LibraryView::PageCount() const {
-    return std::max(1, static_cast<int>((entries_.size() + PerPage() - 1) / PerPage()));
-}
-
-void LibraryView::ViewChanged() {
-    // The page holding the first book of the old page (the old view's size).
-    const int old_per_page = Grid() ? kRows : kGridCols * kGridRows;
-    page_ = std::min(page_ * old_per_page / PerPage(), PageCount() - 1);
+    const int n = static_cast<int>(Visible().size());
+    return std::max(1, (n + PerPage() - 1) / PerPage());
 }
 
 void LibraryView::Page(int delta) {
@@ -110,158 +164,244 @@ void LibraryView::Page(int delta) {
     Show();
 }
 
+void LibraryView::DrawCover(const Entry& e, int x, int y, int w, int h) {
+    Thumbnail thumb;
+    bool have = !e.path.empty() && thumb.Load(e.path);
+    if (!have && !e.path.empty() && IsEpubPath(e.path) && no_cover_.count(e.path) == 0) {
+        // Not opened yet: the cover straight from the file, kept for next time.
+        thumb = Thumbnail::FromEpub(e.path, kCoverW, kCoverH);
+        have = thumb.w > 0;
+        if (have) thumb.Save(e.path);
+        else no_cover_.insert(e.path);
+    }
+    if (have && thumb.w <= w && thumb.h <= h) {
+        const int tx = x + (w - thumb.w) / 2, ty = y + h - thumb.h; // standing on the shelf line
+        thumb.Draw(tx, ty);
+        Frame({tx - 2, ty - 2, thumb.w + 4, thumb.h + 4}, 2, kBlack);
+        return;
+    }
+    // No cover: the title in a gray frame.
+    Fill({x, y, w, h}, 14);
+    Frame({x, y, w, h}, 2, kInk3);
+    const std::vector<std::string> lines = Wrap(UiSize::kSmall, e.title, w - 20, 5);
+    const int step = LineHeight(UiSize::kSmall);
+    int base = y + h - 18 - (static_cast<int>(lines.size()) - 1) * step;
+    for (const std::string& l : lines) {
+        Text(UiSize::kSmall, l, x + 10, base, kBlack, 14);
+        base += step;
+    }
+}
+
+void LibraryView::DrawCard() {
+    const Entry* e = last_path_.empty() ? nullptr : Find(last_path_);
+    has_card_ = e != nullptr;
+    if (!has_card_) return;
+    card_ = {kPad, kStatusH + kHeaderH + 4, kW - 2 * kPad, 244};
+    Frame(card_, 3, kBlack);
+    DrawCover(*e, card_.x + 14, card_.y + 16, kCoverW, kCoverH);
+    const int x = card_.x + 14 + kCoverW + 22, w = card_.Right() - 18 - x;
+    int y = card_.y + 16 + Ascender(UiSize::kCaption);
+    Text(UiSize::kCaption, "ĐỌC TIẾP", x, y, kInk2);
+    const std::vector<std::string> title = Wrap(UiSize::kLargeBold, e->title, w, 2);
+    for (const std::string& l : title) {
+        y += LineHeight(UiSize::kLargeBold) - 2;
+        Text(UiSize::kLargeBold, l, x, y);
+    }
+    if (!last_chapter_.empty() && title.size() < 2) { // two title lines leave no room above the bar
+        y += LineHeight(UiSize::kSmall);
+        Text(UiSize::kSmall, last_chapter_, x, y, kInk2, kWhite, w);
+    }
+    const int bar_y = card_.Bottom() - 74;
+    const std::string pct = ProgressText(std::max(e->progress, 0));
+    const int pw = Width(UiSize::kSmall, pct);
+    ProgressBar({x, bar_y, w - pw - 16, 12}, std::max(e->progress, 0));
+    Text(UiSize::kSmall, pct, x + w - pw, bar_y + 14);
+    if (!today_line_.empty()) Text(UiSize::kCaption, today_line_, x, card_.Bottom() - 22, kInk2, kWhite, w);
+}
+
+void LibraryView::DrawChips() {
+    chips_.clear();
+    const int y = has_card_ ? card_.Bottom() + 18 : kStatusH + kHeaderH + 8;
+    int x = kPad;
+    clear_query_ = {};
+    if (!query_.empty()) {
+        // A search is on: its chip clears it.
+        clear_query_ = Chip(x, y, "Tìm: " + query_ + "  ×", true);
+        x = clear_query_.Right() + 12;
+    }
+    struct C {
+        Filter f;
+        const char* label;
+    };
+    static const C kChips[] = {{Filter::kAll, "Tất cả"}, {Filter::kReading, "Đang đọc"}, {Filter::kUnread, "Chưa đọc"},
+                               {Filter::kFinished, "Đã đọc"}};
+    // With the counts when they all fit, else the count of "Tất cả" only.
+    std::string labels[4];
+    for (bool counts : {true, false}) {
+        int w = x;
+        for (int i = 0; i < 4; ++i) {
+            labels[i] = kChips[i].label;
+            if (counts || i == 0) labels[i] += " " + std::to_string(CountOf(kChips[i].f));
+            w += Width(UiSize::kSmall, labels[i]) + 28 + 8;
+        }
+        if (w - 8 <= kW - kPad) break;
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (x + Width(UiSize::kSmall, labels[i]) + 28 > kW - kPad) break; // a search chip took the room
+        const Rect r = Chip(x, y, labels[i], filter_ == kChips[i].f);
+        chips_.push_back({r, kChips[i].f});
+        x = r.Right() + 8;
+    }
+    list_top_ = y + 54 + 22;
+}
+
+void LibraryView::DrawGrid(const std::vector<const Entry*>& page) {
+    const int cell_w = (kW - 2 * kPad) / 3;
+    for (size_t i = 0; i < page.size(); ++i) {
+        const Entry& e = *page[i];
+        const int cx = kPad + static_cast<int>(i % 3) * cell_w, top = list_top_ + static_cast<int>(i / 3) * kCellH;
+        const int x = cx + (cell_w - kCoverW) / 2;
+        DrawCover(e, x, top, kCoverW, kCoverH);
+        const int bar_y = top + kCoverH + 12;
+        if (e.progress > 0) ProgressBar({x, bar_y, kCoverW, 6}, e.progress);
+        Text(UiSize::kCaption, ProgressText(e.progress), x, bar_y + 34, kInk2);
+        cells_.push_back({{cx, top, cell_w, kCellH}, &e});
+    }
+}
+
+void LibraryView::DrawList(const std::vector<const Entry*>& page) {
+    for (size_t i = 0; i < page.size(); ++i) {
+        const Entry& e = *page[i];
+        const int top = list_top_ + static_cast<int>(i) * kListRowH;
+        const Rect r{kPad, top, kW - 2 * kPad, kListRowH};
+        const std::string meta =
+            e.path.empty() ? "có sẵn trong máy" : (IsEpubPath(e.path) ? "EPUB · " : "TXT · ") + HumanSize(e.bytes);
+        const std::string pct = ProgressText(e.progress);
+        const int pw = Width(UiSize::kSmall, pct);
+        Text(UiSize::kBody, e.title, r.x, top + 40, kBlack, kWhite, r.w - pw - 24);
+        Text(UiSize::kCaption, meta, r.x, top + 74, kInk2);
+        TextRight(UiSize::kSmall, pct, r.Right(), top + 54, kInk2);
+        HLine(r.x, r.Bottom() - 1, r.w, 1, kRule);
+        cells_.push_back({r, &e});
+    }
+}
+
 void LibraryView::Show() {
     metalio_panel_clear();
-    ui_.DrawLine("Thư viện", kMarginX, kHeaderBaseline);
-    // Header buttons: reading stats, settings, and hand the card to a PC over USB.
-    auto button = [&](const char* label, int right) {
-        const int w = ui_.MeasureLine(label) + 32;
-        const int x = right - w;
-        metalio_panel_fill_rect(x, kUsbTop, w, kUsbH, 0);
-        metalio_panel_fill_rect(x + 3, kUsbTop + 3, w - 6, kUsbH - 6, 15);
-        ui_.DrawLine(label, x + 16, kHeaderBaseline);
-        return x;
-    };
-    usb_x_ = button("USB", METALIO_LOGICAL_W - kMarginX);
-    settings_x_ = button("Cài đặt", usb_x_ - 16);
-    stats_x_ = button("Thống kê", settings_x_ - 16);
-    metalio_panel_fill_rect(kMarginX, kListTop - 16, METALIO_LOGICAL_W - 2 * kMarginX, 3, 0);
-
-    if (Grid()) DrawGrid();
-    else DrawList();
-
-    DrawBattery(ui_, METALIO_LOGICAL_W - kMarginX - 180, kFooterBaseline); // room for "Sạc 100%"
-    char footer[80];
+    StatusBar();
+    Header("Thư viện", false, "", false);
+    search_ = {kW - kPad - 64, kStatusH + 14, 64, 64};
+    Ring(search_.CenterX(), search_.CenterY(), 32, 3, kBlack);
+    DrawIcon(Icon::kSearch, search_.CenterX() - 16, search_.CenterY() - 16, 32);
+    DrawCard();
+    DrawChips();
+    cells_.clear();
+    const std::vector<const Entry*> visible = Visible();
+    page_ = std::min(page_, PageCount() - 1);
+    const int first = page_ * PerPage();
+    const int last = std::min(static_cast<int>(visible.size()), first + PerPage());
+    const std::vector<const Entry*> page(visible.begin() + first, visible.begin() + std::max(first, last));
     if (!sd_mounted_) {
-        snprintf(footer, sizeof(footer), "Không đọc được thẻ nhớ");
-    } else if (entries_.size() == 1) {
-        snprintf(footer, sizeof(footer), "Chép tệp .txt/.epub vào thư mục books");
-    } else {
-        snprintf(footer, sizeof(footer), "Trang %d/%d", page_ + 1, PageCount());
+        Text(UiSize::kBody, "Không đọc được thẻ nhớ.", kPad, list_top_ + 60);
+    } else if (page.empty()) {
+        Text(UiSize::kBody, query_.empty() ? "Không có sách nào ở đây." : "Không thấy sách có tên này.", kPad, list_top_ + 60);
     }
-    metalio_panel_fill_rect(kMarginX, kFooterBaseline - ui_.Ascender() - 14, METALIO_LOGICAL_W - 2 * kMarginX, 1, 8);
-    const int footer_w = ui_.DrawLine(footer, kMarginX, kFooterBaseline);
-    // Switch the view: "Danh sách" in the grid, "Bìa sách" in the list.
-    const char* other = Grid() ? "Danh sách" : "Bìa sách";
-    view_w_ = ui_.MeasureLine(other) + 24;
-    view_x_ = std::max(kMarginX + footer_w + 24, METALIO_LOGICAL_W / 2 - view_w_ / 2);
-    metalio_panel_fill_rect(view_x_, kFooterBaseline - ui_.Ascender() - 6, view_w_, 2, 6);
-    metalio_panel_fill_rect(view_x_, kFooterBaseline + 12, view_w_, 2, 6);
-    metalio_panel_fill_rect(view_x_, kFooterBaseline - ui_.Ascender() - 6, 2, ui_.Ascender() + 20, 6);
-    metalio_panel_fill_rect(view_x_ + view_w_ - 2, kFooterBaseline - ui_.Ascender() - 6, 2, ui_.Ascender() + 20, 6);
-    ui_.DrawLine(other, view_x_ + 12, kFooterBaseline);
+    if (sd_mounted_ && entries_.size() == 1) {
+        Text(UiSize::kSmall, "Chép tệp .txt/.epub vào thư mục books trên thẻ nhớ.", kPad, kListBottom - 20, kInk2);
+    }
+    if (Grid()) DrawGrid(page);
+    else DrawList(page);
+    const int footer = PageFooter(page_, PageCount(), true, "");
+    // The view switch at the left of the footer, the chosen one bold.
+    const int baseline = footer + 38;
+    int x = kPad;
+    x += Text(Grid() ? UiSize::kSmallBold : UiSize::kSmall, "Lưới", x, baseline, Grid() ? kBlack : kInk2);
+    x += Text(UiSize::kSmall, "  |  ", x, baseline, kInk3);
+    x += Text(Grid() ? UiSize::kSmall : UiSize::kSmallBold, "Danh sách", x, baseline, Grid() ? kInk2 : kBlack);
+    view_switch_ = {kPad - 8, footer, x - kPad + 16, 60};
+    TabBar(Tab::kLibrary);
     metalio_panel_refresh(METALIO_REFRESH_FULL);
 }
 
-void LibraryView::DrawList() {
-    const int first = page_ * kRows;
-    const int last = std::min(static_cast<int>(entries_.size()), first + kRows);
-    for (int i = first; i < last; ++i) {
-        const Entry& e = entries_[i];
-        const int top = kListTop + (i - first) * kRowH;
-        const int baseline = top + kRowH / 2 + ui_.Ascender() / 2 - 4;
-        const std::string size = e.path.empty() ? "" : HumanSize(e.bytes);
-        const int size_w = size.empty() ? 0 : ui_.MeasureLine(size.c_str());
-        const std::string title = EllipsizeLine(ui_, e.title, METALIO_LOGICAL_W - 2 * kMarginX - size_w - 24);
-        ui_.DrawLine(title.c_str(), kMarginX, baseline);
-        if (!size.empty()) ui_.DrawLine(size.c_str(), METALIO_LOGICAL_W - kMarginX - size_w, baseline);
-        metalio_panel_fill_rect(kMarginX, top + kRowH - 1, METALIO_LOGICAL_W - 2 * kMarginX, 1, 10);
+bool LibraryView::TouchControls(int x, int y) {
+    if (clear_query_.Hit(x, y, 6)) {
+        SetQuery("");
+        Show();
+        return true;
     }
-}
-
-void LibraryView::DrawGrid() {
-    const int per_page = kGridCols * kGridRows;
-    const int first = page_ * per_page;
-    const int last = std::min(static_cast<int>(entries_.size()), first + per_page);
-    for (int i = first; i < last; ++i) {
-        const Entry& e = entries_[i];
-        const int cell = i - first;
-        const int cx = kMarginX + (cell % kGridCols) * kCellW, top = kListTop + (cell / kGridCols) * kCellH;
-        const int bx = cx + (kCellW - kCoverW) / 2, by = top + 12;
-        Thumbnail thumb;
-        bool have = !e.path.empty() && thumb.Load(e.path);
-        if (!have && !e.path.empty() && IsEpubPath(e.path) && no_cover_.count(e.path) == 0) {
-            // Not opened yet: the cover straight from the file, kept for next time.
-            thumb = Thumbnail::FromEpub(e.path, kCoverW, kCoverH);
-            have = thumb.w > 0;
-            if (have) thumb.Save(e.path);
-            else no_cover_.insert(e.path); // not again this session
-        }
-        if (have) {
-            // The cover centred in its box, framed.
-            const int x = bx + (kCoverW - thumb.w) / 2, y = by + (kCoverH - thumb.h) / 2;
-            thumb.Draw(x, y);
-            metalio_panel_fill_rect(x - 2, y - 2, thumb.w + 4, 2, 0);
-            metalio_panel_fill_rect(x - 2, y + thumb.h, thumb.w + 4, 2, 0);
-            metalio_panel_fill_rect(x - 2, y - 2, 2, thumb.h + 4, 0);
-            metalio_panel_fill_rect(x + thumb.w, y - 2, 2, thumb.h + 4, 0);
-        } else {
-            // No cover yet: the title, a few words a line, in a gray frame.
-            metalio_panel_fill_rect(bx, by, kCoverW, kCoverH, 14);
-            metalio_panel_fill_rect(bx, by, kCoverW, 2, 6);
-            metalio_panel_fill_rect(bx, by + kCoverH - 2, kCoverW, 2, 6);
-            metalio_panel_fill_rect(bx, by, 2, kCoverH, 6);
-            metalio_panel_fill_rect(bx + kCoverW - 2, by, 2, kCoverH, 6);
-            std::vector<std::string> lines;
-            std::string line, word;
-            for (char c : e.title + " ") {
-                if (c != ' ' && c != '_' && c != '-') {
-                    word += c;
-                    continue;
-                }
-                if (word.empty()) continue;
-                const std::string tried = line.empty() ? word : line + " " + word;
-                if (!line.empty() && ui_.MeasureLine(tried.c_str()) > kCoverW - 20) {
-                    lines.push_back(line);
-                    line = word;
-                } else {
-                    line = tried;
-                }
-                word.clear();
+    for (const auto& [r, f] : chips_) {
+        if (r.Hit(x, y, 6)) {
+            if (filter_ != f) {
+                filter_ = f;
+                page_ = 0;
+                Show();
             }
-            if (!line.empty()) lines.push_back(line);
-            if (lines.size() > 5) lines.resize(5);
-            const int step = ui_.Ascender() + 14;
-            int y = by + kCoverH / 2 - static_cast<int>(lines.size()) * step / 2 + ui_.Ascender();
-            for (const std::string& l : lines) {
-                const std::string fit = EllipsizeLine(ui_, l, kCoverW - 12);
-                ui_.DrawLine(fit.c_str(), bx + (kCoverW - ui_.MeasureLine(fit.c_str())) / 2, y);
-                y += step;
-            }
+            return true;
         }
-        const std::string title = EllipsizeLine(ui_, e.title, kCellW - 12);
-        ui_.DrawLine(title.c_str(), cx + (kCellW - ui_.MeasureLine(title.c_str())) / 2, by + kCoverH + 44);
     }
-}
-
-bool LibraryView::HitUsbButton(int x, int y) const {
-    return x >= usb_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
-}
-
-bool LibraryView::HitStatsButton(int x, int y) const {
-    return x >= stats_x_ - 20 && x < settings_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
-}
-
-bool LibraryView::HitSettingsButton(int x, int y) const {
-    return x >= settings_x_ - 20 && x < usb_x_ - 8 && y >= kUsbTop - 20 && y <= kUsbTop + kUsbH + 20;
+    if (view_switch_.Hit(x, y, 6)) {
+        // The first book shown stays on screen.
+        const int first = page_ * PerPage();
+        Settings::Get().Cycle(Setting::kLibraryView);
+        page_ = first / PerPage();
+        Show();
+        return true;
+    }
+    return false;
 }
 
 const std::string* LibraryView::Hit(int x, int y) const {
-    if (x < kMarginX || x > METALIO_LOGICAL_W - kMarginX || y < kListTop) return nullptr;
-    int i;
-    if (Grid()) {
-        const int col = (x - kMarginX) / kCellW, row = (y - kListTop) / kCellH;
-        if (col >= kGridCols || row >= kGridRows) return nullptr;
-        i = page_ * kGridCols * kGridRows + row * kGridCols + col;
-    } else {
-        const int row = (y - kListTop) / kRowH;
-        if (row >= kRows) return nullptr;
-        i = page_ * kRows + row;
+    for (const auto& [r, e] : cells_) {
+        if (r.Hit(x, y)) return &e->path;
     }
-    if (i >= static_cast<int>(entries_.size())) return nullptr;
-    return &entries_[i].path;
+    return nullptr;
 }
 
-bool LibraryView::HitViewButton(int x, int y) const {
-    return x >= view_x_ - 16 && x < view_x_ + view_w_ + 16 && y >= kFooterBaseline - 60;
+void LibraryView::ShowHold(const std::string& path, bool sync) {
+    const Entry* e = Find(path);
+    if (e == nullptr) return;
+    held_ = path;
+    delete_armed_ = false;
+    std::vector<Sheet::Row> rows;
+    hold_actions_.clear();
+    auto add = [&](HoldAction a, Icon icon, const std::string& label, bool bold = false) {
+        rows.push_back({label, "", true, icon, bold});
+        hold_actions_.push_back(a);
+    };
+    add(HoldAction::kRead, Icon::kRead, e->progress > 0 && e->progress < kFinished ? "Đọc tiếp" : "Đọc");
+    if (!e->path.empty()) {
+        add(HoldAction::kToggleRead, Icon::kCheck, e->progress >= kFinished ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc");
+        if (sync && IsEpubPath(e->path)) add(HoldAction::kSync, Icon::kSync, "Đồng bộ vị trí (KOReader)");
+        add(HoldAction::kConvertAgain, Icon::kRefresh, "Chuyển lại sách (xoá bộ nhớ đệm)");
+        add(HoldAction::kDelete, Icon::kTrash, "Xoá sách khỏi thẻ nhớ…", true);
+    }
+    std::string meta =
+        e->path.empty() ? "Có sẵn trong máy" : (IsEpubPath(e->path) ? "EPUB · " : "TXT · ") + HumanSize(e->bytes);
+    meta += " · " + ProgressText(e->progress);
+    sheet_.Draw(e->title, meta, rows, -1, false);
+    metalio_panel_refresh_area(METALIO_REFRESH_FULL, 0, sheet_.Top(), kW, kH - sheet_.Top());
+}
+
+LibraryView::HoldAction LibraryView::HitHold(int x, int y) {
+    if (sheet_.Outside(x, y)) return HoldAction::kClose;
+    const int i = sheet_.Hit(x, y);
+    if (i < 0 || i >= static_cast<int>(hold_actions_.size())) return HoldAction::kNone;
+    const HoldAction a = hold_actions_[i];
+    if (a == HoldAction::kDelete && !delete_armed_) {
+        // Deleting asks twice: the row says so first.
+        delete_armed_ = true;
+        const Rect r = sheet_.RowRect(i);
+        Fill(r, kBlack);
+        DrawIcon(Icon::kTrash, r.x + 8, r.CenterY() - 18, 36, kWhite, kBlack);
+        TextMiddle(UiSize::kBodyBold, "Chạm lần nữa để xoá hẳn", {r.x + 68, r.y, r.w - 76, r.h}, false, kWhite, kBlack);
+        metalio_panel_refresh_area(METALIO_REFRESH_FULL, r.x, r.y, r.w, r.h);
+        return HoldAction::kNone;
+    }
+    return a;
+}
+
+void LibraryView::Remove(const std::string& path) {
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.path == path; }),
+                   entries_.end());
+    if (last_path_ == path) last_path_.clear();
 }
