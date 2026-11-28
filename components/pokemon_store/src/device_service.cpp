@@ -2,6 +2,8 @@
 
 #include <HalStorage.h>
 
+#include <string>
+
 #include "PokemonSaveTransfer.h"
 
 #ifdef ESP_PLATFORM
@@ -31,6 +33,70 @@ void initPokemonStorage(const char* sdRoot) {
 
 bool rollGenderFor(uint16_t speciesId, Gender& gender) {
     return chooseGenderForSpecies(speciesId, RandomSource{nullptr, deviceRandomBelow}, gender);
+}
+
+bool exportSaveBundle(const char* path, uint32_t& bytes) {
+  bytes = 0;
+  if (!save_transfer::hasLocalSave()) return false;
+  save_transfer::BundleSource source;
+  if (!source.open()) return false;
+  const std::string tmp = std::string(path) + ".part";
+  FsFile out = Storage.open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+  bool ok = static_cast<bool>(out);
+  uint8_t buf[512];
+  while (ok) {
+    const int n = source.read(buf, sizeof(buf));
+    if (n < 0) ok = false;
+    if (n <= 0) break;
+    ok = out.write(buf, static_cast<size_t>(n)) == static_cast<size_t>(n);
+    bytes += static_cast<uint32_t>(n);
+  }
+  source.close();
+  ok = ok && out.sync();
+  out.close();
+  if (ok) ok = (!Storage.exists(path) || Storage.remove(path)) && Storage.rename(tmp.c_str(), path);
+  if (!ok) Storage.remove(tmp.c_str());
+  return ok;
+}
+
+ImportResult importSaveBundle(const char* path) {
+  if (!Storage.exists(path)) return ImportResult::Missing;
+  // Copy the file to the game's staging place, where its own checks and installer take over.
+  FsFile in = Storage.open(path, O_RDONLY);
+  if (!in || !Storage.ensureDirectoryExists("/.inkdesk/pokemon")) return ImportResult::StorageError;
+  save_transfer::discardStagedBundle();
+  FsFile out = Storage.open(save_transfer::STAGING_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  bool ok = static_cast<bool>(out);
+  uint8_t buf[512];
+  while (ok) {
+    const int n = in.read(buf, sizeof(buf));
+    if (n < 0) ok = false;
+    if (n <= 0) break;
+    ok = out.write(buf, static_cast<size_t>(n)) == static_cast<size_t>(n);
+  }
+  in.close();
+  ok = ok && out.sync();
+  out.close();
+  if (!ok) {
+    save_transfer::discardStagedBundle();
+    return ImportResult::StorageError;
+  }
+  SaveBundleHeader header{};
+  switch (save_transfer::verifyStagedBundle(header)) {
+    case save_transfer::VerifyResult::Ok: break;
+    case save_transfer::VerifyResult::UnsupportedVersion:
+      save_transfer::discardStagedBundle();
+      return ImportResult::Unsupported;
+    case save_transfer::VerifyResult::Corrupt:
+      save_transfer::discardStagedBundle();
+      return ImportResult::Corrupt;
+    case save_transfer::VerifyResult::ReadError:
+      save_transfer::discardStagedBundle();
+      return ImportResult::StorageError;
+  }
+  if (!save_transfer::commitStagedBundle() || !save_transfer::applyPendingSaveTransfer()) return ImportResult::StorageError;
+  devicePokemonService().invalidateStores();
+  return ImportResult::Ok;
 }
 
 PokemonService& devicePokemonService() {

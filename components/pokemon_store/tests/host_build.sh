@@ -16,3 +16,6 @@ g++ "${FLAGS[@]}" "${SRCS[@]}" "$HERE/store_test.cpp" -o "$OUT/store_test"
 g++ "${FLAGS[@]}" "${SRCS[@]}" "$HERE/service_test.cpp" -o "$OUT/service_test"
 "$OUT/store_test" "$OUT/card_store"
 "$OUT/service_test" "$OUT/card_service"
+# The device glue too (the singleton, export/import of the save file).
+g++ "${FLAGS[@]}" "$CORE"/src/*.cpp "$STORE"/src/*.cpp "$HERE/transfer_test.cpp" -o "$OUT/transfer_test"
+"$OUT/transfer_test" "$OUT/card_transfer"

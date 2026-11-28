@@ -47,12 +47,23 @@ runs every poll, `flushOnExit` on leaving the book and before standby.
 Without a save (no starter yet) `beginReadingSession()` is false and nothing is
 credited: the game is dormant until `createStarter()` is called by a UI.
 
+## The save as one file
+
+`exportSaveBundle("/pokemon-save.bin", bytes)` writes the whole save as the
+game's save bundle (the format its devices send each other); the save stays.
+`importSaveBundle(path)` checks a bundle with the game's own verifier and
+installs it in place of the save, keeping the old one in
+`/.inkdesk/pokemon/pokemon-backup`. The app offers both in Pokémon ›
+Thẻ huấn luyện viên › Cài đặt, so a save travels between devices on the card
+(USB or the Wi-Fi file transfer).
+
 ## Test on the PC
 
 ```bash
 bash components/pokemon_store/tests/host_build.sh
 ```
 
+`transfer_test`: export, a broken file refused, reset, import, the same save back.
 `store_test`: empty card, reload after a "reboot", second commit to the other
 slot, a flipped byte in either slot (the other is used), both slots cut short
 (reported `Corrupt`, no crash). `service_test`: starter, 20 minutes of page
