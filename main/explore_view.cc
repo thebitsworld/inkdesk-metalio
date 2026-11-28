@@ -2,7 +2,7 @@
 
 using namespace ui;
 
-void ExploreView::Show(const std::string& sync_note, const std::string& stats_note) {
+void ExploreView::Show(const std::string& sync_note, const std::string& stats_note, const std::string& pokemon_note) {
     struct Row {
         Item item;
         Icon icon;
@@ -17,6 +17,7 @@ void ExploreView::Show(const std::string& sync_note, const std::string& stats_no
         {Item::kSync, Icon::kSync, "Đồng bộ KOReader", sync_note},
         {Item::kStats, Icon::kStats, "Thống kê đọc", stats_note},
         {Item::kDesk, Icon::kCalendar, "Desk", "Đồng hồ, lịch âm, thời tiết, máy tính"},
+        {Item::kPokemon, Icon::kApps, "Pokémon", pokemon_note},
     };
     metalio_panel_clear();
     StatusBar();

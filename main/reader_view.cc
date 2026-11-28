@@ -263,6 +263,7 @@ void ReaderView::Show(metalio_refresh_t refresh, bool push) {
 
     page_end_ = std::max(next, start + 1);
     const unsigned pct = total == 0 ? 100 : static_cast<unsigned>(static_cast<uint64_t>(next) * 100 / total);
+    progress_pct_ = std::min(pct, 100u);
     if (selecting_) {
         // Action bar instead of the footer: one cell per button.
         BarButton buttons[5];

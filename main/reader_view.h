@@ -66,6 +66,8 @@ public:
     const TocEntry* CurrentChapter() const;
     /** Page turns since the view was made (reading stats count them). */
     int TurnCount() const { return turns_; }
+    /** How far into the book the page on screen ends, 0..100 (the footer's percentage). */
+    unsigned ProgressPercent() const { return progress_pct_; }
     /** A clean (flashing) refresh every `n` page turns; 0: never. */
     void SetCleanEvery(int n) { clean_every_ = n; }
 
@@ -143,6 +145,7 @@ private:
     size_t index_ = 0;
     bool at_end_ = false;
     int turns_ = 0;
+    unsigned progress_pct_ = 0;
     int clean_every_ = 8;
     size_t page_base_ = 0; // window base of the page on screen (note hits are relative to it)
     bool note_open_ = false;

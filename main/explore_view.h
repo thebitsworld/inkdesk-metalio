@@ -12,10 +12,10 @@
 
 class ExploreView {
 public:
-    enum class Item { kNone, kFiles, kOpds, kSend, kUsb, kSync, kStats, kDesk };
+    enum class Item { kNone, kFiles, kOpds, kSend, kUsb, kSync, kStats, kDesk, kPokemon };
 
-    /** Notes under the rows that change (sync account, today's reading). */
-    void Show(const std::string& sync_note, const std::string& stats_note);
+    /** Notes under the rows that change (sync account, today's reading, the Pokémon companion). */
+    void Show(const std::string& sync_note, const std::string& stats_note, const std::string& pokemon_note);
     Item Hit(int x, int y) const;
 
 private:

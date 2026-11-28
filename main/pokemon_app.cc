@@ -1,0 +1,1314 @@
+#include "pokemon_app.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "PokemonDevice.h"
+#include "PokemonGame.h"
+#include "pokemon_art.h"
+
+using namespace pokemon;
+
+namespace {
+
+constexpr size_t kNicknameBytes = 32; // what a save keeps
+
+PokemonService& Game() { return devicePokemonService(); }
+
+std::string StatusName(Ailment a) {
+    switch (a) {
+    case Ailment::Paralysis: return "Tê liệt";
+    case Ailment::Sleep: return "Ngủ say";
+    case Ailment::Freeze: return "Đóng băng";
+    case Ailment::Burn: return "Bỏng";
+    case Ailment::Poison: return "Trúng độc";
+    case Ailment::Confusion: return "Rối loạn";
+    default: return {};
+    }
+}
+
+std::string ItemLabel(uint8_t id) {
+    const ItemData* d = itemData(id);
+    return d ? d->name : "Vật phẩm";
+}
+
+int Permille(int have, int total) { return total <= 0 ? 0 : std::clamp(have * 1000 / total, 0, 1000); }
+
+} // namespace
+
+// ---- Small helpers -------------------------------------------------------------------------
+
+bool PokemonApp::Refresh() { return Game().loadSnapshot(snap_) == ServiceStatus::Ok; }
+
+BattleRecordEntry PokemonApp::MovesOf(const PokemonRecord& r) const { return Game().peekBattleMoves(r); }
+
+uint16_t PokemonApp::MaxHp(const PokemonRecord& r) const {
+    const BaseStats* bs = baseStatsFor(r.speciesId);
+    if (!bs) return 1;
+    const IvEvEntry ive = Game().peekIvEv(r.recordId);
+    constexpr size_t hp = static_cast<size_t>(StatIndex::Hp);
+    return battleMaxHp(bs->hp, levelForXp(r.totalXp), ive.iv[hp], ive.ev[hp]);
+}
+
+int PokemonApp::CurrentHp(const PokemonRecord& r) const { return std::min<int>(MovesOf(r).currentHp, MaxHp(r)); }
+
+std::string PokemonApp::NameOf(const PokemonRecord& r) const {
+    if (r.nickname[0]) return std::string(r.nickname.data(), strnlen(r.nickname.data(), r.nickname.size()));
+    return PokemonBattle::SpeciesName(r.speciesId);
+}
+
+int PokemonApp::OwnedCount(uint8_t id) const {
+    const PokemonState& s = snap_.state;
+    if (id >= 1 && id <= EVOLUTION_ITEM_COUNT) return s.itemCounts[id - 1];
+    if (id == PP_UP_ITEM_ID) return s.ppUpCount;
+    if (id >= BATTLE_BOOST_ITEM_ID_FIRST && id <= BATTLE_BOOST_ITEM_ID_LAST) return s.battleBoostCounts[id - BATTLE_BOOST_ITEM_ID_FIRST];
+    if (id >= VITAMIN_ITEM_ID_FIRST && id <= VITAMIN_ITEM_ID_LAST) return s.vitaminCounts[id - VITAMIN_ITEM_ID_FIRST];
+    if (id > EVOLUTION_ITEM_COUNT && id - EVOLUTION_ITEM_COUNT - 1 < static_cast<int>(s.bagCounts.size())) {
+        return s.bagCounts[id - EVOLUTION_ITEM_COUNT - 1];
+    }
+    return 0;
+}
+
+std::vector<uint8_t> PokemonApp::OwnedItems() const {
+    std::vector<uint8_t> out;
+    for (uint8_t id = 1; id <= ITEM_COUNT; ++id) {
+        if (OwnedCount(id) > 0 && itemData(id)) out.push_back(id);
+    }
+    return out;
+}
+
+PokemonView::Summary PokemonApp::SummaryOf(const PokemonRecord& r, bool party) const {
+    PokemonView::Summary s;
+    s.record = r;
+    s.hp = static_cast<uint16_t>(CurrentHp(r));
+    s.max_hp = MaxHp(r);
+    const BattleRecordEntry e = MovesOf(r);
+    s.status = StatusName(e.status);
+    const BaseStats* bs = baseStatsFor(r.speciesId);
+    const IvEvEntry ive = Game().peekIvEv(r.recordId);
+    const uint8_t level = levelForXp(r.totalXp);
+    s.stats[0] = s.max_hp;
+    if (bs) {
+        s.stats[1] = battleWorkingStat(bs->attack, level, ive.iv[1], ive.ev[1]);
+        s.stats[2] = battleWorkingStat(bs->defense, level, ive.iv[2], ive.ev[2]);
+        s.stats[3] = battleWorkingStat(bs->special, level, ive.iv[3], ive.ev[3]);
+        s.stats[4] = battleWorkingStat(bs->speed, level, ive.iv[4], ive.ev[4]);
+    }
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const MoveData* m = moveData(e.moves[i]);
+        if (!m) continue;
+        s.moves.push_back({m->name, PokemonView::TypeName(m->type), e.pp[i], maxPpFor(m->pp, e.ppUp[i])});
+    }
+    s.leader = party && !snap_.party.empty() && snap_.party[0].recordId == r.recordId;
+    if (party) {
+        if (!s.leader) s.buttons.push_back("Đặt lên đầu đội");
+        if (snap_.partyCount > 1) s.buttons.push_back("Gửi vào hộp PC");
+        s.buttons.push_back("Chiêu");
+        s.buttons.push_back("Đổi tên");
+        if (levelEvolutionAvailable(r)) s.buttons.push_back("Tiến hóa");
+    } else {
+        s.buttons = {"Đưa vào đội", "Chiêu", "Đổi tên", "Thả đi"};
+    }
+    return s;
+}
+
+std::string PokemonApp::BannerText() const {
+    const PendingEvent* front = pendingEventFront(snap_.state);
+    if (!front) return {};
+    switch (front->kind) {
+    case PendingEventKind::Encounter: return "Pokémon hoang dã!";
+    case PendingEventKind::Trainer: return "Có người thách đấu!";
+    case PendingEventKind::Item: return "Có vật phẩm mới!";
+    case PendingEventKind::Evolution: return "Pokémon có thể tiến hóa!";
+    case PendingEventKind::MoveLearn: return "Có chiêu mới để học!";
+    case PendingEventKind::None: break;
+    }
+    return {};
+}
+
+bool PokemonApp::HasNotice() {
+    PokemonSnapshot snap;
+    if (Game().loadSnapshot(snap) != ServiceStatus::Ok) return false;
+    return pendingEventFront(snap.state) != nullptr;
+}
+
+std::string PokemonApp::ExploreNote(bool sd_ok) {
+    if (!sd_ok) return "Cần thẻ nhớ";
+    PokemonSnapshot snap;
+    if (Game().loadSnapshot(snap) != ServiceStatus::Ok || snap.partyCount == 0) {
+        return "Chọn bạn đồng hành, lớn lên khi bạn đọc sách";
+    }
+    const SpeciesData* s = speciesData(snap.party[0].speciesId);
+    std::string note = std::string(s ? s->name : "Pokémon") + " · cấp " + std::to_string(levelForXp(snap.party[0].totalXp));
+    if (pendingEventFront(snap.state)) note += " · ! có sự kiện";
+    return note;
+}
+
+// ---- Entering and redrawing ---------------------------------------------------------------
+
+void PokemonApp::Open() {
+    const ServiceStatus st = Game().loadSnapshot(snap_);
+    if (st == ServiceStatus::Empty) {
+        starter_sel_ = -1;
+        screen_ = Screen::Choose;
+        view_.ShowChoose(starter_sel_);
+    } else if (st == ServiceStatus::Ok && snap_.partyCount > 0) {
+        ShowHub();
+    } else {
+        host_.PokemonExit();
+        view_.ShowError("Không đọc được dữ liệu Pokémon trên thẻ nhớ.");
+    }
+}
+
+void PokemonApp::Redraw() {
+    switch (screen_) {
+    case Screen::Choose: view_.ShowChoose(starter_sel_); break;
+    case Screen::Gender: view_.ShowGender(species_); break;
+    case Screen::Nick: view_.ShowNickAsk(species_, gender_); break;
+    case Screen::Party: ShowParty(); break;
+    case Screen::Summary: ShowSummary(); break;
+    case Screen::Moveset: ShowMoveset(); break;
+    case Screen::MovePick: ShowMovePick(); break;
+    case Screen::Box: ShowBox(); break;
+    case Screen::Dex: ShowDex(); break;
+    case Screen::DexDetail: ShowDexDetail(dex_species_); break;
+    case Screen::Bag: ShowBag(); break;
+    case Screen::ItemTarget: ShowItemTarget(); break;
+    case Screen::ItemSlot: ShowItemSlot(); break;
+    case Screen::Gyms: ShowGyms(); break;
+    case Screen::Event: ShowEvent(); break;
+    case Screen::MoveLearn: ShowMoveLearn(); break;
+    case Screen::Battle: ShowBattle(true); break;
+    case Screen::BattleEnd: ShowBattleEnd(); break;
+    case Screen::Card:
+    case Screen::Reset1:
+    case Screen::Reset2: ShowCard(); break;
+    case Screen::Hof: ShowHof(); break;
+    case Screen::Hub:
+    case Screen::GymAsk:
+    case Screen::Message: ShowHub(); break;
+    }
+}
+
+// ---- The main screen and the reading events -----------------------------------------------
+
+void PokemonApp::ShowHub() {
+    if (!Refresh() || snap_.partyCount == 0) {
+        Open();
+        return;
+    }
+    // Items that arrived while reading are listed once.
+    bool any = false;
+    for (uint8_t n : snap_.state.receivedItems) any = any || n > 0;
+    if (any) {
+        ShowNotice();
+        return;
+    }
+    screen_ = Screen::Hub;
+    PokemonView::Hub h;
+    h.leader = snap_.party[0];
+    h.hp = static_cast<uint16_t>(CurrentHp(h.leader));
+    h.max_hp = MaxHp(h.leader);
+    h.lifetime_minutes = snap_.state.lifetimeMinutes;
+    h.banner = BannerText();
+    h.badges = __builtin_popcount(snap_.state.battleProgress & 0xFFu);
+    h.menu = {"Đội hình", "Pokédex", "Hộp PC", "Túi đồ", "Thách đấu", "Thẻ huấn luyện viên"};
+    view_.ShowHub(h);
+}
+
+void PokemonApp::ShowNotice() {
+    std::string text;
+    for (uint8_t id = 1; id <= snap_.state.receivedItems.size(); ++id) {
+        const int n = snap_.state.receivedItems[id - 1];
+        if (n > 0) text += ItemLabel(id) + " ×" + std::to_string(n) + "\n";
+    }
+    screen_ = Screen::Message;
+    message_next_ = Screen::Hub;
+    clear_received_ = true;
+    view_.ShowPrompt("Vật phẩm mới", 0, "Bạn nhận được vật phẩm", text, {"OK"}, false);
+}
+
+void PokemonApp::Show(const std::string& title, const std::string& text, Screen next) {
+    screen_ = Screen::Message;
+    message_next_ = next;
+    clear_received_ = false;
+    view_.ShowPrompt(title, 0, title, text, {"OK"}, false); // a short heading, the message wrapped under it
+}
+
+void PokemonApp::ShowEvent() {
+    if (!Refresh()) return;
+    const PendingEvent* front = pendingEventFront(snap_.state);
+    if (!front) {
+        ShowHub();
+        return;
+    }
+    screen_ = Screen::Event;
+    const PendingEvent ev = *front;
+    switch (ev.kind) {
+    case PendingEventKind::Encounter: {
+        const SpeciesData* s = speciesData(ev.speciesId);
+        std::string text = "Cấp " + std::to_string(ev.level) + (s ? " · Hệ " + std::string(PokemonView::TypeName(s->primaryType)) : "");
+        view_.ShowPrompt("Pokémon hoang dã", ev.speciesId, PokemonBattle::SpeciesName(ev.speciesId) + (ev.isShiny ? " (dị sắc)" : "") + " xuất hiện!",
+                         text, {"Chiến đấu", "Bỏ qua"});
+        break;
+    }
+    case PendingEventKind::Trainer:
+        view_.ShowPrompt("Thách đấu", 0, std::string(PokemonBattle::TrainerClassName(static_cast<uint8_t>(ev.speciesId))) + " thách đấu!",
+                         "Đội của họ khoảng cấp " + std::to_string(ev.level) + ". Thắng sẽ được kinh nghiệm và có thể nhận vật phẩm.",
+                         {"Chiến đấu", "Từ chối"}, true, pokemon_art::ClassPath(static_cast<int>(ev.speciesId)));
+        break;
+    case PendingEventKind::Item:
+        view_.ShowPrompt("Vật phẩm", 0, "Bạn tìm thấy vật phẩm!", "Đã cho vào túi đồ.", {"OK"});
+        break;
+    case PendingEventKind::Evolution: {
+        PokemonRecord r{};
+        std::string target;
+        if (Game().readRecord(ev.recordId, r) == ServiceStatus::Ok) {
+            for (const EvolutionRule& rule : evolutionsFor(r.speciesId)) {
+                if (rule.trigger == (ev.item == EvolutionItem::None ? EvolutionTrigger::Level : EvolutionTrigger::Item)) {
+                    target = PokemonBattle::SpeciesName(rule.targetSpeciesId);
+                    break;
+                }
+            }
+            view_.ShowPrompt("Tiến hóa", r.speciesId, NameOf(r) + " đang phát sáng!",
+                             target.empty() ? "Cho tiến hóa chứ?" : "Cho tiến hóa thành " + target + "?", {"Tiến hóa", "Để sau"});
+        } else {
+            view_.ShowPrompt("Tiến hóa", 0, "Một Pokémon có thể tiến hóa!", "", {"Tiến hóa", "Để sau"});
+        }
+        break;
+    }
+    case PendingEventKind::MoveLearn:
+        ShowMoveLearn();
+        break;
+    case PendingEventKind::None:
+        ShowHub();
+        break;
+    }
+}
+
+void PokemonApp::ShowMoveLearn() {
+    const PendingEvent* front = pendingEventFront(snap_.state);
+    if (!front || front->kind != PendingEventKind::MoveLearn) {
+        ShowHub();
+        return;
+    }
+    screen_ = Screen::MoveLearn;
+    PokemonRecord r{};
+    Game().readRecord(front->recordId, r);
+    const BattleRecordEntry e = MovesOf(r);
+    const MoveData* learn = moveData(static_cast<uint8_t>(front->speciesId)); // the move id travels in speciesId
+    std::vector<PokemonView::ListRow> rows;
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const MoveData* m = moveData(e.moves[i]);
+        if (!m) continue;
+        rows.push_back({"Quên " + std::string(m->name), std::string("Hệ ") + PokemonView::TypeName(m->type) + " · PP " + std::to_string(e.pp[i]), {}, 0, -1, false, false});
+    }
+    rows.push_back({"Không học chiêu mới", {}, {}, 0, -1, false, false});
+    view_.ShowList(NameOf(r) + " muốn học " + (learn ? learn->name : "?"), rows, 0, 1,
+                   "Chọn chiêu để quên, hoặc bỏ qua");
+}
+
+void PokemonApp::ResolveFrontEvent(int option) {
+    const PendingEvent* front = pendingEventFront(snap_.state);
+    if (!front) {
+        ShowHub();
+        return;
+    }
+    const PendingEvent ev = *front;
+    uint32_t caught = 0;
+    uint8_t reward = 0;
+    ServiceStatus st = ServiceStatus::Ok;
+    switch (ev.kind) {
+    case PendingEventKind::Encounter:
+        if (option == 0) {
+            battle_ = std::make_unique<PokemonBattle>();
+            if (!battle_->StartWild(ev)) {
+                battle_.reset();
+                view_.ShowError("Không có Pokémon nào đủ sức chiến đấu. Hãy đọc thêm để hồi phục.");
+                return;
+            }
+            StartedBattle();
+            return;
+        }
+        st = Game().resolveEncounter(EncounterChoice::Pass, caught);
+        break;
+    case PendingEventKind::Trainer:
+        if (option == 0) {
+            battle_ = std::make_unique<PokemonBattle>();
+            if (!battle_->StartTrainer(ev)) {
+                battle_.reset();
+                view_.ShowError("Không có Pokémon nào đủ sức chiến đấu. Hãy đọc thêm để hồi phục.");
+                return;
+            }
+            StartedBattle();
+            return;
+        }
+        st = Game().resolveTrainer(false, reward);
+        break;
+    case PendingEventKind::Item: st = Game().acknowledgeItem(); break;
+    case PendingEventKind::Evolution:
+        st = Game().resolveEvolution(option == 0 ? EvolutionChoice::Evolve : EvolutionChoice::Cancel);
+        break;
+    case PendingEventKind::MoveLearn:
+        st = Game().resolveMoveLearn(option >= 0 && option < static_cast<int>(BATTLE_MOVE_SLOTS) ? option : -1);
+        break;
+    case PendingEventKind::None: break;
+    }
+    if (st != ServiceStatus::Ok) {
+        view_.ShowError("Không lưu được. Kiểm tra thẻ nhớ.");
+        return;
+    }
+    ShowHub();
+}
+
+// ---- Lists: party, box, Pokédex, bag, gyms -------------------------------------------------
+
+void PokemonApp::ShowParty() {
+    if (!Refresh()) return;
+    screen_ = Screen::Party;
+    std::vector<PokemonView::ListRow> rows;
+    for (int i = 0; i < snap_.partyCount; ++i) {
+        const PokemonRecord& r = snap_.party[i];
+        const int hp = CurrentHp(r), max_hp = MaxHp(r);
+        rows.push_back({NameOf(r), "Cấp " + std::to_string(levelForXp(r.totalXp)) + " · HP " + std::to_string(hp) + "/" + std::to_string(max_hp),
+                        i == 0 ? "Đầu đội" : "", r.speciesId, Permille(hp, max_hp), hp == 0, false});
+    }
+    view_.ShowList("Đội hình", rows, 0, 1, "Chạm một Pokémon để xem");
+}
+
+void PokemonApp::ShowSummary() {
+    screen_ = Screen::Summary;
+    view_.ShowSummary(SummaryOf(picked_, picked_in_party_));
+}
+
+void PokemonApp::ShowBox() {
+    if (!Refresh()) return;
+    screen_ = Screen::Box;
+    box_total_ = snap_.ownedCount > snap_.partyCount ? snap_.ownedCount - snap_.partyCount : 0;
+    const int pages = Pages(static_cast<int>(box_total_));
+    page_ = std::clamp(page_, 0, pages - 1);
+    std::array<PokemonRecord, PokemonView::kRowsPerPage> out{};
+    size_t count = 0;
+    box_page_.clear();
+    if (box_total_ > 0 && Game().readPcPage(PcOrder::CatchDate, static_cast<size_t>(page_) * PokemonView::kRowsPerPage, out, count) == ServiceStatus::Ok) {
+        for (size_t i = 0; i < count; ++i) box_page_.push_back(out[i]);
+    }
+    std::vector<PokemonView::ListRow> rows;
+    for (const PokemonRecord& r : box_page_) {
+        const int hp = CurrentHp(r), max_hp = MaxHp(r);
+        rows.push_back({NameOf(r), "Cấp " + std::to_string(levelForXp(r.totalXp)) + " · HP " + std::to_string(hp) + "/" + std::to_string(max_hp), "",
+                        r.speciesId, Permille(hp, max_hp), false, false});
+    }
+    view_.ShowList("Hộp PC", rows, page_, pages, "");
+}
+
+void PokemonApp::ShowDex() {
+    if (!Refresh()) return;
+    screen_ = Screen::Dex;
+    const int pages = Pages(KANTO_SPECIES_COUNT);
+    page_ = std::clamp(page_, 0, pages - 1);
+    std::vector<PokemonView::ListRow> rows;
+    for (int i = page_ * PokemonView::kRowsPerPage; i < std::min<int>(KANTO_SPECIES_COUNT, (page_ + 1) * PokemonView::kRowsPerPage); ++i) {
+        const uint16_t id = static_cast<uint16_t>(i + 1);
+        const bool seen = isSpeciesMarked(snap_.state.seenSpecies, id), caught = isSpeciesMarked(snap_.state.caughtSpecies, id);
+        char num[8];
+        std::snprintf(num, sizeof(num), "#%03u", static_cast<unsigned>(id));
+        const SpeciesData* s = speciesData(id);
+        rows.push_back({std::string(num) + "  " + (seen && s ? s->name : "???"),
+                        seen && s ? std::string("Hệ ") + PokemonView::TypeName(s->primaryType) +
+                                        (s->secondaryType != PokemonType::None ? std::string(" · ") + PokemonView::TypeName(s->secondaryType) : "")
+                                  : "Chưa gặp",
+                        "", seen ? id : uint16_t{0}, -1, !seen, caught});
+    }
+    view_.ShowList("Pokédex  " + std::to_string(countMarkedSpecies(snap_.state.caughtSpecies)) + "/151", rows, page_, pages,
+                   "");
+}
+
+void PokemonApp::ShowDexDetail(uint16_t species) {
+    dex_species_ = species;
+    screen_ = Screen::DexDetail;
+    const SpeciesData* s = speciesData(species);
+    if (!s) return;
+    std::string text = "Hệ " + std::string(PokemonView::TypeName(s->primaryType));
+    if (s->secondaryType != PokemonType::None) text += " · " + std::string(PokemonView::TypeName(s->secondaryType));
+    for (const EvolutionRule& r : evolutionsFor(species)) {
+        text += "\nTiến hóa thành " + PokemonBattle::SpeciesName(r.targetSpeciesId) +
+                (r.trigger == EvolutionTrigger::Level ? " ở cấp " + std::to_string(r.minimumLevel) : " bằng vật phẩm");
+    }
+    text += isSpeciesMarked(snap_.state.caughtSpecies, species) ? "\nBạn đã bắt được loài này." : "\nBạn chưa bắt được loài này.";
+    char num[8];
+    std::snprintf(num, sizeof(num), "#%03u", static_cast<unsigned>(species));
+    view_.ShowPrompt("Pokédex", species, std::string(num) + "  " + s->name, text, {"Quay lại"}, true);
+}
+
+void PokemonApp::ShowBag() {
+    if (!Refresh()) return;
+    screen_ = Screen::Bag;
+    bag_items_ = OwnedItems();
+    const int pages = Pages(static_cast<int>(bag_items_.size()));
+    page_ = std::clamp(page_, 0, pages - 1);
+    std::vector<PokemonView::ListRow> rows;
+    for (int i = page_ * PokemonView::kRowsPerPage; i < std::min<int>(static_cast<int>(bag_items_.size()), (page_ + 1) * PokemonView::kRowsPerPage); ++i) {
+        const uint8_t id = bag_items_[i];
+        const ItemData* d = itemData(id);
+        std::string note;
+        switch (d->category) {
+        case ItemCategory::Ball: note = "Dùng khi bắt Pokémon"; break;
+        case ItemCategory::Medicine: note = "Hồi phục"; break;
+        case ItemCategory::StatusCure: note = "Chữa trạng thái"; break;
+        case ItemCategory::Stone: note = "Tiến hóa"; break;
+        case ItemCategory::Candy: note = "Lên một cấp"; break;
+        case ItemCategory::PPRestore: note = "Hồi PP"; break;
+        case ItemCategory::Machine: note = "Dạy chiêu"; break;
+        case ItemCategory::PpUp: note = "Tăng PP tối đa"; break;
+        case ItemCategory::BattleBoost: note = "Dùng trong trận"; break;
+        case ItemCategory::Vitamin: note = "Tăng chỉ số"; break;
+        }
+        const bool usable = d->category != ItemCategory::Ball && d->category != ItemCategory::BattleBoost;
+        rows.push_back({d->name, note, "×" + std::to_string(OwnedCount(id)), 0, -1, !usable, false});
+    }
+    view_.ShowList("Túi đồ", rows, page_, pages, "Chạm một vật phẩm để dùng");
+}
+
+void PokemonApp::ShowItemTarget() {
+    if (!Refresh()) return;
+    screen_ = Screen::ItemTarget;
+    std::vector<PokemonView::ListRow> rows;
+    for (int i = 0; i < snap_.partyCount; ++i) {
+        const PokemonRecord& r = snap_.party[i];
+        const int hp = CurrentHp(r), max_hp = MaxHp(r);
+        rows.push_back({NameOf(r), "Cấp " + std::to_string(levelForXp(r.totalXp)) + " · HP " + std::to_string(hp) + "/" + std::to_string(max_hp),
+                        "", r.speciesId, Permille(hp, max_hp), false, false});
+    }
+    view_.ShowList("Dùng " + ItemLabel(item_) + " cho ai?", rows, 0, 1, "Chọn một Pokémon trong đội");
+}
+
+void PokemonApp::ShowItemSlot() {
+    screen_ = Screen::ItemSlot;
+    const BattleRecordEntry e = MovesOf(picked_);
+    std::vector<PokemonView::ListRow> rows;
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const MoveData* m = moveData(e.moves[i]);
+        if (!m) continue;
+        rows.push_back({m->name, std::string("Hệ ") + PokemonView::TypeName(m->type) + " · PP " + std::to_string(e.pp[i]) + "/" + std::to_string(maxPpFor(m->pp, e.ppUp[i])),
+                        "", 0, -1, false, false});
+    }
+    view_.ShowList("Chọn chiêu", rows, 0, 1, "Dùng " + ItemLabel(item_) + " cho chiêu nào?");
+}
+
+void PokemonApp::ShowGyms() {
+    if (!Refresh()) return;
+    screen_ = Screen::Gyms;
+    const int pages = Pages(GYM_COUNT);
+    page_ = std::clamp(page_, 0, pages - 1);
+    std::vector<PokemonView::ListRow> rows;
+    for (int i = page_ * PokemonView::kRowsPerPage; i < std::min<int>(GYM_COUNT, (page_ + 1) * PokemonView::kRowsPerPage); ++i) {
+        const uint8_t index = static_cast<uint8_t>(i + 1);
+        const GymData* g = gymData(index);
+        if (!g) continue;
+        const GymProgress p = gymProgressFor(snap_.state.battleProgress, index);
+        std::string note = g->badgeName[0] ? "Huy hiệu " + std::string(g->badgeName) : "Tứ Đại Thiên Vương";
+        if (index == CHAMPION_GYM_INDEX) note = "Nhà vô địch";
+        rows.push_back({g->leaderName, note,
+                        p == GymProgress::Available ? "Thách đấu" : p == GymProgress::Locked ? "Khóa" : "Đã thắng", 0, -1,
+                        p == GymProgress::Locked, p == GymProgress::Defeated});
+    }
+    view_.ShowList("Thách đấu", rows, page_, pages, "Thắng lần lượt từng người để mở khóa người kế tiếp");
+}
+
+// ---- Battle screens -----------------------------------------------------------------------------
+
+void PokemonApp::StartedBattle() {
+    bmenu_ = battle_->must_switch() ? BattleMenu::Switch : BattleMenu::Main;
+    screen_ = Screen::Battle;
+    ShowBattle(true);
+}
+
+PokemonView::Battle PokemonApp::BattleScreen() const {
+    PokemonView::Battle b;
+    auto fill = [](PokemonView::Fighter& f, const BattleCombatant& c) {
+        f.species = c.speciesId;
+        f.name = PokemonBattle::SpeciesName(c.speciesId);
+        f.level = c.level;
+        f.hp = c.currentHp;
+        f.max_hp = c.maxHp;
+        f.gender = c.gender;
+        f.shiny = c.isShiny;
+        f.status = StatusName(c.status);
+    };
+    fill(b.opponent, battle_->opponent());
+    fill(b.player, battle_->player());
+    if (battle_->kind() != PokemonBattle::Kind::Wild) b.opponent.name = battle_->TrainerName() + ": " + b.opponent.name;
+    b.log = battle_->log();
+
+    const bool wild = battle_->kind() == PokemonBattle::Kind::Wild;
+    auto& bt = b.buttons;
+    if (battle_->must_switch() || bmenu_ == BattleMenu::Switch) {
+        b.menu_title = battle_->must_switch() ? "Chọn Pokémon tiếp theo" : "Đổi Pokémon";
+        PokemonBattle& bb = *battle_;
+        for (int slot : bb.SwitchTargets()) {
+            const PokemonRecord& r = bb.snapshot().party[slot];
+            const int hp = CurrentHp(r);
+            bt.push_back({NameOf(r), "Cấp " + std::to_string(levelForXp(r.totalXp)) + " · HP " + std::to_string(hp) + "/" + std::to_string(MaxHp(r)), true});
+        }
+        b.back_button = !battle_->must_switch();
+    } else if (bmenu_ == BattleMenu::Moves) {
+        b.menu_title = "Chọn chiêu";
+        for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+            const BattleMoveSlot& m = battle_->player().moves[i];
+            const MoveData* d = moveData(m.moveId);
+            if (!d) continue;
+            bt.push_back({d->name, std::string(PokemonView::TypeName(d->type)) + " · PP " + std::to_string(m.currentPp) + "/" +
+                                       std::to_string(maxPpFor(d->pp, battle_->player().ppUp[i])),
+                          m.currentPp > 0 || !MovesHavePp()});
+        }
+        b.back_button = true;
+    } else if (bmenu_ == BattleMenu::Balls) {
+        b.menu_title = "Chọn bóng";
+        static const char* const kBalls[4] = {"Poké Ball", "Great Ball", "Ultra Ball", "Master Ball"};
+        for (int i = 0; i < 4; ++i) {
+            const int n = battle_->snapshot().state.bagCounts[i];
+            bt.push_back({kBalls[i], "Còn " + std::to_string(n), n > 0});
+        }
+        b.back_button = true;
+    } else if (bmenu_ == BattleMenu::Target) {
+        b.menu_title = "Dùng " + ItemLabel(battle_item_) + " cho ai?";
+        const PokemonSnapshot& sn = battle_->snapshot();
+        for (int i = 0; i < sn.partyCount && i < 8; ++i) {
+            const PokemonRecord& r = sn.party[i];
+            const int hp = CurrentHp(r);
+            bt.push_back({NameOf(r), hp == 0 ? "Đã gục" : "HP " + std::to_string(hp) + "/" + std::to_string(MaxHp(r)), true});
+        }
+        b.back_button = true;
+    } else if (bmenu_ == BattleMenu::Bag) {
+        b.menu_title = "Dùng vật phẩm";
+        for (uint8_t id : bag_items_) bt.push_back({ItemLabel(id), "Còn " + std::to_string(OwnedCount(id)), true});
+        if (bt.empty()) b.menu_title = "Không có vật phẩm dùng được";
+        b.back_button = true;
+    } else {
+        bt.push_back({"Chiến đấu", {}, true});
+        if (wild) bt.push_back({"Bóng", {}, true});
+        bt.push_back({"Túi", {}, true});
+        bt.push_back({"Đổi", {}, true});
+        if (wild) bt.push_back({"Chạy", {}, true});
+    }
+    return b;
+}
+
+void PokemonApp::ShowBattle(bool full) {
+    if (!battle_) return;
+    view_.ShowBattle(BattleScreen(), full);
+}
+
+void PokemonApp::ShowBattleEnd() {
+    if (!battle_) {
+        ShowHub();
+        return;
+    }
+    screen_ = Screen::BattleEnd;
+    const char* heading = "Trận đấu kết thúc";
+    uint16_t species = 0;
+    switch (battle_->end()) {
+    case PokemonBattle::End::Won: heading = "Chiến thắng!"; if (battle_->kind() == PokemonBattle::Kind::Wild) species = battle_->opponent().realSpeciesId(); break;
+    case PokemonBattle::End::Caught: heading = "Bắt được rồi!"; species = battle_->opponent().realSpeciesId(); break;
+    case PokemonBattle::End::Lost: heading = "Bạn đã thua"; break;
+    case PokemonBattle::End::Ran: heading = "Đã chạy thoát"; break;
+    case PokemonBattle::End::Passed: heading = "Rời khỏi trận"; break;
+    case PokemonBattle::End::BoxFull: heading = "Hộp PC đã đầy"; break;
+    case PokemonBattle::End::Error: heading = "Có lỗi"; break;
+    case PokemonBattle::End::None: break;
+    }
+    std::string art;
+    if (battle_->kind() == PokemonBattle::Kind::Gym) art = pokemon_art::TrainerPath(battle_->gym_index());
+    else if (battle_->kind() == PokemonBattle::Kind::Trainer) art = pokemon_art::ClassPath(battle_->trainer_class());
+    if (battle_->end() == PokemonBattle::End::Caught) {
+        view_.ShowPrompt("Kết quả", species, heading, battle_->result_text() + "\nBạn có muốn đặt biệt danh không?",
+                         {"Đặt biệt danh", "Giữ tên loài"}, false);
+    } else {
+        view_.ShowPrompt("Kết quả", species, heading, battle_->result_text(), {"Tiếp tục"}, false, art);
+    }
+}
+
+void PokemonApp::LeaveBattle() {
+    const bool gym = battle_ && battle_->kind() == PokemonBattle::Kind::Gym;
+    const bool champion = gym && battle_->gym_index() == CHAMPION_GYM_INDEX && battle_->end() == PokemonBattle::End::Won;
+    battle_.reset();
+    if (champion) {
+        ShowHof();
+    } else if (gym) {
+        page_ = 0;
+        ShowGyms();
+    } else {
+        ShowHub();
+    }
+}
+
+void PokemonApp::AfterBattleAction() {
+    if (battle_->end() != PokemonBattle::End::None) {
+        ShowBattleEnd();
+        return;
+    }
+    bmenu_ = battle_->must_switch() ? BattleMenu::Switch : BattleMenu::Main;
+    ShowBattle();
+}
+
+void PokemonApp::BattleTouch(const PokemonView::Hit& hit) {
+    if (!battle_) return;
+    if (hit.kind == PokemonView::Kind::kConfirm) { // the "Quay lại" strip
+        bmenu_ = BattleMenu::Main;
+        ShowBattle();
+        return;
+    }
+    if (hit.kind != PokemonView::Kind::kOption) return;
+    const bool wild = battle_->kind() == PokemonBattle::Kind::Wild;
+    PokemonBattle& b = *battle_;
+    if (b.must_switch() || bmenu_ == BattleMenu::Switch) {
+        const std::vector<int> targets = b.SwitchTargets();
+        if (hit.index < 0 || hit.index >= static_cast<int>(targets.size())) return;
+        b.Switch(targets[hit.index]);
+        AfterBattleAction();
+        return;
+    }
+    switch (bmenu_) {
+    case BattleMenu::Main: {
+        // Buttons: Fight, [Balls], Bag, Switch, [Run]
+        int i = hit.index;
+        if (i == 0) { bmenu_ = BattleMenu::Moves; ShowBattle(); return; }
+        --i;
+        if (wild) {
+            if (i == 0) { bmenu_ = BattleMenu::Balls; ShowBattle(); return; }
+            --i;
+        }
+        if (i == 0) { // bag
+            Refresh();
+            bag_items_.clear();
+            for (uint8_t id : OwnedItems()) {
+                const ItemData* d = itemData(id);
+                if (d && (d->category == ItemCategory::Medicine || d->category == ItemCategory::StatusCure ||
+                          d->category == ItemCategory::BattleBoost)) {
+                    bag_items_.push_back(id);
+                }
+            }
+            bmenu_ = BattleMenu::Bag;
+            ShowBattle();
+            return;
+        }
+        if (i == 1) { // switch
+            if (b.SwitchTargets().empty()) return;
+            bmenu_ = BattleMenu::Switch;
+            ShowBattle();
+            return;
+        }
+        if (wild && i == 2) { // run
+            b.Run();
+            AfterBattleAction();
+        }
+        return;
+    }
+    case BattleMenu::Moves: {
+        int n = 0;
+        for (size_t slot = 0; slot < BATTLE_MOVE_SLOTS; ++slot) {
+            if (!moveData(b.player().moves[slot].moveId)) continue;
+            if (n++ != hit.index) continue;
+            if (b.player().moves[slot].currentPp == 0 && MovesHavePp()) return;
+            bmenu_ = BattleMenu::Main;
+            b.Fight(static_cast<int>(slot));
+            AfterBattleAction();
+            return;
+        }
+        return;
+    }
+    case BattleMenu::Balls:
+        if (hit.index < 0 || hit.index > 3 || b.snapshot().state.bagCounts[hit.index] == 0) return;
+        bmenu_ = BattleMenu::Main;
+        b.Throw(static_cast<BallKind>(hit.index));
+        AfterBattleAction();
+        return;
+    case BattleMenu::Bag: {
+        if (hit.index < 0 || hit.index >= static_cast<int>(bag_items_.size())) return;
+        const uint8_t id = bag_items_[hit.index];
+        const ItemData* d = itemData(id);
+        bool used = false;
+        if (d && d->category == ItemCategory::BattleBoost) {
+            used = b.UseBoost(id);
+        } else if (b.snapshot().partyCount > 1) { // the fighter or another one: ask
+            battle_item_ = id;
+            bmenu_ = BattleMenu::Target;
+            ShowBattle();
+            return;
+        } else {
+            used = b.UseMedicine(id, b.party_slot());
+        }
+        bmenu_ = BattleMenu::Main;
+        if (!used) {
+            ShowBattle();
+            view_.ShowError("Không dùng được lúc này.");
+            return;
+        }
+        AfterBattleAction();
+        return;
+    }
+    case BattleMenu::Target:
+        if (hit.index < 0 || hit.index >= b.snapshot().partyCount) return;
+        bmenu_ = BattleMenu::Main;
+        if (!b.UseMedicine(battle_item_, hit.index)) {
+            ShowBattle();
+            view_.ShowError("Không có tác dụng với Pokémon này.");
+            return;
+        }
+        AfterBattleAction();
+        return;
+    case BattleMenu::Switch: return;
+    }
+}
+
+// ---- Using items, the summary's buttons ----------------------------------------------------
+
+void PokemonApp::UseItem(uint8_t item_id, uint32_t record_id, int slot) {
+    const ItemData* d = itemData(item_id);
+    if (!d) return;
+    PokemonRecord r{};
+    Game().readRecord(record_id, r);
+    const std::string who = NameOf(r), what = ItemLabel(item_id);
+    bool ok = false;
+    std::string extra;
+    switch (d->category) {
+    case ItemCategory::Stone:
+        ok = Game().useEvolutionItem(record_id, static_cast<EvolutionItem>(item_id)) == ServiceStatus::Ok;
+        extra = ok ? who + " đang tiến hóa! Xem ở màn hình chính." : who + " không phản ứng với " + what + ".";
+        break;
+    case ItemCategory::Medicine:
+    case ItemCategory::StatusCure:
+    case ItemCategory::Candy:
+    case ItemCategory::PPRestore:
+        ok = Game().useConsumableAndConsumeItem(record_id, item_id, ConsumableUse{slot, false}) == UseConsumableOutcome::Applied;
+        extra = ok ? "Đã dùng " + what + " cho " + who + "." : what + " không có tác dụng với " + who + " lúc này.";
+        break;
+    case ItemCategory::Machine: {
+        const TeachMoveOutcome out = Game().teachMoveAndConsumeItem(record_id, d->teachesMoveId, item_id, slot);
+        if (out == TeachMoveOutcome::MovesetFull) {
+            picked_ = r;
+            screen_ = Screen::ItemSlot;
+            ShowItemSlot();
+            return;
+        }
+        ok = out == TeachMoveOutcome::Learned;
+        extra = ok ? who + " đã học được chiêu mới." : out == TeachMoveOutcome::AlreadyKnown ? who + " đã biết chiêu này rồi."
+                : out == TeachMoveOutcome::Incompatible ? who + " không thể học chiêu này." : "Không dùng được.";
+        break;
+    }
+    case ItemCategory::PpUp:
+        ok = Game().usePpUp(record_id, static_cast<uint8_t>(slot)) == ServiceStatus::Ok;
+        extra = ok ? "PP tối đa của chiêu đã tăng." : "Chiêu này không thể tăng thêm PP.";
+        break;
+    case ItemCategory::Vitamin:
+        ok = Game().useVitamin(record_id, item_id) == ServiceStatus::Ok;
+        extra = ok ? "Chỉ số của " + who + " đã tăng." : who + " không thể dùng thêm " + what + ".";
+        break;
+    default:
+        extra = "Vật phẩm này chỉ dùng trong trận đấu.";
+        break;
+    }
+    Refresh();
+    Show(ok ? "Đã dùng" : "Không dùng được", extra, Screen::Bag);
+}
+
+void PokemonApp::SummaryButton(int index) {
+    // Re-derive the button's meaning from the labels shown.
+    const PokemonView::Summary s = SummaryOf(picked_, picked_in_party_);
+    if (index < 0 || index >= static_cast<int>(s.buttons.size())) return;
+    const std::string& label = s.buttons[index];
+    PokemonService& g = Game();
+    if (label == "Đặt lên đầu đội") {
+        int slot = 0;
+        for (int i = 0; i < snap_.partyCount; ++i) if (snap_.party[i].recordId == picked_.recordId) slot = i;
+        if (g.movePartyMember(static_cast<uint8_t>(slot), 0) == ServiceStatus::Ok) { page_ = 0; ShowParty(); }
+        else view_.ShowError("Không đổi được. Kiểm tra thẻ nhớ.");
+    } else if (label == "Gửi vào hộp PC") {
+        const ServiceStatus st = g.depositPokemon(picked_.recordId);
+        if (st == ServiceStatus::Ok) ShowParty();
+        else view_.ShowError(st == ServiceStatus::LastPokemon ? "Không thể gửi Pokémon cuối cùng." : "Không gửi được.");
+    } else if (label == "Đưa vào đội") {
+        const ServiceStatus st = g.withdrawPokemon(picked_.recordId);
+        if (st == ServiceStatus::Ok) { page_ = 0; ShowBox(); }
+        else view_.ShowError(st == ServiceStatus::PartyFull ? "Đội hình đã đầy (6 Pokémon)." : "Không đưa vào được.");
+    } else if (label == "Thả đi") {
+        const ServiceStatus st = g.releasePokemon(picked_.recordId);
+        if (st == ServiceStatus::Ok) { page_ = 0; ShowBox(); }
+        else view_.ShowError("Không thả được Pokémon này.");
+    } else if (label == "Tiến hóa") {
+        if (g.evolveNow(picked_.recordId) == ServiceStatus::Ok) ShowParty();
+        else view_.ShowError("Chưa thể tiến hóa.");
+    } else if (label == "Chiêu") {
+        ShowMoveset();
+    } else if (label == "Đổi tên") {
+        host_.PokemonType("Đổi tên", "Tên mới cho " + PokemonBattle::SpeciesName(picked_.speciesId) + " (để trống: tên loài)", "",
+                          [this](bool save, const std::string& text) {
+                              if (save) {
+                                  if (text.size() > kNicknameBytes) {
+                                      ShowSummary();
+                                      view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự).");
+                                      return;
+                                  }
+                                  Game().renamePokemon(picked_.recordId, text);
+                                  Game().readRecord(picked_.recordId, picked_);
+                              }
+                              ShowSummary();
+                          });
+    }
+}
+
+// ---- First companion ----------------------------------------------------------------------------
+
+void PokemonApp::CreateStarter(const std::string& nickname) {
+    const SpeciesData* s = speciesData(species_);
+    // No nickname is saved as "" (like the game): the name then follows the species when it evolves.
+    const std::string& name = nickname;
+    if (name.size() > kNicknameBytes) {
+        screen_ = Screen::Nick;
+        view_.ShowNickAsk(species_, gender_);
+        view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự). Hãy chọn tên ngắn hơn.");
+        return;
+    }
+    if (!s || Game().createStarter(species_, gender_, name) != ServiceStatus::Ok) {
+        screen_ = Screen::Nick;
+        view_.ShowNickAsk(species_, gender_);
+        view_.ShowError("Không lưu được lựa chọn. Kiểm tra thẻ nhớ.");
+        return;
+    }
+    ShowHub();
+}
+
+// ---- Touch and back ---------------------------------------------------------------------------
+
+void PokemonApp::PageBy(int delta) {
+    page_ = std::max(0, page_ + delta);
+    switch (screen_) {
+    case Screen::Box: ShowBox(); break;
+    case Screen::Dex: ShowDex(); break;
+    case Screen::Bag: ShowBag(); break;
+    case Screen::Gyms: ShowGyms(); break;
+    default: break;
+    }
+}
+
+void PokemonApp::Back() {
+    switch (screen_) {
+    case Screen::Nick: screen_ = Screen::Gender; view_.ShowGender(species_); break;
+    case Screen::Gender: screen_ = Screen::Choose; view_.ShowChoose(starter_sel_); break;
+    case Screen::Choose:
+    case Screen::Hub: host_.PokemonExit(); break;
+    case Screen::Party:
+    case Screen::Dex:
+    case Screen::Bag:
+    case Screen::Box:
+    case Screen::Gyms:
+    case Screen::Event:
+    case Screen::MoveLearn: page_ = 0; ShowHub(); break;
+    case Screen::Message:
+        if (clear_received_) { // the items notice: seen, even if left with BOOT
+            Game().clearReceivedItems();
+            clear_received_ = false;
+        }
+        if (message_next_ == Screen::Bag) ShowBag();
+        else if (message_next_ == Screen::Gyms) ShowGyms();
+        else ShowHub();
+        break;
+    case Screen::Summary: page_ = 0; if (summary_from_ == Screen::Box) ShowBox(); else ShowParty(); break;
+    case Screen::DexDetail: ShowDex(); break;
+    case Screen::Moveset: ShowSummary(); break;
+    case Screen::MovePick: ShowMoveset(); break;
+    case Screen::ItemTarget: ShowBag(); break;
+    case Screen::ItemSlot: ShowBag(); break;
+    case Screen::GymAsk: ShowGyms(); break;
+    case Screen::Card: ShowHub(); break;
+    case Screen::Hof:
+    case Screen::Reset1:
+    case Screen::Reset2: ShowCard(); break;
+    case Screen::Battle:
+        if (bmenu_ != BattleMenu::Main && battle_ && !battle_->must_switch()) { bmenu_ = BattleMenu::Main; ShowBattle(); }
+        break; // no leaving a fight with the back key: Run is the way out
+    case Screen::BattleEnd: LeaveBattle(); break;
+    }
+}
+
+void PokemonApp::Touch(int x, int y, Gesture g) {
+    const bool pageable = screen_ == Screen::Box || screen_ == Screen::Dex || screen_ == Screen::Bag || screen_ == Screen::Gyms;
+    if (pageable && (g == Gesture::kSwipeLeft || g == Gesture::kSwipeRight)) {
+        PageBy(g == Gesture::kSwipeLeft ? 1 : -1);
+        return;
+    }
+    if (g != Gesture::kTap) return;
+    const PokemonView::Hit hit = view_.HitTest(x, y);
+    if (hit.kind == PokemonView::Kind::kBack) {
+        Back();
+        return;
+    }
+    switch (screen_) {
+    case Screen::Choose:
+        if (hit.kind == PokemonView::Kind::kCard) {
+            starter_sel_ = hit.index;
+            view_.ShowChoose(starter_sel_, false);
+        } else if (hit.kind == PokemonView::Kind::kConfirm && starter_sel_ >= 0) {
+            species_ = PokemonView::kStarters[starter_sel_];
+            screen_ = Screen::Gender;
+            view_.ShowGender(species_);
+        }
+        return;
+    case Screen::Gender:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        gender_ = hit.index == 0 ? Gender::Male : Gender::Female;
+        screen_ = Screen::Nick;
+        view_.ShowNickAsk(species_, gender_);
+        return;
+    case Screen::Nick:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 1) {
+            CreateStarter("");
+            return;
+        }
+        host_.PokemonType("Biệt danh", std::string("Đặt tên cho ") + PokemonBattle::SpeciesName(species_) + " (để trống: giữ tên loài)", "",
+                          [this](bool save, const std::string& text) {
+                              if (save) {
+                                  CreateStarter(text);
+                              } else {
+                                  screen_ = Screen::Nick;
+                                  view_.ShowNickAsk(species_, gender_);
+                              }
+                          });
+        return;
+    case Screen::Hub:
+        if (hit.kind == PokemonView::Kind::kConfirm) { // the banner
+            ShowEvent();
+        } else if (hit.kind == PokemonView::Kind::kCard) { // the companion
+            picked_ = snap_.party[0];
+            picked_in_party_ = true;
+            summary_from_ = Screen::Party;
+            ShowSummary();
+        } else if (hit.kind == PokemonView::Kind::kRow) {
+            page_ = 0;
+            switch (hit.index) {
+            case 0: ShowParty(); break;
+            case 1: ShowDex(); break;
+            case 2: ShowBox(); break;
+            case 3: ShowBag(); break;
+            case 4: ShowGyms(); break;
+            case 5: ShowCard(); break;
+            }
+        }
+        return;
+    case Screen::Event:
+        if (hit.kind == PokemonView::Kind::kOption) ResolveFrontEvent(hit.index);
+        return;
+    case Screen::MoveLearn:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            // Rows list the moves it knows, skipping empty slots: back to the slot number (-1: keep them all).
+            int slot = -1;
+            if (const PendingEvent* front = pendingEventFront(snap_.state)) {
+                PokemonRecord r{};
+                if (Game().readRecord(front->recordId, r) == ServiceStatus::Ok) {
+                    const BattleRecordEntry e = MovesOf(r);
+                    int n = 0;
+                    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+                        if (!moveData(e.moves[i])) continue;
+                        if (n++ == hit.index) {
+                            slot = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
+            }
+            ResolveFrontEvent(slot);
+        }
+        return;
+    case Screen::Message:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (clear_received_) {
+            Game().clearReceivedItems();
+            clear_received_ = false;
+        }
+        switch (message_next_) {
+        case Screen::Bag: ShowBag(); break;
+        case Screen::Gyms: ShowGyms(); break;
+        default: ShowHub(); break;
+        }
+        return;
+    case Screen::Party:
+        if (hit.kind == PokemonView::Kind::kRow && hit.index < snap_.partyCount) {
+            picked_ = snap_.party[hit.index];
+            picked_in_party_ = true;
+            summary_from_ = Screen::Party;
+            ShowSummary();
+        }
+        return;
+    case Screen::Box:
+        if (hit.kind == PokemonView::Kind::kRow && hit.index < static_cast<int>(box_page_.size())) {
+            picked_ = box_page_[hit.index];
+            picked_in_party_ = false;
+            summary_from_ = Screen::Box;
+            ShowSummary();
+        }
+        return;
+    case Screen::Summary:
+        if (hit.kind == PokemonView::Kind::kOption) SummaryButton(hit.index);
+        return;
+    case Screen::Moveset:
+        if (hit.kind == PokemonView::Kind::kRow && hit.index >= 0 && hit.index < static_cast<int>(BATTLE_MOVE_SLOTS)) {
+            moveset_slot_ = hit.index;
+            ShowMovePick();
+        }
+        return;
+    case Screen::MovePick:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            if (hit.index < static_cast<int>(pick_moves_.size())) {
+                if (Game().learnMoveIntoSlot(picked_.recordId, static_cast<uint8_t>(moveset_slot_), pick_moves_[hit.index]) == ServiceStatus::Ok) {
+                    ShowMoveset();
+                } else {
+                    view_.ShowError("Không học được chiêu này.");
+                }
+            } else if (Game().forgetMove(picked_.recordId, static_cast<uint8_t>(moveset_slot_)) == ServiceStatus::Ok) {
+                ShowMoveset();
+            } else {
+                view_.ShowError("Không thể quên chiêu cuối cùng.");
+            }
+        }
+        return;
+    case Screen::Dex:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            const int id = page_ * PokemonView::kRowsPerPage + hit.index + 1;
+            if (id >= 1 && id <= KANTO_SPECIES_COUNT && isSpeciesMarked(snap_.state.seenSpecies, static_cast<uint16_t>(id))) {
+                ShowDexDetail(static_cast<uint16_t>(id));
+            }
+        }
+        return;
+    case Screen::DexDetail:
+        if (hit.kind == PokemonView::Kind::kOption) ShowDex();
+        return;
+    case Screen::Bag:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            const int i = page_ * PokemonView::kRowsPerPage + hit.index;
+            if (i < 0 || i >= static_cast<int>(bag_items_.size())) return;
+            const ItemData* d = itemData(bag_items_[i]);
+            if (!d || d->category == ItemCategory::Ball || d->category == ItemCategory::BattleBoost) {
+                Show("Chưa dùng được", "Vật phẩm này chỉ dùng trong trận đấu.", Screen::Bag);
+                return;
+            }
+            item_ = bag_items_[i];
+            ShowItemTarget();
+        }
+        return;
+    case Screen::ItemTarget:
+        if (hit.kind == PokemonView::Kind::kRow && hit.index < snap_.partyCount) {
+            picked_ = snap_.party[hit.index];
+            const ItemData* d = itemData(item_);
+            if (d && (d->category == ItemCategory::PpUp || (d->category == ItemCategory::PPRestore && restoresSingleMovePp(item_)))) {
+                ShowItemSlot();
+            } else {
+                UseItem(item_, picked_.recordId, -1);
+            }
+        }
+        return;
+    case Screen::ItemSlot:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            const BattleRecordEntry e = MovesOf(picked_);
+            int n = 0;
+            for (size_t slot = 0; slot < BATTLE_MOVE_SLOTS; ++slot) {
+                if (!moveData(e.moves[slot])) continue;
+                if (n++ == hit.index) {
+                    UseItem(item_, picked_.recordId, static_cast<int>(slot));
+                    return;
+                }
+            }
+        }
+        return;
+    case Screen::Gyms:
+        if (hit.kind == PokemonView::Kind::kRow) {
+            const uint8_t index = static_cast<uint8_t>(page_ * PokemonView::kRowsPerPage + hit.index + 1);
+            const GymData* gd = gymData(index);
+            if (!gd) return;
+            if (gymProgressFor(snap_.state.battleProgress, index) != GymProgress::Available) {
+                Show("Chưa thể thách đấu", gymProgressFor(snap_.state.battleProgress, index) == GymProgress::Locked
+                                              ? "Hãy thắng những người trước đó trước."
+                                              : "Bạn đã thắng người này rồi.",
+                     Screen::Gyms);
+                return;
+            }
+            gym_ = index;
+            screen_ = Screen::GymAsk;
+            view_.ShowPrompt("Thách đấu", 0, std::string("Thách đấu ") + gd->leaderName + "?",
+                             "Trận đấu dùng đội hình của bạn. Thua thì không mất gì, chỉ cần luyện thêm.",
+                             {"Thách đấu", "Để sau"}, true, pokemon_art::TrainerPath(index));
+        }
+        return;
+    case Screen::GymAsk:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 1) {
+            ShowGyms();
+            return;
+        }
+        battle_ = std::make_unique<PokemonBattle>();
+        if (!battle_->StartGym(gym_)) {
+            battle_.reset();
+            ShowGyms();
+            view_.ShowError("Không có Pokémon nào đủ sức chiến đấu. Hãy đọc thêm để hồi phục.");
+            return;
+        }
+        StartedBattle();
+        return;
+    case Screen::Card:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (Game().peekHallOfFame().cleared && hit.index == 0) {
+            ShowHof();
+        } else {
+            screen_ = Screen::Reset1;
+            view_.ShowPrompt("Đặt lại tiến trình", 0, "Đặt lại tiến trình?", "Toàn bộ Pokémon, vật phẩm và huy hiệu sẽ bị xóa.",
+                             {"Hủy", "Tiếp tục"});
+        }
+        return;
+    case Screen::Hof:
+        return;
+    case Screen::Reset1:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 0) {
+            ShowCard();
+        } else {
+            screen_ = Screen::Reset2;
+            view_.ShowPrompt("Đặt lại tiến trình", 0, "Xóa tất cả?", "Việc này không thể hoàn tác. Bạn sẽ chọn lại Pokémon khởi đầu.",
+                             {"Hủy", "Xóa tất cả"});
+        }
+        return;
+    case Screen::Reset2:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (hit.index == 0) {
+            ShowCard();
+        } else if (Game().reset() == ServiceStatus::Ok) {
+            host_.PokemonExit();
+        } else {
+            ShowCard();
+            view_.ShowError("Không đặt lại được. Kiểm tra thẻ nhớ.");
+        }
+        return;
+    case Screen::Battle:
+        BattleTouch(hit);
+        return;
+    case Screen::BattleEnd:
+        if (hit.kind != PokemonView::Kind::kOption) return;
+        if (battle_ && battle_->end() == PokemonBattle::End::Caught && hit.index == 0) {
+            const uint32_t record = battle_->caught_record();
+            const std::string species = PokemonBattle::SpeciesName(battle_->opponent().realSpeciesId());
+            host_.PokemonType("Biệt danh", "Đặt tên cho " + species + " (để trống: giữ tên loài)", "",
+                              [this, record](bool save, const std::string& text) {
+                                  if (save && !text.empty()) {
+                                      if (text.size() > kNicknameBytes) {
+                                          ShowBattleEnd();
+                                          view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự).");
+                                          return;
+                                      }
+                                      Game().renamePokemon(record, text);
+                                  }
+                                  LeaveBattle();
+                              });
+            return;
+        }
+        LeaveBattle();
+        return;
+    }
+}
+
+// ---- Trainer card, Hall of Fame, resetting the save ---------------------------------------
+
+bool PokemonApp::MovesHavePp() const {
+    if (!battle_) return true;
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const BattleMoveSlot& m = battle_->player().moves[i];
+        if (m.moveId != 0 && m.currentPp > 0) return true;
+    }
+    return false;
+}
+
+void PokemonApp::ShowCard() {
+    if (!Refresh() || snap_.partyCount == 0) {
+        Open();
+        return;
+    }
+    screen_ = Screen::Card;
+    PokemonView::Card c;
+    c.leader = snap_.party[0];
+    c.lifetime_minutes = snap_.state.lifetimeMinutes;
+    c.progress = snap_.state.battleProgress;
+    for (uint8_t b : snap_.state.seenSpecies) c.seen += __builtin_popcount(b);
+    for (uint8_t b : snap_.state.caughtSpecies) c.caught += __builtin_popcount(b);
+    c.owned = snap_.ownedCount;
+    if (Game().peekHallOfFame().cleared) c.buttons.push_back("Đại sảnh Danh vọng");
+    c.buttons.push_back("Đặt lại tiến trình");
+    view_.ShowCard(c);
+}
+
+void PokemonApp::ShowHof() {
+    screen_ = Screen::Hof;
+    const HallOfFameState hof = Game().peekHallOfFame();
+    std::vector<PokemonView::ListRow> rows;
+    for (const HallOfFameMember& m : hof.members) {
+        if (m.speciesId == 0) continue;
+        const std::string nick = m.nickname[0] ? std::string(m.nickname.data(), strnlen(m.nickname.data(), m.nickname.size()))
+                                                : PokemonBattle::SpeciesName(m.speciesId);
+        rows.push_back({nick, "Cấp " + std::to_string(m.level) + (m.shiny ? " · dị sắc" : "") +
+                                  (m.gender == Gender::Male ? " · đực" : m.gender == Gender::Female ? " · cái" : ""),
+                        "", m.speciesId, -1, false, true});
+    }
+    view_.ShowList("Đại sảnh Danh vọng", rows, 0, 1,
+                   hof.cleared ? "Đội hình khi bạn trở thành Nhà vô địch, sau " + std::to_string(hof.lifetimeMinutesAtClear / 60) + " giờ đọc"
+                               : "Hãy đánh bại Nhà vô địch để ghi tên vào đây");
+}
+
+// ---- A Pokémon's moves: relearn or forget ---------------------------------------------------
+
+// The moves it could learn by its level and does not know now (what the game lets you relearn).
+std::vector<uint8_t> PokemonApp::Learnable(const PokemonRecord& r) const {
+    const BattleRecordEntry e = MovesOf(r);
+    const uint8_t level = levelForXp(r.totalXp);
+    std::vector<uint8_t> out;
+    for (const LearnsetEntry& l : learnsetFor(r.speciesId)) {
+        if (l.level > level) continue;
+        bool known = false;
+        for (uint8_t m : e.moves) known = known || m == l.moveId;
+        if (!known && std::find(out.begin(), out.end(), l.moveId) == out.end()) out.push_back(l.moveId);
+    }
+    return out;
+}
+
+void PokemonApp::ShowMoveset() {
+    screen_ = Screen::Moveset;
+    const BattleRecordEntry e = MovesOf(picked_);
+    std::vector<PokemonView::ListRow> rows;
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const MoveData* m = moveData(e.moves[i]);
+        if (m) {
+            rows.push_back({m->name,
+                            std::string("Hệ ") + PokemonView::TypeName(m->type) + (m->power ? " · sức mạnh " + std::to_string(m->power) : "") +
+                                " · PP " + std::to_string(e.pp[i]) + "/" + std::to_string(maxPpFor(m->pp, e.ppUp[i])),
+                            "", 0, -1, false, false});
+        } else {
+            rows.push_back({"(trống)", "Chạm để học một chiêu", "", 0, -1, true, false});
+        }
+    }
+    view_.ShowList("Chiêu của " + NameOf(picked_), rows, 0, 1, "Chạm một ô để đổi chiêu");
+}
+
+void PokemonApp::ShowMovePick() {
+    screen_ = Screen::MovePick;
+    pick_moves_ = Learnable(picked_);
+    const BattleRecordEntry e = MovesOf(picked_);
+    std::vector<PokemonView::ListRow> rows;
+    for (uint8_t id : pick_moves_) {
+        const MoveData* m = moveData(id);
+        if (!m) continue;
+        rows.push_back({m->name,
+                        std::string("Hệ ") + PokemonView::TypeName(m->type) + (m->power ? " · sức mạnh " + std::to_string(m->power) : "") +
+                            " · PP " + std::to_string(m->pp),
+                        "", 0, -1, false, false});
+    }
+    if (e.moves[moveset_slot_] != 0) rows.push_back({"Quên chiêu này", "Để trống ô này", "", 0, -1, false, false});
+    view_.ShowList("Học chiêu cho ô " + std::to_string(moveset_slot_ + 1), rows, 0, 1,
+                   pick_moves_.empty() ? "Chưa có chiêu nào để học lại" : "Chọn chiêu để học, thay thế chiêu trong ô");
+}

@@ -33,6 +33,9 @@
 #include "panel_view.h"
 #include "sd_fonts.h"
 #include "dictionary.h"
+#include "PokemonDevice.h"
+#include "pokemon_app.h"
+#include "pokemon_reading.h"
 #include "reading_stats.h"
 #include "stats_view.h"
 #include "metalio_rtc.h"
@@ -104,6 +107,7 @@ enum class Mode {
     Desk,       // Desk's pages (clock, month, PC, Pomodoro)
     Update,     // firmware update (Settings › Cập nhật phần mềm)
     Files,      // the file manager (Thêm › Quản lý tệp)
+    Pokemon,    // Thêm › Pokémon: choosing the first companion, then its card
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -199,6 +203,7 @@ void OnTouchContacts(int n, const int* ids, const int* lx, const int* ly, const 
 bool MountSd() {
     if (metalio_sd_mount() != ESP_OK) return false;
     mkdir(METALIO_SD_MOUNT "/books", 0775); // so the folder is there when the card shows up on a PC
+    pokemon::initPokemonStorage(METALIO_SD_MOUNT); // game saves: /sd/.inkdesk/pokemon
     return true;
 }
 
@@ -256,7 +261,7 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid, FileRename, NewFolder };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid, FileRename, NewFolder, PokemonText };
     void Start() {
         Settings::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
@@ -384,6 +389,9 @@ public:
             break;
         case Mode::Files:
             OnFilesTouch(p, g);
+            break;
+        case Mode::Pokemon:
+            pokemon_app_.Touch(p.start_x, p.start_y, g);
             break;
         case Mode::Desk:
             if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
@@ -812,6 +820,13 @@ public:
             if (save && !text.empty()) files_.MakeFolder(text);
             else files_.Show();
             break;
+        case Typing::PokemonText: {
+            auto done = std::move(pk_typing_done_);
+            pk_typing_done_ = nullptr;
+            mode_ = Mode::Pokemon;
+            if (done) done(save, text);
+            break;
+        }
         case Typing::None:
             break;
         }
@@ -1670,6 +1685,9 @@ public:
         case Mode::Files:
             if (!files_.Up()) ShowExplore();
             break;
+        case Mode::Pokemon:
+            pokemon_app_.Back();
+            break;
         default:
             OnKey(kBoot); // each screen's own back (the reader's menu, the contents, the network screens)
             break;
@@ -1746,6 +1764,9 @@ public:
             } else {
                 files_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight);
             }
+            break;
+        case Mode::Pokemon:
+            if (k == kBoot) pokemon_app_.Back();
             break;
         case Mode::Desk:
             if (k == kBoot) GoTab(tab_);
@@ -1829,8 +1850,14 @@ public:
     // Reading time: activity while a book is on screen counts (ReadingStats);
     // leaving the book pauses and saves.
     void TrackReading() {
+        // The keyboard counts when it is a note on the book, not when it names a Pokémon.
         const bool reading = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights ||
-                             mode_ == Mode::NoteEdit;
+                             (mode_ == Mode::NoteEdit && typing_ != Typing::PokemonText);
+        // The Pokémon leader earns time only while pages really turn (pokemon_reading.h).
+        if (sd_ok_) {
+            pokemon_reading_.Poll(reading, reader_.TurnCount(), reader_.ProgressPercent(),
+                                  static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        }
         if (!reading) {
             if (was_reading_) stats_.Pause();
             was_reading_ = false;
@@ -1911,6 +1938,7 @@ private:
     void StopUsb() {
         usb_.Stop();
         sd_ok_ = metalio_sd_mounted();
+        if (sd_ok_) pokemon::initPokemonStorage(METALIO_SD_MOUNT); // the PC may have changed the game's saves
         library_.Scan(sd_ok_); // the PC may have added or removed books
         SdFonts::Get().Scan(); // fonts or dictionaries too
         dict_.Scan();
@@ -2008,6 +2036,9 @@ private:
         case Mode::Explore:
             ShowExplore();
             break;
+        case Mode::Pokemon:
+            pokemon_app_.Redraw();
+            break;
         case Mode::Desk:
             ShowDesk();
             break;
@@ -2047,6 +2078,7 @@ private:
         if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;
         if (mode_ == Mode::Quick) mode_ = quick_under_;
         if (mode_ == Mode::LibHold) mode_ = Mode::Library;
+        if (sd_ok_) pokemon_reading_.Suspend(static_cast<uint32_t>(esp_timer_get_time() / 1000)); // save the credited minutes
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
         const bool desk_face = DeskOnRest(); // decided before the accelerometer is parked
@@ -2273,7 +2305,7 @@ private:
         std::string stats = today.date ? "Hôm nay " + ReadingStats::Minutes(today.seconds) : "Cần đặt giờ để đếm";
         const int streak = stats_.Streak(60);
         if (streak > 1) stats += " · chuỗi " + std::to_string(streak) + " ngày";
-        explore_.Show(ks.Configured() ? "Đã đăng nhập: " + ks.User() : "Chưa đăng nhập", stats);
+        explore_.Show(ks.Configured() ? "Đã đăng nhập: " + ks.User() : "Chưa đăng nhập", stats, PokemonApp::ExploreNote(sd_ok_));
     }
 
     void OnExploreTouch(const metalio_touch_point_t& p, Gesture g) {
@@ -2303,6 +2335,11 @@ private:
             break;
         case ExploreView::Item::kDesk:
             ShowDesk();
+            break;
+        case ExploreView::Item::kPokemon:
+            if (!sd_ok_) break;
+            mode_ = Mode::Pokemon;
+            pokemon_app_.Open();
             break;
         case ExploreView::Item::kNone:
             break;
@@ -2858,6 +2895,22 @@ private:
     SettingsView settings_;
     ClockView clock_;
     ReadingStats stats_;
+
+    // The Pokémon feature (pokemon_app.h) and what it asks of the app.
+    struct PokemonHost : PokemonApp::Host {
+        explicit PokemonHost(App& a) : app(a) {}
+        void PokemonExit() override { app.ShowExplore(); }
+        void PokemonType(const std::string& title, const std::string& hint, const std::string& initial,
+                         std::function<void(bool, const std::string&)> done) override {
+            app.pk_typing_done_ = std::move(done);
+            app.StartTyping(Typing::PokemonText, title.c_str(), hint, initial, "Lưu ›", true);
+        }
+        App& app;
+    };
+    PokemonHost pokemon_host_{*this};
+    PokemonApp pokemon_app_{pokemon_host_};
+    PokemonReading pokemon_reading_;
+    std::function<void(bool, const std::string&)> pk_typing_done_;
     Dictionary dict_;
     WifiView wifi_view_;
     BookServer server_;

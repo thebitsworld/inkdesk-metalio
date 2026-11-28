@@ -1,0 +1,144 @@
+#pragma once
+
+// The Pokémon feature as one piece of the app (Thêm › Pokémon): which screen
+// is up, what a touch does, what is saved. The device (app_main.cc) and the
+// simulator (tools/sim) both run this same class; each gives it a Host for
+// the two things that are theirs: leaving to the Thêm tab, and typing text.
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "PokemonService.h"
+#include "gesture.h"
+#include "pokemon_battle.h"
+#include "pokemon_view.h"
+
+class PokemonApp {
+public:
+    class Host {
+    public:
+        virtual ~Host() = default;
+        /** Back to the Thêm tab. */
+        virtual void PokemonExit() = 0;
+        /**
+         * Open the keyboard on `initial`; call `done(true, text)` on Lưu or
+         * `done(false, "")` on Huỷ. The keyboard owns the screen until then.
+         */
+        virtual void PokemonType(const std::string& title, const std::string& hint, const std::string& initial,
+                                 std::function<void(bool save, const std::string& text)> done) = 0;
+    };
+
+    explicit PokemonApp(Host& host) : host_(host) {}
+
+    /** Enter from Thêm: the first-companion choice when there is no save, else the main screen. */
+    void Open();
+    /** Draw the current screen again (after standby, after the keyboard). */
+    void Redraw();
+    /** A touch: taps, and swipes on lists. */
+    void Touch(int x, int y, Gesture g);
+    /** Back button / BOOT: one step up, or out to Thêm. */
+    void Back();
+
+    /** The row's note in Thêm: the companion's level, or an invitation. */
+    static std::string ExploreNote(bool sd_ok);
+    /** Something is waiting (an encounter, a trainer, an item, an evolution): a mark on the Thêm row. */
+    static bool HasNotice();
+
+private:
+    enum class Screen {
+        Choose, Gender, Nick,            // the first companion
+        Hub,                             // the main screen
+        Party, Summary, Box,             // Pokémon
+        Moveset, MovePick,               // a Pokémon's four moves: relearn or forget
+        Dex, DexDetail,
+        Bag, ItemTarget, ItemSlot,
+        Gyms, GymAsk,
+        Event, MoveLearn, Message,       // reading events
+        Card, Hof, Reset1, Reset2,       // trainer card, Hall of Fame, resetting the save
+        Battle, BattleEnd,
+    };
+    enum class BattleMenu { Main, Moves, Balls, Switch, Bag, Target }; // Target: who gets the medicine
+
+    // ---- Screens ----
+    void ShowHub();
+    void ShowParty();
+    void ShowSummary();
+    void ShowBox();
+    void ShowDex();
+    void ShowDexDetail(uint16_t species);
+    void ShowBag();
+    void ShowItemTarget();
+    void ShowItemSlot();
+    void ShowGyms();
+    void ShowEvent();
+    void ShowMoveLearn();
+    void Show(const std::string& title, const std::string& text, Screen next); // a message, then `next`
+    void ShowBattle(bool full = false);
+    void ShowBattleEnd();
+    void ShowNotice();
+    void ShowCard();
+    void ShowMoveset();
+    void ShowMovePick();
+    std::vector<uint8_t> Learnable(const pokemon::PokemonRecord& r) const;
+    void ShowHof();
+    bool MovesHavePp() const;
+
+    // ---- Actions ----
+    bool Refresh();
+    void StartedBattle();
+    void BattleTouch(const PokemonView::Hit& hit);
+    void AfterBattleAction();
+    void ListTouch(const PokemonView::Hit& hit, Gesture g);
+    void PageBy(int delta);
+    void SummaryButton(int index);
+    void UseItem(uint8_t item_id, uint32_t record_id, int slot);
+    void CreateStarter(const std::string& nickname);
+    void ResolveFrontEvent(int option);
+    void LeaveBattle();
+
+    // ---- Helpers ----
+    uint16_t MaxHp(const pokemon::PokemonRecord& r) const;
+    int CurrentHp(const pokemon::PokemonRecord& r) const;
+    std::string NameOf(const pokemon::PokemonRecord& r) const;
+    pokemon::BattleRecordEntry MovesOf(const pokemon::PokemonRecord& r) const;
+    PokemonView::Summary SummaryOf(const pokemon::PokemonRecord& r, bool party) const;
+    int OwnedCount(uint8_t item_id) const;
+    std::vector<uint8_t> OwnedItems() const;
+    PokemonView::Battle BattleScreen() const;
+    std::string BannerText() const;
+    int Pages(int rows) const { return rows <= 0 ? 1 : (rows + PokemonView::kRowsPerPage - 1) / PokemonView::kRowsPerPage; }
+
+    Host& host_;
+    PokemonView view_;
+    Screen screen_ = Screen::Hub;
+    pokemon::PokemonSnapshot snap_{};
+
+    // The first companion
+    int starter_sel_ = -1;
+    uint16_t species_ = 1;
+    pokemon::Gender gender_ = pokemon::Gender::Male;
+
+    // Lists and what is picked in them
+    int page_ = 0;
+    pokemon::PokemonRecord picked_{};      // the Pokémon in the Summary
+    bool picked_in_party_ = true;
+    Screen summary_from_ = Screen::Party;
+    uint8_t item_ = 0;                     // the item being used
+    std::string message_next_text_;
+    Screen message_next_ = Screen::Hub;
+    uint8_t gym_ = 0;                      // the gym asked about
+    std::vector<pokemon::PokemonRecord> box_page_;
+    uint32_t box_total_ = 0;
+    uint16_t dex_species_ = 0;
+    int moveset_slot_ = 0;                 // the move slot being changed
+    std::vector<uint8_t> pick_moves_;      // the moves offered to relearn
+
+    // A battle
+    std::unique_ptr<PokemonBattle> battle_;
+    BattleMenu bmenu_ = BattleMenu::Main;
+    std::vector<uint8_t> bag_items_;       // the items listed in the bag / offered in a battle
+    bool clear_received_ = false;          // the message on screen lists items to clear on OK
+    uint8_t battle_item_ = 0;              // the medicine being used in a battle
+};
