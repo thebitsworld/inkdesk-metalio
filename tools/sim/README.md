@@ -1,0 +1,69 @@
+# inkdesk simulator
+
+The Pokémon feature and the reader on the PC, before anything is flashed. An
+SDL2 window the size of the panel (684 x 1216, shown at 0.62 by default); the
+mouse is the finger. The shell around it is minimal (the **Thêm** tab, a reader
+on one book, the on-screen keyboard), but what runs inside is the device's own
+code: `ExploreView`, `ReaderView`, `PokemonApp`, `PokemonReading`, and the game
+with its saves on a directory standing in for the SD card.
+
+## Run
+
+From Windows (needs WSL with WSLg, which Windows 11 has):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\sim\run-sim.ps1
+```
+
+or from WSL: `bash tools/sim/sim.sh`. The first build takes a minute or two; later
+ones rebuild only what changed (objects in `~/.cache/inkdesk-sim`).
+
+One-time setup: SDL2 headers without sudo,
+
+```bash
+mkdir -p ~/sdl-dev && cd ~/sdl-dev && apt download libsdl2-dev && dpkg -x libsdl2-dev_*.deb root
+```
+
+(`SDL_DEV=<dir>` points elsewhere.) The "card" is `~/pokemon-sim-sd`: copy the
+game's `pokemon` folder (the artwork, from the release's
+`xteink-pokemon-sd-card-assets.zip`) into it, as on a real card. Saves go to
+`~/pokemon-sim-sd/.inkdesk/pokemon`; delete that folder or press **R** to start over.
+
+## In the window
+
+| | |
+| --- | --- |
+| mouse | touch (tap, drag = swipe, hold) |
+| Space / → | next page (touch on the right half), ← previous page |
+| Esc / Backspace | BOOT: back one step |
+| M | credit 30 minutes of reading at once (what an hour of reading would do) |
+| R | reset the save |
+| S | save the screen as PGM in the shots folder (`/tmp/inkdesk-sim`) |
+| Q | quit |
+
+Tabs at the bottom: **Thư viện** opens the reader (tap right/left half to turn
+pages: this feeds the game exactly as on the device), **Thêm** the apps list,
+where **Pokémon** is.
+
+Options: `--zoom 0.8`, `--time-scale 60` (one real second = a minute for the
+game's clock), `--eink` (flash on clean refreshes), `--seed N` (the same
+random numbers each run), `--sd DIR`, `--book FILE`, `--shots DIR`.
+
+## Scripts (no window)
+
+`--script "step; step; ..."` runs the steps and exits; `shot NAME` writes
+`<shots>/NAME.png`.
+
+| step | |
+| --- | --- |
+| `tap X,Y` / `hold X,Y` | a touch at a logical point |
+| `swipe X0,Y0,X1,Y1` | a drag |
+| `key back` | BOOT |
+| `explore` / `reader` | go to the Thêm tab / the reader |
+| `turns N` | N page turns in the reader, ~45 s of reading apart |
+| `minutes N` | credit N minutes of reading now |
+| `time MS` | move the game's clock on |
+| `reset` | reset the save |
+| `shot NAME` | save the screen |
+
+Example: `bash tools/sim/sim.sh --seed 7 --script "explore; tap 300,1040; shot choose"`

@@ -40,6 +40,7 @@
 #include "ui.h"
 #include "gesture.h"
 #include "explore_view.h"
+#include "pokemon_view.h"
 #include "quick_panel.h"
 #include "home_view.h"
 #include "files_view.h"
@@ -359,7 +360,32 @@ static int ReaderTest(const TxtBook& book, const char* steps, const std::string&
       view.ShowList(Wifi::Get().Scan(), "Chọn mạng cho: Truyền tệp qua Wi-Fi (Không thấy mạng đã lưu nào ở đây.)", true);
     } else if (step == "explore") {
       ExploreView view;
-      view.Show("Đã đăng nhập: mickbo", "Hôm nay 25 phút · chuỗi 6 ngày");
+      view.Show("Đã đăng nhập: mickbo", "Hôm nay 25 phút · chuỗi 6 ngày", "Charmander · cấp 7");
+    } else if (step == "pokemonchoose" || step == "pokemonpick") {
+      PokemonView view;
+      view.ShowChoose(step == "pokemonpick" ? 3 : -1);
+    } else if (step == "pokemongender") {
+      PokemonView view;
+      view.ShowGender(4);
+    } else if (step == "pokemonnick") {
+      PokemonView view;
+      view.ShowNickAsk(4, pokemon::Gender::Male);
+    } else if (step == "pokemontrainer") {
+      PokemonView view;
+      PokemonView::Hub h;
+      h.leader.recordId = 1;
+      h.leader.speciesId = 4;
+      h.leader.caughtLevel = 5;
+      h.leader.totalXp = pokemon::xpRequired(7) + 11;
+      const char nick[] = "Charmander";
+      std::copy(nick, nick + sizeof(nick), h.leader.nickname.begin());
+      h.hp = 14;
+      h.max_hp = 24;
+      h.lifetime_minutes = 190;
+      h.banner = "Pokémon hoang dã xuất hiện!";
+      h.badges = 2;
+      h.menu = {"Đội hình", "Pokédex", "Hộp PC", "Túi đồ", "Thách đấu và huy hiệu"};
+      view.ShowHub(h);
     } else if (step == "quick" || step == "quickoff") {
       reader.Show(METALIO_REFRESH_GRAY); // the page under the panel
       QuickPanel panel;

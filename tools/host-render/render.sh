@@ -131,7 +131,7 @@ H
 ID=$R/components/image_decode
 # The interface kit and the screens built on it (design A+).
 DK=$R/components/desk
-UI_SRCS="$R/main/ui.cc $R/main/gesture.cc $R/main/explore_view.cc $R/main/quick_panel.cc $R/main/home_view.cc \
+UI_SRCS="$R/main/pokemon_view.cc $R/main/pokemon_art.cc $R/components/pokemon_core/src/*.cpp $R/main/ui.cc $R/main/gesture.cc $R/main/explore_view.cc $R/main/quick_panel.cc $R/main/home_view.cc \
   $R/main/desk_view.cc $R/main/desk_service.cc $R/main/key_map.cc $R/main/safe_file.cc $R/main/file_ops.cc $R/main/files_view.cc $BUILD/http_stub.cc \
   $DK/Lunar.cpp $DK/Pomodoro.cpp $DK/DeskWeather.cpp $DK/OpenMeteo.cpp $DK/AgentStats.cpp $DK/json_lite.cc"
 gcc -O1 -w -I"$BUILD/inc" -I$ID/src -c $ID/src/vendor_decoders.c -o "$BUILD/vendor_decoders.o"
@@ -147,7 +147,8 @@ _binary_hyph_en_us_pat_txt_start:
 _binary_hyph_en_us_pat_txt_end:
 S
 gcc -c "$BUILD/hyph.S" -o "$BUILD/hyph.o"
-g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
+python3 "$R/components/pokemon_core/gen/gen_headers.py" "$BUILD/gen" >/dev/null
+g++ -std=gnu++20 -O1 -w -I$R/components/pokemon_core/src -I"$BUILD/gen" -DCROSSINK_ENABLE_POKEMON=1 -I"$BUILD/inc" -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory \
   -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main -I$R/components/stb_truetype -I$DK -I$R/components/qrcodegen -I$ID/include -I$ID/src -DINKDESK_CACHE_DIR="\"$OUT/cache\"" \
   -DINKDESK_NOTES_DIR="\"$OUT/notes\"" -DINKDESK_DICT_DIR="\"$OUT/dict\"" -DINKDESK_FONT_DIR="\"$OUT/fonts\"" -DMETALIO_SD_MOUNT="\"$OUT/sd\"" \
   "$T/render_host.cc" $R/main/text_page.cc $R/main/fonts.cc $R/main/epub_text.cc $R/main/txt_book.cc \
