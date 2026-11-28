@@ -1707,6 +1707,8 @@ void PokemonService::invalidateStores() {
   ivEvStore_.invalidate();
   hallOfFameStore_.invalidate();
   movesetStore_.invalidate();
+  // IV rolls kept for records whose IV/EV could not be written: they belong to the save that was here.
+  pendingIvEvCount_ = 0;
 }
 }  // namespace pokemon
 #endif

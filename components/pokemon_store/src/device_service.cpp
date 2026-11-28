@@ -94,9 +94,10 @@ ImportResult importSaveBundle(const char* path) {
       save_transfer::discardStagedBundle();
       return ImportResult::StorageError;
   }
-  if (!save_transfer::commitStagedBundle() || !save_transfer::applyPendingSaveTransfer()) return ImportResult::StorageError;
+  const bool installed = save_transfer::commitStagedBundle() && save_transfer::applyPendingSaveTransfer();
+  // Whatever got installed (all, or part: the next mount finishes the journal), read the card again.
   devicePokemonService().invalidateStores();
-  return ImportResult::Ok;
+  return installed ? ImportResult::Ok : ImportResult::StorageError;
 }
 
 PokemonService& devicePokemonService() {

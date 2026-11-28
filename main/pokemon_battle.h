@@ -52,8 +52,14 @@ public:
 
     /** Use move slot `slot` of the player's Pokémon. */
     void Fight(int slot);
-    /** The turn the last Fight resolved, once (for its move effects); false if none. */
-    bool TakeTurn(pokemon::BattleTurnResult& out) {
+    // The turn the last Fight resolved, with both fighters as they were right after it (before a fainted
+    // opponent is replaced by the next one): for its move effects.
+    struct TurnView {
+        pokemon::BattleTurnResult result;
+        pokemon::BattleCombatant player, opponent;
+    };
+    /** That turn, once; false if none. */
+    bool TakeTurn(TurnView& out) {
         if (!has_turn_) return false;
         has_turn_ = false;
         out = last_turn_;
@@ -120,7 +126,7 @@ private:
     pokemon::TrainerTeam road_team_{};
     uint8_t road_class_ = 0;
     uint32_t caught_ = 0;
-    pokemon::BattleTurnResult last_turn_{};
+    TurnView last_turn_{};
     bool has_turn_ = false;
     int heal_charges_ = 0;             // gym leaders heal up to twice, road trainers never
     std::array<size_t, pokemon::MAX_GYM_TEAM_SIZE> order_{}; // the team order; the AI may swap members in

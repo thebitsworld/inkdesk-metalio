@@ -925,7 +925,12 @@ void PokemonApp::Back() {
         else if (message_next_ == Screen::Settings) ShowSettings();
         else ShowHub();
         break;
-    case Screen::Summary: page_ = 0; if (summary_from_ == Screen::Box) ShowBox(); else ShowParty(); break;
+    case Screen::Summary:
+        page_ = 0;
+        if (summary_from_ == Screen::Box) ShowBox();
+        else if (summary_from_ == Screen::Hub) ShowHub(); // opened from the companion on the main screen
+        else ShowParty();
+        break;
     case Screen::DexDetail: ShowDex(); break;
     case Screen::Moveset: ShowSummary(); break;
     case Screen::MovePick: ShowMoveset(); break;
@@ -996,7 +1001,7 @@ void PokemonApp::Touch(int x, int y, Gesture g) {
         } else if (hit.kind == PokemonView::Kind::kCard) { // the companion
             picked_ = snap_.party[0];
             picked_in_party_ = true;
-            summary_from_ = Screen::Party;
+            summary_from_ = Screen::Hub;
             ShowSummary();
         } else if (hit.kind == PokemonView::Kind::kRow) {
             page_ = 0;
@@ -1449,15 +1454,15 @@ void PokemonApp::ShowSettings() {
 // The effect of each move of the last turn, in the order they came: frames over the target, then a blink.
 void PokemonApp::PlayEffects() {
     if (!battle_ || !prefs_.effects) return;
-    BattleTurnResult turn{};
+    PokemonBattle::TurnView turn{};
     if (!battle_->TakeTurn(turn)) return;
     constexpr int kFrameMs = 120, kBlinks = 2;
-    for (const bool by_player : {turn.playerFirst, !turn.playerFirst}) {
-        const BattleCombatant& actor = by_player ? battle_->player() : battle_->opponent();
-        const MoveEffectStep step = moveEffectFor(actor, by_player ? turn.player : turn.opponent);
+    for (const bool by_player : {turn.result.playerFirst, !turn.result.playerFirst}) {
+        const BattleCombatant& actor = by_player ? turn.player : turn.opponent;
+        const MoveEffectStep step = moveEffectFor(actor, by_player ? turn.result.player : turn.result.opponent);
         if (step.effect == MoveEffect::None) continue;
         const bool on_opponent = by_player != step.onSelf; // the player's move lands on the opponent, unless on itself
-        const uint16_t species = on_opponent ? battle_->opponent().speciesId : battle_->player().speciesId;
+        const uint16_t species = on_opponent ? turn.opponent.speciesId : turn.player.speciesId;
         char rel[64];
         const uint8_t frames = moveEffectFrameCount(step.effect);
         if (!pokemonMoveEffectArtPath(step.effect, 0, rel, sizeof(rel))) continue;
