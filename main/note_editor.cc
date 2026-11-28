@@ -1,5 +1,7 @@
 #include "note_editor.h"
 
+#include <cstdlib>
+
 #include "fonts.h"
 #include "metalio_bsp.h"
 #include "suggest.h"
@@ -118,6 +120,7 @@ NoteEditor::NoteEditor() : ui_(UiFont()) {}
 
 void NoteEditor::Open(const std::string& quote, const std::string& note, const char* title, const char* save,
                       bool hint, bool plain) {
+    after_.clear();
     quote_ = quote;
     title_ = title;
     save_ = save;
@@ -251,7 +254,7 @@ void NoteEditor::DrawText(int* changed_top, int* changed_bottom) {
     style.justify = false;
     style.first_line_indent = 0;
     style.paragraph_gap = 4;
-    const std::string text = telex_.Text() + "|"; // "|": the cursor, always at the end
+    const std::string text = telex_.Text() + "|" + after_; // "|": the cursor
     // Show the end of a note longer than the box: start after enough spaces.
     size_t start = 0;
     while (ui_.MeasurePage(text, start, kTextBox, style) < text.size()) {
@@ -260,6 +263,7 @@ void NoteEditor::DrawText(int* changed_top, int* changed_bottom) {
         start = next + 1;
     }
     ui_.DrawPage(text, start, kTextBox, style);
+    shown_ = text;
 
     // Only the cursor's line changes while typing, plus the line it came
     // from (a word moving down, a backspace back up). A scroll changes all.
@@ -269,7 +273,8 @@ void NoteEditor::DrawText(int* changed_top, int* changed_bottom) {
         top = last.y - 8;
         bottom = last.y + last.h + 8;
     }
-    const bool scrolled = start != shown_start_;
+    // The cursor inside the text: the lines after it may change too.
+    const bool scrolled = start != shown_start_ || !after_.empty();
     if (changed_top && changed_bottom) {
         *changed_top = scrolled ? kTextTop : std::min(top, cursor_top_);
         *changed_bottom = scrolled ? kTextBottom : std::max(bottom, cursor_bottom_);
@@ -308,6 +313,10 @@ NoteEditor::Result NoteEditor::Touch(int x, int y) {
 
 NoteEditor::Result NoteEditor::ApplyTouch(int x, int y) {
     if (y < kHeaderBottom + 8) return x < kW / 2 ? Result::Cancel : Result::Save;
+    if (y >= kTextTop && y < kTextBottom) {
+        PlaceCursor(x, y);
+        return Result::None;
+    }
     if (y < kBarTop) return Result::None;
     // No x correction: scaling x by 0.95, then 0.975 (from a typing test
     // where touches landed right of the key, m +30 px) turned x into z on
@@ -398,4 +407,48 @@ void NoteEditor::Flush() {
         DrawKeyboard();
         Refresh(kKbTop - 4, kH - kKbTop + 4, false);
     }
+}
+
+void NoteEditor::PlaceCursor(int x, int y) {
+    const std::vector<TextPage::WordHit>& hits = ui_.WordHits();
+    if (hits.empty() || shown_.empty()) return;
+    const size_t mark = telex_.Text().size(); // the cursor's place in shown_ ("|" there)
+    // The word on the touched line nearest to x; below the last line: the end.
+    const TextPage::WordHit* best = nullptr;
+    int best_d = 1 << 30;
+    for (const TextPage::WordHit& h : hits) {
+        if (y < h.y - 6 || y >= h.y + h.h + 6) continue;
+        const int d = x < h.x ? h.x - x : (x > h.x + h.w ? x - h.x - h.w : 0);
+        if (d < best_d) {
+            best_d = d;
+            best = &h;
+        }
+    }
+    size_t at = shown_.size();
+    if (best == nullptr) {
+        if (y < hits.front().y) at = 0;
+    } else {
+        // The letter boundary inside the word nearest to x.
+        at = best->begin;
+        int at_d = 1 << 30;
+        for (size_t b = best->begin; b <= best->end && b <= shown_.size(); ++b) {
+            if (b < shown_.size() && b > best->begin && (static_cast<uint8_t>(shown_[b]) & 0xC0) == 0x80) continue;
+            const int w = ui_.MeasureLine(shown_.substr(best->begin, b - best->begin).c_str());
+            const int d = std::abs(best->x + w - x);
+            if (d < at_d) {
+                at_d = d;
+                at = b;
+            }
+        }
+        // A word boundary at its right end: after the space too, as typed.
+        if (at == best->end && at < shown_.size() && shown_[at] == ' ' && x > best->x + best->w + 4) ++at;
+    }
+    // Back to the text without the mark.
+    size_t pos = at <= mark ? at : at - 1;
+    const std::string full = Text();
+    pos = std::min(pos, full.size());
+    if (pos == mark) return;
+    telex_.Reset(full.substr(0, pos));
+    after_ = full.substr(pos);
+    ++pending_keys_; // drawn by Flush
 }

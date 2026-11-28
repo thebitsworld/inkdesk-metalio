@@ -8,6 +8,9 @@
 // Header: "‹ Huỷ" (left) discards, "Lưu" (right) keeps the text.
 // A bar above the keyboard offers three words for the word being typed
 // (suggest.h); touching one replaces the word and adds a space.
+// Touching the text puts the cursor at the nearest letter: typing and
+// backspace act there (Telex composes the text before the cursor, the text
+// after it is kept as it is).
 
 #include <cstdint>
 #include <string>
@@ -39,7 +42,7 @@ public:
     /** Draw and refresh what the applied touches changed. */
     void Flush();
 
-    std::string Text() const { return telex_.Text(); }
+    std::string Text() const { return telex_.Text() + after_; }
 
     /** Centre of the key typing `code` on the current layer (host tests); false if absent. */
     bool KeyCenter(uint32_t code, int* x, int* y) const;
@@ -62,9 +65,13 @@ private:
     bool UpdateSuggestions();
     void DrawBar();
     void Refresh(int y, int h, bool fast);
+    // A touch in the text box: the cursor to the nearest letter boundary.
+    void PlaceCursor(int x, int y);
 
     TextPage ui_;
-    TelexComposer telex_;
+    TelexComposer telex_;     // the text before the cursor
+    std::string after_;       // the text after the cursor
+    std::string shown_;       // the text as last drawn, with the cursor mark
     std::string quote_;
     const char* title_ = "Ghi chú";
     const char* save_ = "Lưu ›";
