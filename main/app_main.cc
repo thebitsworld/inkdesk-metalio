@@ -1446,7 +1446,8 @@ public:
             return;
         }
         if (mode_ == Mode::NoteEdit || mode_ == Mode::HardwareTest) return;
-        // Elsewhere they navigate: home (held: the quick panel), back, next page.
+        // Elsewhere they navigate: home (held: the quick panel), back or the
+        // previous page, the next page.
         if (key == 0) {
             if (long_press) {
                 if (QuickAllowed()) OpenQuick();
@@ -1455,8 +1456,28 @@ public:
             } else {
                 GoTab(ui::Tab::kToday);
             }
+        } else if (key == 2) {
+            OnKey(kVolDown); // next page
         } else {
-            OnKey(key == 1 ? kBoot : kVolDown);
+            // The middle key: back where there is a level to go back to; on
+            // the tabs the previous page (Hôm nay: go on reading).
+            switch (mode_) {
+            case Mode::Today: {
+                const std::string path = LoadLastBookPath();
+                if (!path.empty() && !OpenBook(path)) ShowToday();
+                break;
+            }
+            case Mode::Library:
+            case Mode::Explore:
+                OnKey(kVolUp);
+                break;
+            case Mode::Settings:
+                if (!settings_.Back()) OnKey(kVolUp);
+                break;
+            default:
+                OnKey(kBoot);
+                break;
+            }
         }
     }
 
