@@ -291,6 +291,14 @@ public:
             }
             break;
         case Mode::Explore:
+            if (explore_.Arranging() && y < ui::kTabBarY && (g == Gesture::kTap || g == Gesture::kLongPress)) {
+                if (explore_.ArrangeTouch(x, y) == ExploreView::Arrange::kDone) ShowExplore();
+                break;
+            }
+            if (g == Gesture::kLongPress && y < ui::kTabBarY) {
+                if (explore_.Hit(x, y) != ExploreView::Item::kSwitchView) explore_.StartArrange(explore_.Hit(x, y));
+                break;
+            }
             if (g != Gesture::kTap) break;
             if (y >= ui::kTabBarY) {
                 TabTo(ui::HitTab(x, y));

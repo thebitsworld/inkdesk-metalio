@@ -355,6 +355,7 @@ public:
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
         if (mode_ == Mode::Library) return true; // hold a book: its sheet
+        if (mode_ == Mode::Explore) return true; // hold an app: arrange the tab
         if (mode_ == Mode::Apps) return true;    // an app's row (its page); in an app, on_touch "long_press"
         return mode_ == Mode::Reader && !ai_sheet_open_ && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
                !reader_.MenuOpen() && !edge_active_;
@@ -2185,8 +2186,14 @@ public:
         switch (mode_) {
         case Mode::Today:
             break;
-        case Mode::Library:
         case Mode::Explore:
+            if (explore_.Arranging()) { // BOOT ends arranging, as "Xong"
+                ShowExplore();
+                break;
+            }
+            GoTab(ui::Tab::kToday);
+            break;
+        case Mode::Library:
             GoTab(ui::Tab::kToday);
             break;
         case Mode::Settings:
@@ -2976,6 +2983,16 @@ private:
     }
 
     void OnExploreTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (explore_.Arranging()) {
+            if (g != Gesture::kTap && g != Gesture::kLongPress) return;
+            if (explore_.ArrangeTouch(p.start_x, p.start_y) == ExploreView::Arrange::kDone) ShowExplore();
+            return;
+        }
+        if (g == Gesture::kLongPress && p.start_y < ui::kTabBarY) { // held: arranging, the app under the finger picked
+            const ExploreView::Item held = explore_.Hit(p.start_x, p.start_y);
+            if (held != ExploreView::Item::kSwitchView) explore_.StartArrange(held);
+            return;
+        }
         if (g != Gesture::kTap) return;
         switch (explore_.Hit(p.start_x, p.start_y)) {
         case ExploreView::Item::kSwitchView:
