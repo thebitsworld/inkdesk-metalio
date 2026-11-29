@@ -1,6 +1,8 @@
 #include "ai_proto.h"
 
 #include <algorithm>
+#include <cctype>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 
@@ -236,6 +238,100 @@ std::string AiPlainText(const std::string& s) {
 }
 
 // ---- Text requests ------------------------------------------------------------------
+
+AiRequest AiBuildModelsRequest(AiVendor v, const std::string& key) {
+    AiRequest r;
+    r.method = "GET";
+    switch (v) {
+    case AiVendor::kGemini:
+        r.url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+        r.headers = {{"x-goog-api-key", key}};
+        break;
+    case AiVendor::kChatGpt:
+        r.url = "https://api.openai.com/v1/models";
+        r.headers = {{"Authorization", "Bearer " + key}};
+        break;
+    case AiVendor::kClaude:
+        r.url = "https://api.anthropic.com/v1/models?limit=100";
+        r.headers = {{"x-api-key", key}, {"anthropic-version", kAnthropicVersion}};
+        break;
+    default:
+        break;
+    }
+    return r;
+}
+
+namespace {
+
+bool HasAny(const std::string& s, std::initializer_list<const char*> parts) {
+    for (const char* p : parts) {
+        if (s.find(p) != std::string::npos) return true;
+    }
+    return false;
+}
+
+// A dated snapshot ("gpt-5-2025-08-07", "claude-x-20251001"): the alias is enough.
+bool Dated(const std::string& id) {
+    for (size_t i = 0; i + 8 <= id.size(); ++i) {
+        if (id[i] != '-' && id[i] != '@') continue;
+        size_t d = 0;
+        while (i + 1 + d < id.size() && isdigit(static_cast<unsigned char>(id[i + 1 + d]))) ++d;
+        if (d >= 8 || (d == 4 && i + 5 < id.size() && id[i + 5] == '-' && id.compare(i + 1, 2, "20") == 0)) return true;
+    }
+    return false;
+}
+
+void Finish(std::vector<std::string>* list, size_t max) {
+    std::sort(list->begin(), list->end(), std::greater<std::string>());
+    list->erase(std::unique(list->begin(), list->end()), list->end());
+    if (list->size() > max) list->resize(max);
+}
+
+} // namespace
+
+bool AiParseModels(AiVendor v, const std::string& body, std::vector<std::string>* text, std::vector<std::string>* live,
+                   size_t max) {
+    text->clear();
+    live->clear();
+    Node root;
+    if (!aijson::Parse(body, &root) || root.type != Node::Type::kObject) return false;
+    const Node* list = At(&root, v == AiVendor::kGemini ? "models" : "data");
+    if (list == nullptr || list->type != Node::Type::kArray) return false;
+    for (const Node& m : list->items) {
+        if (v == AiVendor::kGemini) {
+            std::string id = Str(At(&m, "name"));
+            if (StartsWith(id, "models/")) id = id.substr(7);
+            if (!StartsWith(id, "gemini")) continue;
+            bool gen = false, bidi = false;
+            if (const Node* ms = At(&m, "supportedGenerationMethods")) {
+                for (const Node& x : ms->items) {
+                    gen = gen || x.text == "generateContent";
+                    bidi = bidi || x.text == "bidiGenerateContent";
+                }
+            }
+            if (bidi) live->push_back(id);
+            else if (gen && !HasAny(id, {"tts", "image", "embedding", "audio", "robotics", "computer-use", "live"}))
+                text->push_back(id);
+        } else {
+            const std::string id = Str(At(&m, "id"));
+            if (id.empty() || Dated(id)) continue;
+            if (v == AiVendor::kClaude) {
+                if (StartsWith(id, "claude-")) text->push_back(id);
+                continue;
+            }
+            const bool chat = StartsWith(id, "gpt-") || StartsWith(id, "o3") || StartsWith(id, "o4");
+            if (!chat) continue;
+            if (id.find("realtime") != std::string::npos) {
+                live->push_back(id);
+            } else if (!HasAny(id, {"audio", "tts", "transcribe", "image", "search", "instruct", "embedding", "codex", "oss"})) {
+                text->push_back(id);
+            }
+        }
+    }
+    Finish(text, max);
+    Finish(live, max);
+    return true;
+}
 
 std::vector<std::string> AiVoiceModelChoices(AiVendor v) {
     switch (v) {

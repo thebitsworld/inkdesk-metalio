@@ -339,10 +339,41 @@ void TestLive() {
 
 } // namespace
 
+void TestModels() {
+    const std::string key = "sk-test-1234";
+    for (AiVendor v : {AiVendor::kGemini, AiVendor::kChatGpt, AiVendor::kClaude}) {
+        const AiRequest r = AiBuildModelsRequest(v, key);
+        CHECK(r.method == "GET" && !Has(r.url, key.c_str()) && r.body.empty());
+    }
+    std::vector<std::string> text, live;
+    CHECK(AiParseModels(AiVendor::kGemini,
+                        "{\"models\":[{\"name\":\"models/gemini-3.8-flash\",\"supportedGenerationMethods\":[\"generateContent\",\"countTokens\"]},"
+                        "{\"name\":\"models/gemini-3.5-flash-lite\",\"supportedGenerationMethods\":[\"generateContent\"]},"
+                        "{\"name\":\"models/gemini-2.5-flash-preview-tts\",\"supportedGenerationMethods\":[\"generateContent\"]},"
+                        "{\"name\":\"models/text-embedding-004\",\"supportedGenerationMethods\":[\"embedContent\"]},"
+                        "{\"name\":\"models/gemini-live-3-flash\",\"supportedGenerationMethods\":[\"bidiGenerateContent\"]}]}",
+                        &text, &live));
+    CHECK(text.size() == 2 && text[0] == "gemini-3.8-flash" && text[1] == "gemini-3.5-flash-lite");
+    CHECK(live.size() == 1 && live[0] == "gemini-live-3-flash");
+    CHECK(AiParseModels(AiVendor::kChatGpt,
+                        "{\"object\":\"list\",\"data\":[{\"id\":\"gpt-5-mini\"},{\"id\":\"gpt-5-2025-08-07\"},{\"id\":\"gpt-realtime\"},"
+                        "{\"id\":\"gpt-realtime-2025-08-28\"},{\"id\":\"whisper-1\"},{\"id\":\"gpt-4o-mini-tts\"},{\"id\":\"gpt-5\"}]}",
+                        &text, &live));
+    CHECK(text.size() == 2 && text[0] == "gpt-5-mini" && text[1] == "gpt-5");
+    CHECK(live.size() == 1 && live[0] == "gpt-realtime");
+    CHECK(AiParseModels(AiVendor::kClaude,
+                        "{\"data\":[{\"id\":\"claude-haiku-5-5\",\"type\":\"model\"},{\"id\":\"claude-3-5-sonnet-20241022\"},"
+                        "{\"id\":\"claude-opus-5-5\"}],\"has_more\":false}",
+                        &text, &live));
+    CHECK(text.size() == 2 && live.empty());
+    CHECK(!AiParseModels(AiVendor::kChatGpt, "{\"error\":{\"message\":\"bad key\"}}", &text, &live));
+}
+
 int main() {
     TestJson();
     TestKeys();
     TestRequests();
+    TestModels();
     TestStreams();
     TestSentences();
     TestResample();

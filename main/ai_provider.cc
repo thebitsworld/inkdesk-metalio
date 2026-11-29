@@ -223,6 +223,23 @@ public:
 
 } // namespace
 
+std::string AiRefreshModels(AiVendor v) {
+    AiConfig& cfg = AiConfig::Get();
+    if (v == AiVendor::kXiaozhi) return "Xiaozhi chọn mô hình trên xiaozhi.me";
+    if (!cfg.HasKey(v)) return std::string("Chưa có key ") + AiVendorName(v);
+    const AiHttpResult r = AiHttp(AiBuildModelsRequest(v, cfg.Key(v)), nullptr, nullptr, 15000, 512 * 1024);
+    if (r.status <= 0) return r.error.empty() ? "Không kết nối được" : r.error;
+    if (r.status < 200 || r.status >= 300) return AiErrorText(v, r.status, r.body);
+    std::vector<std::string> text, live;
+    if (!AiParseModels(v, r.body, &text, &live)) return "Danh sách mô hình không đọc được";
+    ESP_LOGI(TAG, "%s models: %u text, %u live (%u bytes)", AiVendorId(v), static_cast<unsigned>(text.size()),
+             static_cast<unsigned>(live.size()), static_cast<unsigned>(r.body.size()));
+    if (text.empty() && live.empty()) return "Key này không dùng được mô hình nào";
+    cfg.SetModelList(v, false, text);
+    cfg.SetModelList(v, true, live);
+    return {};
+}
+
 std::unique_ptr<AiProvider> AiMakeProvider(AiVendor v, std::string* why) {
     if (v == AiVendor::kXiaozhi) return std::make_unique<XiaozhiProvider>();
     AiConfig& cfg = AiConfig::Get();

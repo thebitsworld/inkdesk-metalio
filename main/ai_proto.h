@@ -75,6 +75,17 @@ struct AiRequest {
     std::string content_type = "application/json";
 };
 
+/** The models a key may use: Gemini models.list, OpenAI /v1/models, Claude /v1/models (GET). */
+AiRequest AiBuildModelsRequest(AiVendor v, const std::string& key);
+/**
+ * The models in a models-list answer: `text` the ones for typed questions,
+ * `live` the voice (live) ones (Gemini bidiGenerateContent, OpenAI
+ * realtime); speech, image, embedding and dated snapshot models left out.
+ * Newest first (by name), at most `max` each. False if it is not such a list.
+ */
+bool AiParseModels(AiVendor v, const std::string& body, std::vector<std::string>* text, std::vector<std::string>* live,
+                   size_t max = 40);
+
 /** A streamed text answer: Gemini streamGenerateContent, Chat Completions, Claude Messages. */
 AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::string& model,
                              const std::string& system, const std::vector<AiMessage>& messages,

@@ -7,14 +7,16 @@
 // once (the voice: the provider and its voice model; typed questions: the
 // text provider and its text model; the effort is the vendor's).
 
+#include <functional>
 #include <string>
 
 namespace aiui {
 
 enum class PickFor { kVoice, kText };
 
-/** Show the picker until "Xong" / back; true if anything changed. */
-bool PickAi(PickFor what);
+/** Show the picker until "Xong" / back; true if anything changed. `online` joins
+ *  Wi-Fi for "Cập nhật danh sách theo key" (false: no network). */
+bool PickAi(PickFor what, const std::function<bool()>& online = {});
 
 /** One line naming who answers, e.g. "Gemini · gemini-3.8-flash · Thấp". */
 std::string PickSummary(PickFor what);

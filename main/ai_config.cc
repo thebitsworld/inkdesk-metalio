@@ -119,6 +119,8 @@ void AiConfig::Load() {
         if (Keyed(v)) keys_[i] = GetStr(Name('k', v).c_str());
         models_[i] = GetStr(Name('m', v).c_str());
         voice_models_[i] = GetStr(Name('v', v).c_str());
+        lists_[0][i] = GetStr(Name('l', v).c_str());
+        lists_[1][i] = GetStr(Name('L', v).c_str());
     }
     server_ = GetStr("xzsrv");
     uuid_ = GetStr("xzuuid");
@@ -153,6 +155,36 @@ void AiConfig::SetTextProvider(AiVendor v) {
     std::lock_guard<std::mutex> lock(mu_);
     text_provider_ = static_cast<int>(v) < kVendors ? static_cast<int>(v) : kVendors;
     PutU8("tprov", text_provider_);
+    ++version_;
+}
+
+std::vector<std::string> AiConfig::ModelList(AiVendor v, bool live) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<std::string> out;
+    const int i = static_cast<int>(v);
+    if (i < 0 || i >= kVendors) return out;
+    const std::string& s = lists_[live ? 1 : 0][i];
+    for (size_t at = 0; at < s.size();) {
+        size_t nl = s.find('\n', at);
+        if (nl == std::string::npos) nl = s.size();
+        if (nl > at) out.push_back(s.substr(at, nl - at));
+        at = nl + 1;
+    }
+    return out;
+}
+
+void AiConfig::SetModelList(AiVendor v, bool live, const std::vector<std::string>& list) {
+    const int i = static_cast<int>(v);
+    if (i < 0 || i >= kVendors) return;
+    std::string joined;
+    for (const std::string& m : list) {
+        if (m.empty() || m.size() > 80 || joined.size() + m.size() + 1 > 1900) continue; // an NVS string stays small
+        if (!joined.empty()) joined += '\n';
+        joined += m;
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    lists_[live ? 1 : 0][i] = joined;
+    PutStr(Name(live ? 'L' : 'l', v).c_str(), joined);
     ++version_;
 }
 

@@ -27,6 +27,10 @@ public:
     /** Pick who answers typed questions; kCount: follow the provider. */
     void SetTextProvider(AiVendor v);
 
+    /** The models the key may use, as last fetched (empty: never; the built-in choices then). */
+    std::vector<std::string> ModelList(AiVendor v, bool live) const;
+    void SetModelList(AiVendor v, bool live, const std::vector<std::string>& list);
+
     /** How hard the vendor's text model thinks (default low: fast, cheap). */
     AiEffort Effort(AiVendor v) const;
     void SetEffort(AiVendor v, AiEffort e);
@@ -94,5 +98,6 @@ private:
     std::string keys_[static_cast<int>(AiVendor::kCount)];
     std::string models_[static_cast<int>(AiVendor::kCount)];
     std::string voice_models_[static_cast<int>(AiVendor::kCount)];
+    std::string lists_[2][static_cast<int>(AiVendor::kCount)]; // [live], one model a line
     std::string server_, uuid_;
 };

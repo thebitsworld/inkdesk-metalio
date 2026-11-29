@@ -344,7 +344,7 @@ void AssistantView::PickAi() {
     // A session of the old vendor ends first (the picker holds the loop); Wi-Fi stays on.
     const bool was_running = voice_.Running();
     if (was_running) voice_.Stop();
-    const bool changed = aiui::PickAi(aiui::PickFor::kVoice);
+    const bool changed = aiui::PickAi(aiui::PickFor::kVoice, hooks_.wifi_on);
     const AiVendor v = AiConfig::Get().Provider();
     if (v != vendor_) {
         view_ = AiVoice::View(); // a new conversation

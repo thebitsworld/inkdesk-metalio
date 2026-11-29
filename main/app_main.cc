@@ -64,6 +64,7 @@
 #include "recorder_view.h"
 #include "ai_answer_view.h"
 #include "ai_picker.h"
+#include "ai_provider.h"
 #include "ai_settings_view.h"
 #include "assistant_view.h"
 #include <esp_random.h>
@@ -1618,7 +1619,14 @@ public:
         }
         const AiAsk a = ai_rows_[i];
         if (a == AiAsk::kPick) { // who answers, the model, the effort; then the sheet again
-            aiui::PickAi(aiui::PickFor::kText);
+            const bool was_online = Wifi::Get().Connected();
+            bool joined = false;
+            aiui::PickAi(aiui::PickFor::kText, [&joined] {
+                if (Wifi::Get().Connected()) return true;
+                joined = Wifi::Get().ConnectSaved();
+                return joined;
+            });
+            if (joined && !was_online) Wifi::Get().Stop();
             g_presses.Clear();
             NoteActivity();
             OpenAiSheet(ai_on_selection_);
@@ -1757,6 +1765,15 @@ public:
     void OnAiPasteTouch(const metalio_touch_point_t& p, Gesture g) {
         if (g == Gesture::kEdgeBack || (g == Gesture::kTap && ai_settings_.HitPasteDone(p.start_x, p.start_y))) {
             const size_t got = server_.AiReceived().size();
+            if (got > 0) { // Wi-Fi is on: ask each keyed vendor which models its key may use
+                panel_.ShowBusy("Trợ lý AI", "Đang lấy danh sách mô hình theo key…");
+                for (const AiVendor v : {AiVendor::kGemini, AiVendor::kChatGpt, AiVendor::kClaude}) {
+                    if (AiConfig::Get().HasKey(v)) {
+                        const std::string err = AiRefreshModels(v);
+                        if (!err.empty()) ESP_LOGW(TAG, "%s models: %s", AiVendorId(v), err.c_str());
+                    }
+                }
+            }
             EndAiPaste();
             ai_settings_.SetStatus(got ? "Đã nhận key" : "");
             ShowAiSettings();

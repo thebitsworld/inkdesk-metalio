@@ -40,6 +40,14 @@ public:
 /** The provider for `v`; nullptr when it cannot work yet (`why` says what is missing). */
 std::unique_ptr<AiProvider> AiMakeProvider(AiVendor v, std::string* why);
 
+/**
+ * Ask the vendor which models the key may use and keep the lists (text and
+ * live) in AiConfig. Wi-Fi must be on; blocking (a few seconds). "" when
+ * done, else why not (for the screen). Call on a task with an internal stack
+ * (it writes NVS).
+ */
+std::string AiRefreshModels(AiVendor v);
+
 /** Who reads `v`'s text answers aloud: itself, Claude's lender, or kCount for nobody. */
 AiVendor AiSpeakerFor(AiVendor v);
 /** `text` read aloud by `voice` (Gemini or ChatGPT) into `out` at 16 kHz; blocks until queued. */
