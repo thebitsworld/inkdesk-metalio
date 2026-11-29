@@ -509,7 +509,7 @@ Thumbnail ReaderView::MakeThumbnail(int max_w, int max_h) const {
     return Thumbnail::FromPicture(data.data(), iw, ih, max_w, max_h);
 }
 
-void ReaderView::ShowSleepScreen(const std::string& extra) {
+void ReaderView::ShowSleepScreen(const std::string& extra, const char* hint, bool refresh) {
     constexpr int kAreaX = 72, kAreaY = 72, kAreaW = kW - 2 * kAreaX, kAreaH = 820;
     metalio_panel_clear();
     int iw = 0, ih = 0;
@@ -574,10 +574,10 @@ void ReaderView::ShowSleepScreen(const std::string& extra) {
         y += 52;
         ui_.DrawLine(extra.c_str(), (kW - ui_.MeasureLine(extra.c_str())) / 2, y);
     }
-    constexpr const char* kHint = "Đang nghỉ · bấm nút nguồn để tiếp tục";
+    const char* kHint = hint ? hint : "Đang nghỉ · bấm nút nguồn để tiếp tục";
     metalio_panel_fill_rect(kChromeX, kFooterBaseline - ui_.Ascender() - 14, kW - 2 * kChromeX, 1, 8);
     ui_.DrawLine(kHint, (kW - ui_.MeasureLine(kHint)) / 2, kFooterBaseline);
-    metalio_panel_refresh(METALIO_REFRESH_FULL);
+    if (refresh) metalio_panel_refresh(METALIO_REFRESH_FULL);
 }
 
 void ReaderView::OpenMenu() {

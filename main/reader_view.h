@@ -44,7 +44,9 @@ public:
      * battery, and how to wake. Full refresh; `extra` is one more line
      * under them (reading time today), may be empty.
      */
-    void ShowSleepScreen(const std::string& extra);
+    void ShowSleepScreen(const std::string& extra, const char* hint = nullptr, bool refresh = true);
+    /** A book was opened in the view (ShowSleepScreen needs one). */
+    bool HasBook() const { return book_ != nullptr; }
     /** The cover shrunk for the library grid (w == 0 if the book has none). */
     Thumbnail MakeThumbnail(int max_w, int max_h) const;
 

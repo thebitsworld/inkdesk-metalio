@@ -35,7 +35,10 @@ constexpr int kClean[] = {4, 8, 16, 0};
 constexpr const char* kFooterLeftTexts[] = {"% sách và pin", "% sách", "Pin", "Giờ và pin", "Không"};
 constexpr const char* kFooterRightTexts[] = {"Tên chương", "Tên sách", "Trang còn lại", "Không"};
 constexpr const char* kFooterBarTexts[] = {"Cả sách", "Chương", "Không"};
-constexpr const char* kSleepTexts[] = {"Bìa sách", "Trang đang đọc"};
+constexpr const char* kSleepTexts[] = {"Bìa sách", "Trang đang đọc", "Như khi tắt máy"};
+// The power-off screen (OffScreen), as the X4's sleep screens.
+constexpr const char* kOffScreenTexts[] = {"Chữ “Máy đã tắt”", "Ảnh đã chọn", "Ảnh ngẫu nhiên",
+                                           "Bìa sách đang đọc", "Thống kê đọc", "Nền tối", "Để trắng"};
 // Keys (dpReader lets each key have a short and a long action; here the
 // two volume keys turn pages and, held, chapters).
 constexpr const char* kKeyDirTexts[] = {"Xuống: trang sau", "Lên: trang sau"};
@@ -78,6 +81,8 @@ constexpr const char* kSmoothTexts[] = {"Bật", "Tắt"};
 constexpr const char* kVolumeTexts[] = {"0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
 constexpr const char* kGameScreenTexts[] = {"Ổn định", "Nhanh (thử nghiệm)"};
 constexpr const char* kGameGrayTexts[] = {"Đậm", "Vừa", "Sáng", "Rất sáng"};
+constexpr const char* kGameCleanTexts[] = {"Khi hình đứng yên", "Mỗi 20 giây", "Mỗi 45 giây", "Chỉ khi bấm"};
+constexpr const char* kOnOffTexts[] = {"Tắt", "Bật"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -116,6 +121,9 @@ const Spec kSpecs[] = {
     SPEC("volume", "Âm lượng loa", 7, kVolumeTexts),
     SPEC("gamescreen", "Màn hình game", 0, kGameScreenTexts),
     SPEC("gamegrays", "Mức xám game", 1, kGameGrayTexts),
+    SPEC("gameclean", "Làm sạch hình game", 0, kGameCleanTexts),
+    SPEC("gamefps", "Hiện số hình/giây", 0, kOnOffTexts),
+    SPEC("offscreen", "Khi tắt máy hiện", 0, kOffScreenTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -149,6 +157,16 @@ void Settings::Load() {
     if (nvs_get_str(h, "fontname", nullptr, &len) == ESP_OK && len > 0) {
         std::string name(len, '\0');
         if (nvs_get_str(h, "fontname", name.data(), &len) == ESP_OK) font_name_ = name.c_str();
+    }
+    len = 0;
+    if (nvs_get_str(h, "sleepimg", nullptr, &len) == ESP_OK && len > 0) {
+        std::string name(len, '\0');
+        if (nvs_get_str(h, "sleepimg", name.data(), &len) == ESP_OK) sleep_image_ = name.c_str();
+    }
+    len = 0;
+    if (nvs_get_str(h, "sleepdir", nullptr, &len) == ESP_OK && len > 1) {
+        std::string dir(len, '\0');
+        if (nvs_get_str(h, "sleepdir", dir.data(), &len) == ESP_OK && dir[0] == '/') sleep_dir_ = dir.c_str();
     }
     nvs_close(h);
 }
@@ -189,9 +207,23 @@ void Settings::SetLightWarmth(int percent) {
 
 void Settings::SetFontName(const std::string& name) {
     font_name_ = name; // whole: a cut name matches no family on the card
+    SaveStr("fontname", font_name_);
+}
+
+void Settings::SetSleepImage(const std::string& name) {
+    sleep_image_ = name;
+    SaveStr("sleepimg", sleep_image_);
+}
+
+void Settings::SetSleepDir(const std::string& dir) {
+    sleep_dir_ = dir.empty() || dir[0] != '/' ? "/" + dir : dir;
+    SaveStr("sleepdir", sleep_dir_);
+}
+
+void Settings::SaveStr(const char* key, const std::string& value) {
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "fontname", font_name_.c_str());
+    nvs_set_str(h, key, value.c_str());
     nvs_commit(h);
     nvs_close(h);
 }

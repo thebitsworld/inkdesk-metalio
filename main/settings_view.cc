@@ -2,6 +2,9 @@
 
 #include "fonts.h"
 #include "sd_fonts.h"
+#include "sleep_image.h"
+
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -17,7 +20,7 @@ constexpr int kSectionH = 64;
 constexpr int kEntryH = 92;
 constexpr int kFontRowH = 104;
 
-// The first level: groups 0-5, then screens of their own.
+// The first level: groups (index into Groups()), and screens of their own.
 struct Entry {
     const char* section; // starts a section, or nullptr
     const char* label;
@@ -31,6 +34,7 @@ const Entry kEntries[] = {
     {"MÀN HÌNH VÀ ĐÈN", "Màn hình", 3, SettingsView::Event::kNone},
     {nullptr, "Đèn nền", 4, SettingsView::Event::kNone},
     {nullptr, "Nghỉ và tắt máy", 5, SettingsView::Event::kNone},
+    {nullptr, "Game Boy", 7, SettingsView::Event::kNone},
     {"KẾT NỐI VÀ HỆ THỐNG", "Wi-Fi", -1, SettingsView::Event::kWifi},
     {nullptr, "Trợ lý AI", -1, SettingsView::Event::kAi},
     {nullptr, "Đồng bộ KOReader", -1, SettingsView::Event::kSync},
@@ -83,7 +87,7 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
          {
              {Setting::kBlackDepth, Ctl::kSegment, "độ đậm của màn (VCOM)", {"Vừa", "Đậm", "Rất đậm"}},
              {Setting::kCleanEvery, Ctl::kSegment, "chớp sạch bóng mờ sau mỗi", {"4 trang", "8 trang", "16 trang", "Không"}},
-             {Setting::kSleepScreen, Ctl::kSegment, "khi máy nghỉ hiện", {"Bìa sách", "Trang đang đọc"}},
+             {Setting::kSleepScreen, Ctl::kSegment, "khi máy nghỉ hiện", {"Bìa sách", "Trang đang đọc", "Như khi tắt"}},
          }},
         {"Đèn nền",
          {
@@ -96,6 +100,11 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
          {
              {Setting::kStandbyAfter, Ctl::kSegment, "không chạm, không bấm phím", {}},
              {Setting::kPowerOffAfter, Ctl::kSegment, "nghỉ lâu hơn thì tắt hẳn", {}},
+             {Setting::kOffScreen, Ctl::kSheet, "để biết máy đã tắt", {}},
+             {Setting::kCount, Ctl::kSleepDir, "nơi lấy ảnh trên thẻ nhớ", {}, 0, "", "Thư mục ảnh"},
+             {Setting::kCount, Ctl::kSleepImages, "một ảnh, hoặc ngẫu nhiên", {}, 0, "", "Ảnh khi tắt máy"},
+             {Setting::kCount, Ctl::kAction, "đến khi chạm hoặc bấm phím", {}, 0, "", "Xem thử màn hình tắt",
+              Event::kOffPreview},
          }},
         {"Desk",
          {
@@ -106,6 +115,13 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
              {Setting::kDeskQuiet, Ctl::kSegment, "chỉ đổi giờ, không bật Wi-Fi", {}},
              {Setting::kCount, Ctl::kAction, "Open-Meteo · trống: đoán theo mạng", {}, 0, "", "Vị trí thời tiết", Event::kDeskCity},
              {Setting::kCount, Ctl::kAction, "desk_agent.py trên máy tính, cổng 8765", {}, 0, "", "Máy tính", Event::kDeskAgent},
+         }},
+        {"Game Boy",
+         {
+             {Setting::kGameScreen, Ctl::kSegment, "Nhanh: quét liên tục, thử nghiệm", {"Ổn định", "Nhanh"}},
+             {Setting::kGameGrays, Ctl::kSegment, "độ sáng hai mức xám của hình game", {}},
+             {Setting::kGameClean, Ctl::kSegment, "chớp sạch bóng mờ vùng hình game", {"Khi đứng yên", "20 giây", "45 giây", "Khi bấm"}},
+             {Setting::kGameFps, Ctl::kToggle, "dưới hình game, cập nhật 3 giây một lần", {}, 1},
          }},
     };
     return groups;
@@ -123,8 +139,9 @@ std::string SettingsView::Summary(int group) const {
     case 2: return cfg.Index(Setting::kDailyGoal) == 0 ? "Phím và cử chỉ" : "Mục tiêu " + v(Setting::kDailyGoal);
     case 3: return "Làm sạch: " + v(Setting::kCleanEvery);
     case 4: return v(Setting::kLightColor) + " · " + v(Setting::kLightLevel);
-    case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter);
+    case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter) + " · " + v(Setting::kOffScreen);
     case 6: return "Khi nghỉ: " + v(Setting::kDeskWhen);
+    case 7: return v(Setting::kGameScreen) + " · xám " + v(Setting::kGameGrays);
     }
     return {};
 }
@@ -137,7 +154,9 @@ int SettingsView::ItemHeight(const Item& it) const {
     case Ctl::kSheet:
     case Ctl::kFonts:
     case Ctl::kAction:
-    case Ctl::kKeys: return 100;
+    case Ctl::kKeys:
+    case Ctl::kSleepImages:
+    case Ctl::kSleepDir: return 100;
     }
     return 100;
 }
@@ -167,6 +186,12 @@ void SettingsView::Show() {
         break;
     case Level::kActions:
         DrawActions();
+        break;
+    case Level::kSleepImages:
+        DrawSleepImages();
+        break;
+    case Level::kSleepDirs:
+        DrawSleepDirs();
         break;
     }
     TabBar(Tab::kSettings);
@@ -225,10 +250,16 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
     const int h = ItemHeight(it);
     const Rect box{kPad, y, kW - 2 * kPad, h};
     row->box = box;
-    if (it.ctl == Ctl::kAction || it.ctl == Ctl::kKeys) {
+    if (it.ctl == Ctl::kAction || it.ctl == Ctl::kKeys || it.ctl == Ctl::kSleepImages || it.ctl == Ctl::kSleepDir) {
         std::string value;
         if (it.event == Event::kDeskCity) value = status_.desk_city;
         if (it.event == Event::kDeskAgent) value = status_.desk_agent;
+        if (it.ctl == Ctl::kSleepImages) {
+            value = cfg.OffScreenMode() == OffScreen::kRandom ? "Ngẫu nhiên"
+                    : cfg.SleepImage().empty()                 ? "Chưa chọn"
+                                                               : cfg.SleepImage();
+        }
+        if (it.ctl == Ctl::kSleepDir) value = cfg.SleepDir();
         value = EllipsizeLine(Face(UiSize::kSmall), value, 260);
         ValueRow(y, h, it.label, it.note ? it.note : "", value);
         row->control = box;
@@ -277,6 +308,8 @@ void SettingsView::DrawItem(const Item& it, int y, Row* row) {
     }
     case Ctl::kAction:
     case Ctl::kKeys:
+    case Ctl::kSleepImages:
+    case Ctl::kSleepDir:
         return;
     case Ctl::kSheet:
     case Ctl::kFonts: {
@@ -388,6 +421,8 @@ bool SettingsView::Back() {
         break;
     case Level::kFonts:
     case Level::kKeys:
+    case Level::kSleepImages:
+    case Level::kSleepDirs:
         level_ = Level::kGroup;
         page_ = 0;
         break;
@@ -478,6 +513,25 @@ SettingsView::Event SettingsView::Touch(int x, int y, Gesture g) {
         }
         return Event::kNone;
     }
+    if (level_ == Level::kSleepDirs) return TouchSleepDirs(x, y);
+    if (level_ == Level::kSleepImages) {
+        for (const Row& r : rows_) {
+            if (!r.box.Hit(x, y)) continue;
+            Settings& cfg = Settings::Get();
+            if (r.item < 0) { // "Ngẫu nhiên"
+                cfg.Set(Setting::kOffScreen, static_cast<int>(OffScreen::kRandom));
+            } else {
+                cfg.SetSleepImage(sleep_images_[r.item]);
+                cfg.Set(Setting::kOffScreen, static_cast<int>(OffScreen::kImage));
+            }
+            changed_ = Setting::kOffScreen;
+            level_ = Level::kGroup;
+            page_ = 0;
+            Show();
+            return Event::kChanged;
+        }
+        return Event::kNone;
+    }
     return TouchGroup(x, y);
 }
 
@@ -523,6 +577,16 @@ SettingsView::Event SettingsView::TouchGroup(int x, int y) {
             level_ = Level::kKeys;
             page_ = 0;
             Show();
+            return Event::kNone;
+        case Ctl::kSleepImages:
+            sleep_images_ = sleep_image::List();
+            level_ = Level::kSleepImages;
+            page_ = 0;
+            Show();
+            return Event::kNone;
+        case Ctl::kSleepDir:
+            level_ = Level::kSleepDirs;
+            OpenSleepDir(cfg.SleepDir()); // where the pictures come from now
             return Event::kNone;
         }
         if (!changed) return Event::kNone;
@@ -671,6 +735,149 @@ SettingsView::Event SettingsView::TouchKeys(int x, int y) {
             Show();
         }
         return Event::kNone;
+    }
+    return Event::kNone;
+}
+
+// ---- Pictures for the power-off screen --------------------------------------
+
+void SettingsView::DrawSleepImages() {
+    const Settings& cfg = Settings::Get();
+    char note[32];
+    snprintf(note, sizeof(note), "%d ảnh", static_cast<int>(sleep_images_.size()));
+    Header("Ảnh khi tắt máy", true, note);
+    constexpr int kRowH = 92;
+    // "Ngẫu nhiên" first (item -1), then the files.
+    const int count = static_cast<int>(sleep_images_.size()) + 1;
+    const int per_page = (kBottom - kTop - 60) / kRowH;
+    pages_ = std::max(1, (count + per_page - 1) / per_page);
+    page_ = std::min(page_, pages_ - 1);
+    rows_.clear();
+    const OffScreen mode = cfg.OffScreenMode();
+    int y = kTop;
+    for (int i = page_ * per_page; i < count && i < (page_ + 1) * per_page; ++i) {
+        const int item = i - 1;
+        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        const bool chosen = item < 0 ? mode == OffScreen::kRandom
+                                     : mode == OffScreen::kImage && cfg.SleepImage() == sleep_images_[item];
+        Ring(box.x + 18, box.CenterY(), 17, 3, kBlack);
+        if (chosen) Disc(box.x + 18, box.CenterY(), 9, kBlack);
+        const int x = box.x + 56;
+        if (item < 0) {
+            Text(chosen ? UiSize::kBodyBold : UiSize::kBody, "Ngẫu nhiên", x, box.CenterY() - 2);
+            Text(UiSize::kCaption, "mỗi lần tắt máy một ảnh khác", x, box.CenterY() + 30, kInk2);
+        } else {
+            TextMiddle(chosen ? UiSize::kBodyBold : UiSize::kBody,
+                       EllipsizeLine(Face(UiSize::kBody), sleep_images_[item], box.Right() - x),
+                       {x, box.y, box.Right() - x, box.h}, false);
+        }
+        HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+        rows_.push_back({box, box, item});
+        y += kRowH;
+    }
+    if (sleep_images_.empty()) Text(UiSize::kBody, "Thư mục này chưa có ảnh nào.", kPad, y + 60, kInk2);
+    Text(UiSize::kCaption, "Thư mục " + cfg.SleepDir() + " · ảnh .jpg, .png, .bmp", kPad, kBottom - 16, kInk2, kWhite,
+         kW - 2 * kPad);
+    PageFooter(page_, pages_, true);
+}
+
+// ---- The folder the pictures come from -------------------------------------
+
+namespace {
+// Rows of the folder page besides the sub-folders (their index from 0).
+constexpr int kDirUse = -1; // "Dùng thư mục này"
+constexpr int kDirUp = -2;  // one folder up
+
+std::string ParentDir(const std::string& dir) {
+    const size_t slash = dir.find_last_of('/');
+    return slash == 0 || slash == std::string::npos ? "/" : dir.substr(0, slash);
+}
+
+std::string ChildDir(const std::string& dir, const std::string& name) {
+    return dir == "/" ? "/" + name : dir + "/" + name;
+}
+} // namespace
+
+void SettingsView::OpenSleepDir(const std::string& dir) {
+    browse_dir_ = dir.empty() ? "/" : dir;
+    // A folder gone from the card (or no card): the nearest one still there.
+    struct stat st = {};
+    while (browse_dir_ != "/" && !(stat(sleep_image::FullPath(browse_dir_).c_str(), &st) == 0 && S_ISDIR(st.st_mode))) {
+        browse_dir_ = ParentDir(browse_dir_);
+    }
+    browse_folders_ = sleep_image::Folders(browse_dir_);
+    browse_pictures_ = static_cast<int>(sleep_image::ListIn(browse_dir_).size());
+    page_ = 0;
+    Show();
+}
+
+void SettingsView::DrawSleepDirs() {
+    const Settings& cfg = Settings::Get();
+    Header("Thư mục ảnh", true);
+    constexpr int kRowH = 92;
+    // "Dùng thư mục này", then "Lên một cấp" (not at the root), then the sub-folders.
+    std::vector<int> items = {kDirUse};
+    if (browse_dir_ != "/") items.push_back(kDirUp);
+    for (int i = 0; i < static_cast<int>(browse_folders_.size()); ++i) items.push_back(i);
+    const int count = static_cast<int>(items.size());
+    const int top = kTop + 56; // the folder's path above the rows
+    const int per_page = (kBottom - top - 60) / kRowH;
+    pages_ = std::max(1, (count + per_page - 1) / per_page);
+    page_ = std::min(page_, pages_ - 1);
+    rows_.clear();
+    Text(UiSize::kSmallBold, EllipsizeLine(Face(UiSize::kSmallBold), "Thẻ nhớ" + (browse_dir_ == "/" ? "" : browse_dir_),
+                                           kW - 2 * kPad),
+         kPad, kTop + 36);
+    int y = top;
+    for (int i = page_ * per_page; i < count && i < (page_ + 1) * per_page; ++i) {
+        const int item = items[i];
+        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        const int x = box.x + 56;
+        if (item == kDirUse) {
+            const bool current = cfg.SleepDir() == browse_dir_;
+            DrawIcon(Icon::kCheck, box.x + 4, box.CenterY() - 16, 32, current ? kBlack : kInk2);
+            Text(UiSize::kBodyBold, current ? "Đang dùng thư mục này" : "Dùng thư mục này", x, box.CenterY() - 2);
+            Text(UiSize::kCaption, std::to_string(browse_pictures_) + " ảnh .jpg, .png, .bmp", x, box.CenterY() + 30,
+                 kInk2);
+        } else if (item == kDirUp) {
+            DrawIcon(Icon::kBack, box.x + 4, box.CenterY() - 16, 32, kBlack);
+            TextMiddle(UiSize::kBody, "Lên một cấp", {x, box.y, box.Right() - x, box.h}, false);
+        } else {
+            DrawIcon(Icon::kFolder, box.x + 4, box.CenterY() - 16, 32, kBlack);
+            TextMiddle(UiSize::kBody, EllipsizeLine(Face(UiSize::kBody), browse_folders_[item], box.Right() - x - 40),
+                       {x, box.y, box.Right() - x, box.h}, false);
+            DrawIcon(Icon::kNext, box.Right() - 30, box.CenterY() - 11, 22, kInk2);
+        }
+        HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+        rows_.push_back({box, box, item});
+        y += kRowH;
+    }
+    PageFooter(page_, pages_, true);
+}
+
+SettingsView::Event SettingsView::TouchSleepDirs(int x, int y) {
+    for (const Row& r : rows_) {
+        if (!r.box.Hit(x, y)) continue;
+        if (r.item == kDirUp) {
+            OpenSleepDir(ParentDir(browse_dir_));
+            return Event::kNone;
+        }
+        if (r.item >= 0) {
+            OpenSleepDir(ChildDir(browse_dir_, browse_folders_[r.item]));
+            return Event::kNone;
+        }
+        // Use it: the pictures of this folder, one at random until one is chosen.
+        Settings& cfg = Settings::Get();
+        if (cfg.SleepDir() != browse_dir_) {
+            cfg.SetSleepDir(browse_dir_);
+            cfg.SetSleepImage("");
+            cfg.Set(Setting::kOffScreen, static_cast<int>(OffScreen::kRandom));
+        }
+        changed_ = Setting::kOffScreen;
+        level_ = Level::kGroup;
+        page_ = 0;
+        Show();
+        return Event::kChanged;
     }
     return Event::kNone;
 }

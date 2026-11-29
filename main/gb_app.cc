@@ -175,7 +175,7 @@ void GbApp::PowerOff() {
         game_.SaveBattery();
     }
     Gamepad::Get().Stop();
-    host_.BeforePowerOff();
+    host_.BeforePowerOff(); // the app's off screen too
     metalio_bsp_power_off_pulse();
     vTaskDelay(pdMS_TO_TICKS(3000)); // still here (USB power): carry on
     if (game_.IsOpen()) Gamepad::Get().Start();
@@ -253,7 +253,10 @@ GbApp::Exit GbApp::RunLibrary() {
             last_input_ = Now();
             host_.PowerClick();
         }
-        if (MetalioKeys_TakeShutdownPulse()) PowerOff();
+        if (MetalioKeys_TakeShutdownPulse()) {
+            PowerOff();
+            show(); // still running (USB power): the off screen gone
+        }
         if (Now() - last_input_ >= Settings::Get().StandbyAfterUs()) {
             Standby();
             show();
@@ -487,7 +490,10 @@ GbApp::MenuChoice GbApp::Menu() {
             last_input_ = Now();
             host_.PowerClick();
         }
-        if (MetalioKeys_TakeShutdownPulse()) PowerOff();
+        if (MetalioKeys_TakeShutdownPulse()) {
+            PowerOff();
+            draw(); // still running (USB power): the off screen gone
+        }
         if (Now() - last_input_ >= Settings::Get().StandbyAfterUs()) {
             Standby();
             draw();

@@ -166,7 +166,7 @@ rm -rf "$PREV"
 # ---- Build: one object per source, rebuilt when it or a header it includes changes ----
 CXXSRCS=(
   "$T/sim_main.cc" "$R/main/pokemon_app.cc" "$R/main/pokemon_battle.cc" "$R/main/pokemon_move_effect.cc" "$R/main/pokemon_reading.cc" "$R"/components/pokemon_store/src/*.cpp
-  $R/main/{text_page,fonts,epub_text,txt_book,hyphenator,vn_legacy,highlights,telex,suggest,note_editor,reader_view,bookmarks,settings_view,clock_view,reading_stats,stats_view,dictionary,book_search,sd_fonts,thumbnail,library_view,wifi_view,toc_view,settings,kosync_map,md5,net_util,opds,panel_view,ttf_font,battery_icon}.cc
+  $R/main/{text_page,fonts,epub_text,txt_book,hyphenator,vn_legacy,highlights,telex,suggest,note_editor,reader_view,bookmarks,settings_view,sleep_image,clock_view,reading_stats,stats_view,dictionary,book_search,sd_fonts,thumbnail,library_view,wifi_view,toc_view,settings,kosync_map,md5,net_util,opds,panel_view,ttf_font,battery_icon}.cc
   "$BUILD/wifi_stub.cc" "$BUILD/kosync_stub.cc"
   $R/main/{lua_canvas,lua_apps,lua_runner,peer_link,link_radio,apps_app,app_store}.cc
   $UI_SRCS

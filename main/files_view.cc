@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "settings.h"
+#include "sleep_image.h"
+
 using namespace ui;
 
 namespace {
@@ -18,7 +21,23 @@ bool IsBook(const std::string& name) {
 
 bool IsFirmware(const std::string& name) { return fileops::Extension(name) == ".bin"; }
 
+// Sheet actions (sheet_actions_).
+enum SheetAction { kOpen = 0, kRenameIt = 1, kDeleteIt = 2, kSleepFolder = 3, kSleepPicture = 4 };
+
 } // namespace
+
+std::string FilesView::ChildPath(const std::string& name) const {
+    return (dir_ == "/" ? "" : dir_) + "/" + name;
+}
+
+bool FilesView::IsSleepDir(const std::string& card_path) const {
+    return Settings::Get().SleepDir() == card_path;
+}
+
+bool FilesView::IsSleepPicture(const std::string& name) const {
+    const Settings& cfg = Settings::Get();
+    return cfg.OffScreenMode() == OffScreen::kImage && cfg.SleepDir() == dir_ && cfg.SleepImage() == name;
+}
 
 std::string FilesView::Dir() const {
     std::string abs;
@@ -59,7 +78,10 @@ void FilesView::Show() {
                  r.CenterY() - 18, 36);
         const int x = r.x + 56;
         Text(e.dir ? UiSize::kBodyBold : UiSize::kBody, e.name, x, r.CenterY() - 2, kBlack, kWhite, r.Right() - x - 40);
-        Text(UiSize::kCaption, e.dir ? "thư mục" : fileops::HumanSize(e.size), x, r.CenterY() + 30, kInk2);
+        std::string caption = e.dir ? "thư mục" : fileops::HumanSize(e.size);
+        if (e.dir && IsSleepDir(ChildPath(e.name))) caption += " · ảnh khi tắt máy";
+        if (!e.dir && IsSleepPicture(e.name)) caption += " · đang là ảnh khi tắt máy";
+        Text(UiSize::kCaption, caption, x, r.CenterY() + 30, kInk2);
         if (e.dir) DrawIcon(Icon::kNext, r.Right() - 28, r.CenterY() - 14, 28, kInk2);
         HLine(r.x, r.Bottom() - 1, r.w, 1, kRule);
         rows_.push_back({r, i});
@@ -102,15 +124,21 @@ void FilesView::ShowSheet(int index) {
     std::vector<Sheet::Row> rows;
     if (e.dir) {
         rows.push_back({"Mở thư mục", "", true, Icon::kFolder});
-        sheet_actions_.push_back(0);
+        sheet_actions_.push_back(kOpen);
+        // No note: it shares the row's line and would cut the label (the message after says what it did).
+        rows.push_back({"Đặt làm thư mục ảnh khi tắt máy", "", true, Icon::kMoon});
+        sheet_actions_.push_back(kSleepFolder);
     } else if (IsBook(e.name) || IsFirmware(e.name)) {
         rows.push_back({IsBook(e.name) ? "Đọc" : "Cài bản cập nhật này", "", true, IsBook(e.name) ? Icon::kRead : Icon::kChip});
-        sheet_actions_.push_back(0);
+        sheet_actions_.push_back(kOpen);
+    } else if (sleep_image::IsPictureName(e.name)) {
+        rows.push_back({"Đặt làm ảnh khi tắt máy", "", true, Icon::kMoon});
+        sheet_actions_.push_back(kSleepPicture);
     }
     rows.push_back({"Đổi tên", "", true, Icon::kRefresh});
-    sheet_actions_.push_back(1);
+    sheet_actions_.push_back(kRenameIt);
     rows.push_back({e.dir ? "Xoá thư mục và mọi thứ trong đó…" : "Xoá tệp…", "", true, Icon::kTrash, true});
-    sheet_actions_.push_back(2);
+    sheet_actions_.push_back(kDeleteIt);
     sheet_.Draw(e.name, e.dir ? "Thư mục" : fileops::HumanSize(e.size), rows, -1, false);
     metalio_panel_refresh_area(METALIO_REFRESH_FULL, 0, sheet_.Top(), kW, kH - sheet_.Top());
 }
@@ -127,7 +155,27 @@ FilesView::Event FilesView::Touch(int x, int y, Gesture g) {
         const fileops::Entry e = entries_[sheet_index_];
         const std::string abs = Dir() + "/" + e.name;
         switch (sheet_actions_[i]) {
-        case 0:
+        case kSleepFolder: {
+            Settings& cfg = Settings::Get();
+            cfg.SetSleepDir(ChildPath(e.name));
+            cfg.SetSleepImage("");
+            cfg.Set(Setting::kOffScreen, static_cast<int>(OffScreen::kRandom));
+            const int n = static_cast<int>(sleep_image::List().size());
+            message_ = n > 0 ? "Khi tắt máy: ảnh ngẫu nhiên trong " + e.name + " (" + std::to_string(n) + " ảnh)."
+                             : "Đã chọn " + e.name + ", nhưng thư mục chưa có ảnh .jpg/.png/.bmp.";
+            Show();
+            return Event::kNone;
+        }
+        case kSleepPicture: {
+            Settings& cfg = Settings::Get();
+            cfg.SetSleepDir(dir_);
+            cfg.SetSleepImage(e.name);
+            cfg.Set(Setting::kOffScreen, static_cast<int>(OffScreen::kImage));
+            message_ = "Khi tắt máy sẽ hiện " + e.name + ".";
+            Show();
+            return Event::kNone;
+        }
+        case kOpen:
             sheet_open_ = false;
             if (e.dir) {
                 dir_ = (dir_ == "/" ? "" : dir_) + "/" + e.name;
@@ -138,7 +186,7 @@ FilesView::Event FilesView::Touch(int x, int y, Gesture g) {
             }
             target_ = abs;
             return IsBook(e.name) ? Event::kOpenBook : Event::kInstall;
-        case 1:
+        case kRenameIt:
             if (IsProtected(abs)) {
                 message_ = "Sách đang mở: đóng sách rồi đổi tên.";
                 Show();
@@ -147,7 +195,7 @@ FilesView::Event FilesView::Touch(int x, int y, Gesture g) {
             sheet_open_ = false;
             target_ = abs;
             return Event::kRename;
-        case 2: {
+        case kDeleteIt: {
             if (IsProtected(abs)) {
                 message_ = "Sách đang mở: đóng sách rồi xoá.";
                 Show();
