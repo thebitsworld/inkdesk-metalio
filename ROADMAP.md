@@ -329,6 +329,48 @@ pixel-clock drop on a display-bus error (EPDiy). Not worth taking: drawing
 EPUBs with their own CSS (inkdesk converts to text and lays out itself, which
 is steadier and faster on e-ink) and rewriting the partition table on flash.
 
+### From its source (witchhunt-reader, read 29 November 2026)
+
+github.com/trungtypo-png/witchhunt-reader, MIT (Dave Allie; a fork of
+Witch(hunt) Reader, itself from CrossPoint): code may be reused with credit.
+There is no `eflower-1.0.0` branch, only `master` and `metalio-plus-app-pr`
+(the Metalio board support, ~540 lines in `lib/hal/HalBoardSupport.cpp`,
+`HalPowerManager.cpp`, `HalGPIO.cpp`, `partitions_metalio_plus.csv`); no TTS
+or QReader code is published. It builds with Arduino (pioarduino), not plain
+ESP-IDF, so its S31 workarounds may be toolchain-specific.
+
+Check on the device:
+- [ ] **Light sleep and PSRAM.** They turn light sleep off on this board:
+      "The S31 core in this toolchain can corrupt PSRAM on light-sleep wake"
+      (`HalBoardSupport::allowsLightSleep()`). Our standby light-sleeps in
+      60 s slices (`s31_sleep.cc`, as the vendor does on IDF 6.1). Test: fill
+      a PSRAM block with a pattern, run hundreds of standby slices, check it
+      after each wake; fix (or move to deep sleep) if it ever changes.
+- [ ] **Wi-Fi WPA key on the S31.** They found SHA faults in both IDF SHA
+      paths and in software SHA on the Wi-Fi task while deriving the WPA key,
+      and run PBKDF2 on a task of its own (`__wrap_esp_fast_psk`). We have no
+      such workaround: if joining a network ever fails or hangs, look here
+      first; otherwise note that it works on plain IDF.
+
+Ideas:
+- Deep-sleep standby woken by the power key through the TCA9555 expander
+  INT; the INT is shared with the accelerometer, so on wake they probe the
+  power key at once and go back to sleep if it was not pressed (counting the
+  rejected wakes). Could replace the 30-minute power-off for long standby.
+- Living beside the vendor firmware: they keep the vendor partition table
+  (vendor in one OTA slot, theirs in the other), a private NVS partition
+  (`witch_nvs`) and Wi-Fi settings in RAM, and their OTA update skips a slot
+  holding another firmware (`OtaBootSwitch.cpp`). Not for us now (inkdesk has
+  its own table), but a way to let owners switch back without reflashing.
+- Reader code worth porting (MIT): progressive JPEG (`lib/ProgressiveJpeg`;
+  inkdesk skips progressive JPEGs in EPUBs), building the next page while the
+  panel refreshes (`BuildDuringRefresh.h`), KOReader auto-sync
+  (`KOReaderAutoSync`, already planned), a footnote sheet, a printed-page
+  input, a "finished book" screen, a library index for many books, Markdown
+  (`lib/Md`) and XTC.
+- Their web plugins with a host allow-list: only as a reference for how the
+  Lua link/network API keeps apps to the hosts they declare.
+
 ## Cross-cutting
 
 - Resource budget after every feature: flash, internal RAM, PSRAM (Wi-Fi +
