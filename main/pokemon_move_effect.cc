@@ -59,8 +59,11 @@ MoveEffectStep moveEffectFor(const BattleCombatant& actor, const BattleActionRes
     default:
       return {};
   }
-  const uint8_t moveId =
-      action.moveSlot >= BATTLE_MOVE_SLOTS ? STRUGGLE_MOVE_ID : actor.moves[action.moveSlot].moveId;
+  // The move that really ran: Metronome/Mirror Move name it in redirectedMoveId (their own slot holds the wrapper),
+  // as PokemonBattle::Action() reads it for the log line.
+  const uint8_t moveId = action.redirectedMoveId != 0              ? action.redirectedMoveId
+                         : action.moveSlot >= BATTLE_MOVE_SLOTS ? STRUGGLE_MOVE_ID
+                                                                : actor.moves[action.moveSlot].moveId;
   const MoveData* move = moveData(moveId);
   return {move == nullptr ? MoveEffect::Hit : effectForType(move->type), false};
 }

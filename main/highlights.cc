@@ -88,7 +88,9 @@ std::vector<std::string> SplitTabs(const std::string& line) {
 
 } // namespace
 
-std::string BookPlainText(const char* p, const char* end) { return PlainText(p, end); }
+std::string BookPlainText(const char* p, const char* end, std::vector<uint32_t>* raw_pos) {
+    return PlainText(p, end, raw_pos);
+}
 
 std::string SafeFileName(const std::string& title) {
     std::string out;
@@ -262,7 +264,7 @@ int Highlights::RemoveOverlapping(size_t begin, size_t end) {
 bool Highlights::Save() const {
     if (!Enabled()) return false;
     mkdir(BookCacheDir(), 0775);
-    FILE* f = fopen(TmpPathOf(file_).c_str(), "wb");
+    FILE* f = CreateSafely(file_, "wb");
     if (f == nullptr) {
         ESP_LOGW(TAG, "cannot write %s", file_.c_str());
         return false;
@@ -279,10 +281,11 @@ bool Highlights::Export() const {
     if (!Enabled() || book_ == nullptr) return false;
     if (items_.empty()) {
         remove(export_path_.c_str());
+        remove(TmpPathOf(export_path_).c_str()); // else a left-over copy would come back
         return true;
     }
     mkdir(INKDESK_NOTES_DIR, 0775);
-    FILE* f = fopen(TmpPathOf(export_path_).c_str(), "wb");
+    FILE* f = CreateSafely(export_path_, "wb");
     if (f == nullptr) {
         ESP_LOGW(TAG, "cannot write %s", export_path_.c_str());
         return false;

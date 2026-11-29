@@ -20,7 +20,7 @@ public:
 
     /** Names received since Start (newest last), and bytes written. */
     std::vector<std::string> Received() const;
-    uint64_t Bytes() const { return bytes_; }
+    uint64_t Bytes() const; // under the server's lock (written by its task)
     /** The file that must not be deleted or renamed (the open book, full path); "" none. */
     void SetProtected(const std::string& abs_path);
 

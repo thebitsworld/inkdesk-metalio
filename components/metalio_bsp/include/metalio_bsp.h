@@ -36,8 +36,8 @@ typedef struct {
  * Bring up the board in the vendor's order: panel, (touch firmware check),
  * charger and gauge, frontlight, RTC, accelerometer, touch, vibration, keys.
  * Needs NVS initialised first (frontlight and charger settings live there).
- * Not included yet: Bluetooth-chip audio, VCOM read from the Bluetooth chip
- * (see components/metalio_bsp/README.md).
+ * Then the VCOM read from the Bluetooth chip in the background. Audio stays
+ * off until metalio_audio_open().
  */
 esp_err_t metalio_bsp_init(void);
 
@@ -160,6 +160,62 @@ void metalio_battery_start(void);
 
 /** Latest battery state from the monitor (no I2C access). */
 metalio_battery_t metalio_battery(void);
+
+// ---- Microphone and speaker ---------------------------------------------------
+//
+// Through the Bluetooth audio chip in mode 1 (local amplifier + microphone):
+// mono 16-bit PCM at METALIO_AUDIO_RATE both ways. The chip clocks I2S (the
+// ESP is the slave); UART1 sets the mode (shared with the VCOM read).
+// Nothing runs and the amplifier is off until metalio_audio_open();
+// metalio_audio_close() (and standby) frees the I2S channels, DMA and queues.
+
+#define METALIO_AUDIO_RATE 16000
+
+/**
+ * Bring the audio path up: mode 1 if not yet confirmed since boot, I2S
+ * duplex, 2 s capture and playback queues in PSRAM, the I/O task. Blocks up
+ * to about 3 s (longer at boot while the VCOM read holds UART1). Returns
+ * ESP_ERR_TIMEOUT when the chip does not clock I2S. Idempotent.
+ */
+esp_err_t metalio_audio_open(void);
+/** Stop everything, amplifier off, I2S, DMA and queues freed. */
+void metalio_audio_close(void);
+bool metalio_audio_is_open(void);
+
+/** Start filling the capture queue (emptied first); the status bar shows a mic. */
+esp_err_t metalio_audio_capture_start(void);
+void metalio_audio_capture_stop(void);
+/** Capture is running (for the status bar's mic mark). */
+bool metalio_audio_capturing(void);
+/**
+ * Up to `samples` captured samples, waiting up to `timeout_ms` for at
+ * least one. Returns the count (0 on timeout or when not capturing).
+ */
+size_t metalio_audio_read(int16_t* dst, size_t samples, uint32_t timeout_ms);
+/** Samples lost because the capture queue was full (since capture_start). */
+size_t metalio_audio_capture_dropped(void);
+
+/**
+ * Queue samples for the speaker (amplifier switched on first), waiting up to
+ * `timeout_ms` for room. Returns how many were queued.
+ */
+size_t metalio_audio_write(const int16_t* src, size_t samples, uint32_t timeout_ms);
+/** Samples still queued for the speaker. */
+size_t metalio_audio_play_pending(void);
+/** Drop what is queued for the speaker. */
+void metalio_audio_play_flush(void);
+/**
+ * Wait up to `timeout_ms` for the queue to play out, then switch the
+ * amplifier off (also when the time runs out). Returns true if it drained.
+ */
+bool metalio_audio_play_finish(uint32_t timeout_ms);
+
+/** Peak level since the last call, 0..100 (-60..0 dBFS), of what is played, else of what is captured. */
+int metalio_audio_level(void);
+
+/** Software volume 0..100 (applied as (v/100)^2, as the vendor). Default 70. */
+void metalio_audio_set_volume(int percent);
+int metalio_audio_volume(void);
 
 // ---- Standby (light sleep) -------------------------------------------------------
 

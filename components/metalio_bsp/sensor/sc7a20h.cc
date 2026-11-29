@@ -88,12 +88,20 @@ bool Sc7a20h::ReadAndClearAoi1(void) {
 }
 
 void Sc7a20h::WriteSilenceRegs(void) {
+    // inkdesk: SC7A20H datasheet v0.7, CTRL_REG6 (25h): bit1 H_LACTIVE
+    // 0 = INT output high when triggered (idle LOW), 1 = low when triggered
+    // (idle high); bit0 INT_PP_OD 0 = push-pull, 1 = open-drain. The vendor
+    // value 0x00 ("push-pull, idle high") is push-pull idle LOW, which drives
+    // the GPIO2 line shared with the TCA INT low all standby (EXT1 ANY_LOW
+    // armed on it). Open-drain active-low (the Configure value) with no
+    // interrupt routed leaves INT1 released. Written first, so the pin is
+    // released before the other writes (power-on default is 0x00 too).
+    WriteReg(kRegCtrlReg6, kCtrlReg6Val);
     WriteReg(kRegAoi1Cfg, 0x00);
     WriteReg(kRegCtrlReg3, 0x00);
     WriteReg(kRegCtrlReg5, 0x00);
     ReadAndClearAoi1();
     WriteReg(kRegCtrlReg1, 0x10); // ODR=1Hz、XYZ 关（勿 PD，易钳死共享 INT）
-    WriteReg(kRegCtrlReg6, 0x00); // 推挽高有效：空闲驱高
 }
 
 void Sc7a20h::Deinit(void) {
@@ -102,7 +110,7 @@ void Sc7a20h::Deinit(void) {
     }
     WriteSilenceRegs();
     ready_ = false;
-    ESP_LOGI(TAG, "deinit (INT1 PP high)");
+    ESP_LOGI(TAG, "deinit (INT1 open-drain released)");
 }
 
 bool Sc7a20h::SilenceSharedInt(const power_i2c_t* bus, uint8_t addr) {

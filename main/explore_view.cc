@@ -1,5 +1,7 @@
 #include "explore_view.h"
 
+#include <algorithm>
+
 using namespace ui;
 
 void ExploreView::Show(const std::string& sync_note, const std::string& stats_note, const std::string& pokemon_note) {
@@ -18,23 +20,26 @@ void ExploreView::Show(const std::string& sync_note, const std::string& stats_no
         {Item::kStats, Icon::kStats, "Thống kê đọc", stats_note},
         {Item::kDesk, Icon::kCalendar, "Desk", "Đồng hồ, lịch âm, thời tiết, máy tính"},
         {Item::kPokemon, Icon::kApps, "Pokémon", pokemon_note},
+        {Item::kRecorder, Icon::kMic, "Ghi âm", "Thử mic và loa: giữ để ghi, thả để nghe"},
         {Item::kApps, Icon::kChip, "Ứng dụng", "Trò chơi và tiện ích Lua trên thẻ nhớ"},
     };
     metalio_panel_clear();
     StatusBar();
     int y = Header("Thêm", false) + 8;
     rows_.clear();
-    constexpr int kRowH = 106; // nine rows above the tab bar
+    // 118 px a row while they fit above the tab bar, else shared out.
+    const int count = static_cast<int>(sizeof(rows) / sizeof(rows[0]));
+    const int row_h = std::min(118, (kTabBarY - 4 - y) / count);
     for (const Row& r : rows) {
-        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        const Rect box{kPad, y, kW - 2 * kPad, row_h};
         DrawIcon(r.icon, box.x + 4, box.CenterY() - 24, 48);
         const int x = box.x + 80, w = box.Right() - 40 - x;
-        Text(UiSize::kLargeBold, r.title, x, box.y + 50, kBlack, kWhite, w);
-        if (!r.note.empty()) Text(UiSize::kSmall, r.note, x, box.y + 87, kInk2, kWhite, w);
+        Text(UiSize::kLargeBold, r.title, x, box.y + row_h * 56 / 118, kBlack, kWhite, w);
+        if (!r.note.empty()) Text(UiSize::kSmall, r.note, x, box.y + row_h * 96 / 118, kInk2, kWhite, w);
         DrawIcon(Icon::kNext, box.Right() - 30, box.CenterY() - 15, 30, kInk2);
         HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
         rows_.push_back({box, r.item});
-        y += kRowH;
+        y += row_h;
     }
     TabBar(Tab::kExplore);
     metalio_panel_refresh(METALIO_REFRESH_FULL);

@@ -3,6 +3,8 @@
 // Bookmarks of one book: page starts the reader marked, kept on the card in
 // <cache dir>/<book key>.bm, one per line: offset, time, the page's first
 // words (to list them). A page "has" a bookmark when one lies in it.
+// The first words also anchor it: when the text changes (a newer cache
+// version, a TXT edited in place), Load finds them again near the old offset.
 
 #include <cstddef>
 #include <cstdint>

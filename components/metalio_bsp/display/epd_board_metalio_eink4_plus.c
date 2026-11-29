@@ -544,13 +544,18 @@ esp_err_t epd_board_metalio_eink4_plus_ioexp_mask_for_sleep(void) {
     if (err == ESP_OK) err = pca9555_set_config(s_ioexp_port, 0x00, CFG_PORT_CTRL);
 
     // Port1：P12/P14 锁存保留；音量/电源脚驱空闲高（勿驱低，醒后改输入会假出按下→松开）；P13 低
+    // inkdesk: P16 (PCF8563 INT, open-drain with its pull-up on the always-on
+    // RTC side) stays an input, as in normal operation. Driven low as an output
+    // (vendor) it sank the pull-up current for the whole standby; inkdesk
+    // enables no RTC alarm/timer, so the line does not change while asleep.
+    const uint8_t sleep_inputs = (uint8_t)CFG_IO_BIT(EPD_IO_RTC_INT);
     const uint8_t rail = (uint8_t)(s_outputs[CFG_PORT_INT].desired & CFG_P1_RAIL_MASK);
     const uint8_t keys_idle = (uint8_t)(CFG_IO_BIT(EPD_IO_VOL_UP) | CFG_IO_BIT(EPD_IO_VOL_DOWN) |
                                         CFG_IO_BIT(EPD_IO_POWER));
     if (err == ESP_OK) {
         s_outputs[CFG_PORT_INT].desired = (uint8_t)((rail | keys_idle) & (uint8_t)~CFG_PIN_PWR_PULSE);
         err = output_write_locked(CFG_PORT_INT);
-        if (err == ESP_OK) err = pca9555_set_config(s_ioexp_port, 0x00, CFG_PORT_INT);
+        if (err == ESP_OK) err = pca9555_set_config(s_ioexp_port, sleep_inputs, CFG_PORT_INT);
     }
     output_unlock();
     if (err != ESP_OK) return err;
@@ -560,7 +565,7 @@ esp_err_t epd_board_metalio_eink4_plus_ioexp_mask_for_sleep(void) {
     err = pca9555_read_input_ex(s_ioexp_port, CFG_PORT_CTRL, &p0);
     if (err == ESP_OK) err = pca9555_read_input_ex(s_ioexp_port, CFG_PORT_INT, &p1);
     if (err != ESP_OK) return err;
-    ESP_LOGI(TAG, "sleep mask all-out TPS=low keys=idle-high INT_GPIO=%d P0=0x%02X P1=0x%02X",
+    ESP_LOGI(TAG, "sleep mask out (P16 in) TPS=low keys=idle-high INT_GPIO=%d P0=0x%02X P1=0x%02X",
              gpio_get_level(CFG_INTR), p0, p1);
     return ESP_OK;
 }
@@ -570,7 +575,8 @@ bool epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin(void) {
         return false;
     }
     // 切换输入后重新采样，清除方向切换留下的 INT，再由调用方检查共享线。
-    if (pca9555_set_config(s_ioexp_port, CFG_IO_BIT(EPD_IO_POWER), CFG_PORT_INT) != ESP_OK) {
+    if (pca9555_set_config(s_ioexp_port, (uint8_t)(CFG_IO_BIT(EPD_IO_POWER) | CFG_IO_BIT(EPD_IO_RTC_INT)),
+                           CFG_PORT_INT) != ESP_OK) {
         ESP_LOGW(TAG, "enable P17 input fail");
         return false;
     }

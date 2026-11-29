@@ -97,7 +97,12 @@ bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* of
     if (!number(&pw) || p >= end || *p++ != 'x' || !number(&ph) || p >= end || *p++ != '@' || !number(offset)) {
         return false;
     }
-    if (pw == 0 || ph == 0 || pw > 4096 || ph > 4096) return false;
+    // The conversion scales every picture into this box: a larger mark is not
+    // one of ours (U+E005 typed in a TXT or an EPUB's text) and its size
+    // would be allocated as is (the sleep screen's thumbnail).
+    if (pw == 0 || ph == 0 || pw > static_cast<uint32_t>(kBookImageMaxW) || ph > static_cast<uint32_t>(kBookImageMaxH)) {
+        return false;
+    }
     *w = static_cast<int>(pw);
     *h = static_cast<int>(ph);
     if (own_page) *own_page = p < end && *p == '!';
@@ -535,7 +540,10 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         bool first_line = paragraph_start && !heading;
         while (true) {
             const int baseline = top + ascent;
-            if (baseline + descent > box.y + box.h) {
+            // The first line of a page is set even if it is taller than the
+            // box (a damaged font's metrics, a tiny box): a page that takes
+            // nothing would come back forever and the reader could not turn it.
+            if (!first_on_page && baseline + descent > box.y + box.h) {
                 // Page full. Never split off a heading's mark from its text.
                 const char* resume = w;
                 if (heading && w == p && paragraph_start) resume -= kMarkLen;
@@ -556,8 +564,22 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                 const char* we = q;
                 while (we < para_end && *we != ' ') ++we;
                 const int word_style = run_style;
-                const int ww = MeasureWord(q, we, &run_style);
-                const int need = line.empty() ? ww : used + space_w + ww;
+                // A "word" can be a whole paragraph (text without spaces): when
+                // its first bytes already pass the line, it is cut below (or
+                // moved down) and its full width is not needed; measuring all of
+                // it for every line made such a page take seconds.
+                constexpr size_t kLongWord = 1024;
+                const char* mend = we;
+                if (static_cast<size_t>(we - q) > kLongWord) {
+                    mend = q + kLongWord;
+                    while (mend > q && (static_cast<uint8_t>(*mend) & 0xC0) == 0x80) --mend;
+                }
+                int ww = MeasureWord(q, mend, &run_style);
+                if (mend != we && ww <= avail) { // it may still fit: the whole word after all
+                    run_style = word_style;
+                    ww = MeasureWord(q, we, &run_style);
+                }
+                int need = line.empty() ? ww : used + space_w + ww;
                 if (need > avail && !line.empty()) {
                     run_style = word_style; // the word moves to the next line...
                     // ...or its hyphenated start fills the gap on this one.
@@ -592,6 +614,11 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
                         q = cut;
                         break;
                     }
+                }
+                if (mend != we) { // a long word that cannot be cut (its first letter is wider than the line)
+                    run_style = word_style;
+                    ww = MeasureWord(q, we, &run_style);
+                    need = ww;
                 }
                 line.push_back({q, we, ww, word_style, false});
                 used = need;

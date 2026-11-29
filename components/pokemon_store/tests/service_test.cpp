@@ -100,7 +100,20 @@ int main(int argc, char** argv) {
     const IvEvEntry standIn = g->service.ensureIvEv(1);
     CHECK(g->service.ensureIvEv(1).iv == standIn.iv);  // the same stand-in each time, no flicker
     g->service.awardBattleXp(1, 5, true, 16);           // an EV gain while unreadable must not write
+    // No battle entry yet: one created now would store a full HP worked out from the stand-in IVs.
+    const std::string battleFiles = "'" + root + "/.inkdesk/pokemon/pokemon-battle-a.bin' '" + root +
+                                    "/.inkdesk/pokemon/pokemon-battle-b.bin' '" + root + "/.inkdesk/pokemon/pokemon-battle.bin'";
+    CHECK(std::system(("rm -f " + battleFiles).c_str()) == 0);
+    auto fresh = std::make_unique<Game>();
+    BattleRecordEntry entry{};
+    if (unreadable) CHECK(fresh->service.loadBattleEntry(1, entry) == ServiceStatus::StorageError);
     for (const std::string& p : slots) chmod(p.c_str(), 0644);
+    CHECK(fresh->service.loadBattleEntry(1, entry) == ServiceStatus::Ok);
+    PokemonRecord rec{};
+    CHECK(fresh->service.readRecord(1, rec) == ServiceStatus::Ok);
+    const BaseStats* base = baseStatsFor(rec.speciesId);
+    constexpr size_t hp = static_cast<size_t>(StatIndex::Hp);
+    CHECK(base && entry.currentHp == battleMaxHp(base->hp, levelForXp(rec.totalXp), saved.iv[hp], saved.ev[hp]));
     CHECK(g->service.ensureIvEv(1).iv == saved.iv);
     CHECK(std::make_unique<Game>()->service.ensureIvEv(1).iv == saved.iv);
     std::printf("unreadable IV/EV file: saved IVs kept%s\n", unreadable ? "" : " (not tested: running as root)");

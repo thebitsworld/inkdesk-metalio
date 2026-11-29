@@ -64,5 +64,6 @@ private:
 /** A file name from a book title: no path separators or characters FAT refuses. */
 std::string SafeFileName(const std::string& title);
 
-/** Book text without style, note and picture marks (newlines kept). */
-std::string BookPlainText(const char* p, const char* end);
+/** Book text without style, note and picture marks (newlines kept). With
+ *  `raw_pos`, also the offset (from `p`) of every byte kept. */
+std::string BookPlainText(const char* p, const char* end, std::vector<uint32_t>* raw_pos = nullptr);

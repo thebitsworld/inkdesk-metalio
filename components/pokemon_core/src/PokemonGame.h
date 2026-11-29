@@ -141,6 +141,10 @@ bool resolveEncounter(PokemonState& state, const PokemonRecord& leader, Encounte
 // clear seenSpecies/caughtSpecies - a released Pokemon stays in the
 // Pokedex forever, matching every mainline game.
 bool releaseRecord(PokemonState& state, const PokemonRecord& record, RecordMutation& mutation);
+// Answers the front Evolution prompt for `record`. A prompt that no longer
+// matches a level rule the record meets (gone stale while queued) is dropped
+// with the record left as it is, whichever choice was given - mutation stays
+// RecordMutationKind::None unless the record really evolved.
 bool resolveEvolution(PokemonState& state, PokemonRecord& record, EvolutionChoice choice, RecordMutation& mutation);
 // Empties the "items received" summary (PokemonState::receivedItems) once the
 // player has seen it. False when it was already empty.

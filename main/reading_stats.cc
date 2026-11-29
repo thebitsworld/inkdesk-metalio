@@ -61,7 +61,7 @@ void ReadingStats::Save() {
     if (!dirty_) return;
     if (days_.size() > kKeepDays) days_.erase(days_.begin(), days_.end() - kKeepDays);
     const std::string path = FilePath();
-    FILE* f = fopen(TmpPathOf(path).c_str(), "wb");
+    FILE* f = CreateSafely(path, "wb");
     if (f == nullptr) return;
     bool ok = fprintf(f, "%s\n", kHeader) > 0;
     for (const Day& d : days_) {

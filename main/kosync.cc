@@ -17,10 +17,13 @@ namespace {
 
 constexpr const char* kNvs = "kosync";
 
+// Any length (the size asked first): a server URL longer than a fixed
+// buffer was saved but read back as nothing, the default server again.
 std::string GetStr(nvs_handle_t h, const char* key) {
-    char buf[256] = {};
-    size_t len = sizeof(buf);
-    return nvs_get_str(h, key, buf, &len) == ESP_OK ? std::string(buf) : std::string();
+    size_t len = 0;
+    if (nvs_get_str(h, key, nullptr, &len) != ESP_OK || len == 0) return {};
+    std::string buf(len, '\0');
+    return nvs_get_str(h, key, buf.data(), &len) == ESP_OK ? std::string(buf.c_str()) : std::string();
 }
 
 KoSync::Result FromStatus(int status) {

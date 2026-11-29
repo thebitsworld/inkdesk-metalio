@@ -433,7 +433,12 @@ void NoteEditor::PlaceCursor(int x, int y) {
     }
     size_t at = shown_.size();
     if (best == nullptr) {
-        if (y < hits.front().y) at = 0;
+        // Above the first line shown: its start (the box may show the end
+        // of a long note), or the very start when nothing is above it.
+        if (y < hits.front().y) {
+            at = hits.front().begin;
+            if (shown_.find_first_not_of(" \n") >= at) at = 0;
+        }
     } else {
         // The letter boundary inside the word nearest to x.
         at = best->begin;

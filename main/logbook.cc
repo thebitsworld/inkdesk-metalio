@@ -91,7 +91,7 @@ std::string SaveToCard() {
         len = g_head;
     }
     portEXIT_CRITICAL_SAFE(&g_lock);
-    FILE* f = fopen(TmpPathOf(path).c_str(), "wb");
+    FILE* f = CreateSafely(path, "wb");
     bool ok = f != nullptr;
     if (ok) {
         const metalio_battery_t b = metalio_battery();

@@ -12,6 +12,7 @@
 
 #include "metalio_bsp.h"
 
+#include "bq27220_gauge.h"
 #include "config.h"
 #include "epd_board_metalio_eink4_plus.h"
 #include "frontlight.h"
@@ -25,9 +26,11 @@
 #include <mutex>
 
 #include <driver/gpio.h>
+#include <driver/rtc_io.h>
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <esp_sleep.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -46,6 +49,13 @@ bool s_parked = false;
 bool s_sd_was_mounted = false;
 unsigned s_applied = 0;
 bool s_touch_paused = false; // inkdesk: vendor PauseStandbyBackgroundWork (touch sampling off while parked)
+// inkdesk: what the exit has to resynchronise (battery filter, see ExitLocked).
+int64_t s_parked_since_us = 0;
+bool s_slept = false;
+metalio_wake_t s_last_wake = METALIO_WAKE_OTHER;
+// A park this long is a real standby, not a Desk minute tick (about 60 s):
+// the battery filter (60 samples, one per 3 s monitor read) would lag as long.
+constexpr int64_t kBatteryResyncAfterUs = 3LL * 60 * 1000 * 1000;
 
 esp_err_t ExitLocked();
 
@@ -60,6 +70,23 @@ bool WaitIntLineHigh() {
     }
     ESP_LOGW(TAG, "GPIO2 still low");
     return false;
+}
+
+// inkdesk: IDF 6.1 ext1_wakeup_prepare (sleep_modes.c) routes each EXT1 pad
+// to the LP IO mux (LP_SYS pad_mux_sel), selects the LP GPIO function and,
+// with RTC_PERIPH not forced on, enables the pad hold; nothing routes it
+// back after the wake. GPIO2 is LP IO 2 on the S31, so after the first slice
+// the digital GPIO (gpio_get_level, the TCA INT negedge interrupt that the
+// keys and the accelerometer wait on) no longer saw the pad. Give it back to
+// the digital GPIO matrix after every sleep, as before the first one.
+void RestoreIntPinAfterSleep() {
+    rtc_gpio_hold_dis(IO_EXPANDER_INT_GPIO);
+    rtc_gpio_deinit(IO_EXPANDER_INT_GPIO);
+    gpio_set_direction(IO_EXPANDER_INT_GPIO, GPIO_MODE_INPUT);
+    gpio_pullup_en(IO_EXPANDER_INT_GPIO);
+    gpio_pulldown_dis(IO_EXPANDER_INT_GPIO);
+    gpio_set_intr_type(IO_EXPANDER_INT_GPIO, GPIO_INTR_NEGEDGE);
+    gpio_intr_enable(IO_EXPANDER_INT_GPIO);
 }
 
 // Read P17 right after waking, before the key directions are restored.
@@ -91,6 +118,9 @@ extern "C" bool metalio_standby_active(void) {
 }
 
 extern "C" esp_err_t metalio_standby_enter(void) {
+    // inkdesk: the audio path off first: amplifier, I2S DMA (which would hold
+    // light sleep off) and queues. P14 stays on, as before audio existed.
+    metalio_audio_close();
     // inkdesk: never park the TPS and tear down the LCD bus under a running waveform.
     std::lock_guard<std::mutex> panel_lock(MetalioPanelMutex());
     if (s_parked) return ESP_OK;
@@ -113,6 +143,9 @@ extern "C" esp_err_t metalio_standby_enter(void) {
     epd_board_metalio_eink4_plus_bus_hold_low();
     s_applied |= kBus;
     MetalioAccel_ReleaseIntLine();
+    s_parked_since_us = esp_timer_get_time();
+    s_slept = false;
+    s_last_wake = METALIO_WAKE_OTHER;
     s_parked = true;
     ESP_LOGI(TAG, "entered (sd was %s)", s_sd_was_mounted ? "mounted" : "not mounted");
     return ESP_OK;
@@ -121,17 +154,42 @@ extern "C" esp_err_t metalio_standby_enter(void) {
 extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why) {
     *why = METALIO_WAKE_OTHER;
     if (!s_parked) return ESP_ERR_INVALID_STATE;
+    // inkdesk: read before the key ports are masked (needs the key driver running).
+    const bool held_before = MetalioKeys_IsDown(3);
     esp_err_t err = MetalioKeys_MaskForSleep();
     if (err != ESP_OK) {
         MetalioKeys_ResumeAfterSleep();
         return err;
     }
     if (MetalioKeys_HasPowerClick()) { // pressed while we were parking
-        MetalioKeys_ResumeAfterSleep();
+        // inkdesk: only report the key once the key ports are restored; a failed
+        // restore left the keys dead after wake. The next slice retries it.
+        err = MetalioKeys_ResumeAfterSleep();
+        if (err != ESP_OK) return err;
         *why = METALIO_WAKE_POWER_KEY;
+        s_last_wake = METALIO_WAKE_POWER_KEY;
         return ESP_OK;
     }
-    if (!epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin() || !WaitIntLineHigh()) {
+    if (!epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin()) {
+        // inkdesk: P17 low, or the expander did not answer. A press that started
+        // in this slice wakes us; a key that was already down before it is stuck
+        // (a case, a bag) and used to fail every slice, so the device never slept
+        // again: sleep on the timer (the TCA INT was cleared by the read, the
+        // key's release still wakes us), the caller sees it as stuck.
+        const bool pressed = PowerPinLow();
+        if (pressed && !held_before) {
+            err = MetalioKeys_ResumeAfterSleep();
+            if (err != ESP_OK) return err;
+            *why = METALIO_WAKE_POWER_KEY;
+            s_last_wake = METALIO_WAKE_POWER_KEY;
+            return ESP_OK;
+        }
+        if (!pressed) {
+            MetalioKeys_ResumeAfterSleep();
+            return ESP_ERR_INVALID_STATE;
+        }
+    }
+    if (!WaitIntLineHigh()) {
         MetalioKeys_ResumeAfterSleep();
         return ESP_ERR_INVALID_STATE;
     }
@@ -163,6 +221,9 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     const bool power_low = PowerPinLow();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    RestoreIntPinAfterSleep();
+    s_slept = true;
+    s_last_wake = METALIO_WAKE_OTHER;
     const esp_err_t keys_err = MetalioKeys_ResumeAfterSleep();
     s31_sleep::Checkpoint(s31_sleep::Phase::KeysRestored, s_applied);
     esp_rom_printf("Standby: wake err=%d cause=%d power_low=%d\n", static_cast<int>(err), static_cast<int>(cause),
@@ -175,6 +236,9 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     } else if (cause == ESP_SLEEP_WAKEUP_TIMER) {
         *why = METALIO_WAKE_TIMER;
     }
+    // A key down before the slice and still down is stuck (the caller treats
+    // it as a timer wake too): not a resume for the battery filter.
+    s_last_wake = (held_before && MetalioKeys_IsDown(3)) ? METALIO_WAKE_TIMER : *why;
     return ESP_OK;
 }
 
@@ -187,6 +251,7 @@ namespace {
 
 esp_err_t ExitLocked() {
     esp_err_t result = ESP_OK;
+    bool rails_restored = false;
     if (s_applied & kRails) {
         // The panel needs P5; retry a few times before giving up.
         esp_err_t err = ESP_FAIL;
@@ -198,6 +263,7 @@ esp_err_t ExitLocked() {
             ESP_LOGE(TAG, "P5 restore failed: %s", esp_err_to_name(err));
             result = err;
         }
+        rails_restored = (err == ESP_OK);
         Frontlight::GetInstance().ForceAllLow();
     }
     if (s_applied & kBus) epd_board_metalio_eink4_plus_bus_restore(); // the panel driver powers the TPS on demand
@@ -213,9 +279,29 @@ esp_err_t ExitLocked() {
         ReviveUsbSerial();
     }
     MetalioAccel_Init(); // ReleaseIntLine deinitialised it
+    // inkdesk: a slice whose key restore failed left the side keys masked and
+    // unsampled; leaving standby (power off attempt, failed re-entry) must not
+    // keep them dead.
+    if (!MetalioKeys_IsReady()) {
+        const esp_err_t err = MetalioKeys_ResumeAfterSleep();
+        if (err != ESP_OK) ESP_LOGW(TAG, "key restore failed: %s", esp_err_to_name(err));
+    }
     // Kept in RTC memory across a reset: the next boot log shows phase=9 if
     // the last standby ended through this path.
     s31_sleep::Checkpoint(s31_sleep::Phase::Restored, s_applied);
+    // inkdesk: the touch controller may have been off with P5; its INT_MODE
+    // is back to the default then (the SD remount above gave it boot time).
+    if (rails_restored) metalio_touch_reapply_config();
+    // inkdesk: the vendor resets the battery filter on every standby resume
+    // (power_lifecycle.cc), otherwise the shown level trails the voltage for
+    // the filter's 3 min after a long standby. The Desk face leaves standby
+    // for each minute tick (timer wake, ~60 s parked): not those, so its
+    // level keeps its smoothing and does not blank every minute.
+    if (s_slept && (s_last_wake != METALIO_WAKE_TIMER ||
+                    esp_timer_get_time() - s_parked_since_us >= kBatteryResyncAfterUs)) {
+        Bq27220Gauge::GetInstance().ResetFilter();
+    }
+    s_slept = false;
     s_applied = 0;
     s_parked = false;
     if (s_touch_paused) {

@@ -31,6 +31,7 @@ extern "C" int metalio_panel_width(void);
 extern "C" int metalio_panel_height(void);
 typedef struct { int level; int mv; bool charging; } metalio_battery_t;
 inline metalio_battery_t metalio_battery(void) { return {82, 3900, false}; }
+inline bool metalio_audio_capturing(void) { return false; }
 H
 cat > "$BUILD/inc/metalio_rtc.h" <<'H'
 #pragma once

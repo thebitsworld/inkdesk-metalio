@@ -261,11 +261,14 @@ void PokemonBattle::SendOutInstead(size_t position) {
     SetupTeamOpponent(team_progress_, true);
 }
 
-// Teleport only means something in the wild (an escape); against a trainer it fails, on either side.
-void PokemonBattle::NoTeleportOutsideWild(BattleTurnResult& r) const {
+// Teleport only means something in the wild (an escape); against a trainer it fails, on either side. So does a
+// trainer battle's Roar/Whirlwind when the side it hits has nobody left to send out instead.
+void PokemonBattle::SettleForBattleKind(BattleTurnResult& r) {
     if (kind_ == Kind::Wild) return;
     if (r.player.event == BattleLogEvent::Teleported) r.player.event = BattleLogEvent::MoveFailed;
     if (r.opponent.event == BattleLogEvent::Teleported) r.opponent.event = BattleLogEvent::MoveFailed;
+    if (r.player.event == BattleLogEvent::ForcedSwitch && OpponentsLeft() <= 1) r.player.event = BattleLogEvent::MoveFailed;
+    if (r.opponent.event == BattleLogEvent::ForcedSwitch && UsableCount() == 0) r.opponent.event = BattleLogEvent::MoveFailed;
 }
 
 bool PokemonBattle::StartWild(const PendingEvent& ev) {
@@ -427,6 +430,7 @@ int PokemonBattle::ForcedSlot() {
             if (player_.moves[i].moveId == continuing) return static_cast<int>(i);
         }
         // Not among its moves (should not happen): drop the forced state rather than lock the battle.
+        if (isPartialTrapMove(player_.forcedMoveId)) opponent_.trappedTurnsRemaining = 0; // and let go of the target
         player_.forcedMoveId = 0;
         player_.forcedTurnsRemaining = 0;
         player_.invulnerable = false;
@@ -443,7 +447,7 @@ void PokemonBattle::Fight(int slot) {
     std::string trainer_line;
     if (TrainerAct(trainer_line)) { // the trainer heals or swaps instead of attacking: only the player's move resolves
         BattleTurnResult r = game_.resolvePlayerOnlyTurn(player_, opponent_, static_cast<uint8_t>(slot));
-        NoTeleportOutsideWild(r);
+        SettleForBattleKind(r);
         SavePlayer();
         last_turn_ = {r, player_, opponent_};
         has_turn_ = true;
@@ -452,8 +456,12 @@ void PokemonBattle::Fight(int slot) {
         AfterTurn(r);
         return;
     }
-    BattleTurnResult r = game_.resolveBattleTurn(player_, opponent_, static_cast<uint8_t>(slot), kind_ == Kind::Wild);
-    NoTeleportOutsideWild(r);
+    // A Pokémon blown away by Roar/Whirlwind before it acts loses its move: the engine needs to know whether
+    // each side has anyone to send out instead (in the wild, Roar ends the battle on either side).
+    const bool wild = kind_ == Kind::Wild;
+    BattleTurnResult r = game_.resolveBattleTurn(player_, opponent_, static_cast<uint8_t>(slot), wild,
+                                                 !wild && UsableCount() > 0, !wild && OpponentsLeft() > 1);
+    SettleForBattleKind(r);
     SavePlayer();
     last_turn_ = {r, player_, opponent_};
     has_turn_ = true;
@@ -462,15 +470,25 @@ void PokemonBattle::Fight(int slot) {
 }
 
 void PokemonBattle::AfterTurn(const BattleTurnResult& r) {
-    if (r.outcome == BattleOutcome::PlayerWon) {
-        OpponentDown();
-    } else if (r.outcome == BattleOutcome::OpponentWon) {
-        PlayerDown();
-    } else if (r.opponent.event == BattleLogEvent::Teleported) { // only in the wild (NoTeleportOutsideWild): it flees
+    if (r.opponent.event == BattleLogEvent::Teleported) { // only in the wild (SettleForBattleKind): it flees
+        // Ahead of the outcome: after its Teleport in a turn of its own (a ball, a switch, an item) the end-of-turn
+        // poison tick can still faint the player's Pokémon, and that must not force a switch into a battle against
+        // a Pokémon that has already left.
         uint32_t c = 0;
         game_.resolveEncounter(EncounterChoice::Pass, c);
         Refresh();
         Finish(End::Passed, SpeciesName(opponent_.speciesId) + " đã dịch chuyển đi mất.");
+    } else if (kind_ == Kind::Wild && r.opponent.event == BattleLogEvent::ForcedSwitch) {
+        // Gen 1: a wild Pokémon's Roar/Whirlwind blows the player out of the battle (no forced switch, as a
+        // trainer's does) - the same early check as Teleport just above, for the same reason.
+        uint32_t c = 0;
+        game_.resolveEncounter(EncounterChoice::Pass, c);
+        Refresh();
+        Finish(End::Passed, SpeciesName(player_.speciesId) + " bị thổi bay khỏi trận đấu.");
+    } else if (r.outcome == BattleOutcome::PlayerWon) {
+        OpponentDown();
+    } else if (r.outcome == BattleOutcome::OpponentWon) {
+        PlayerDown();
     } else if (r.opponent.event == BattleLogEvent::ForcedSwitch && UsableCount() > 0) {
         must_switch_ = true;
     } else if (r.player.event == BattleLogEvent::ForcedSwitch || r.player.event == BattleLogEvent::Teleported) {
@@ -518,7 +536,9 @@ void PokemonBattle::SyncPlayerAfterXp() {
 
 void PokemonBattle::OpponentDown() {
     const std::string foe = SpeciesName(opponent_.speciesId);
-    const bool fighter = slot_ >= 0 && slot_ < snap_.partyCount;
+    // Gen 1 pays no XP (or stat experience) to a Pokémon that fainted itself: a mutual KO (its Explosion, a
+    // shared poison tick) wins the fight but leaves the fighter empty-handed.
+    const bool fighter = slot_ >= 0 && slot_ < snap_.partyCount && player_.currentHp > 0;
     if (kind_ == Kind::Wild) {
         // The encounter is closed before the XP is paid: one that could not be closed stays to be fought again,
         // and must not pay twice.
@@ -593,7 +613,7 @@ void PokemonBattle::FinishTrainer(bool won, bool both) {
         Finish(End::Error, "Không lưu được kết quả. Kiểm tra thẻ nhớ.");
         return;
     }
-    if (won && slot_ >= 0 && slot_ < snap_.partyCount) {
+    if (won && slot_ >= 0 && slot_ < snap_.partyCount && player_.currentHp > 0) { // none for a fainted fighter
         game_.awardFixedXp(snap_.party[slot_].recordId, ROAD_TRAINER_VICTORY_XP);
     }
     Refresh();
@@ -649,7 +669,7 @@ void PokemonBattle::Throw(BallKind ball) {
     Refresh();
     if (!caught) {
         BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
-        NoTeleportOutsideWild(r);
+        SettleForBattleKind(r);
         SavePlayer();
         const std::string o = Action(opponent_, player_, r.opponent);
         log_ = SpeciesName(opponent_.speciesId) + " đã thoát ra khỏi bóng!" + (o.empty() ? "" : "\n" + o);
@@ -700,7 +720,7 @@ void PokemonBattle::Run() {
         return;
     }
     BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
-    NoTeleportOutsideWild(r);
+    SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);
     log_ = "Không chạy thoát được!" + (o.empty() ? "" : "\n" + o);
@@ -723,7 +743,7 @@ bool PokemonBattle::Switch(int slot) {
         return true;
     }
     BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
-    NoTeleportOutsideWild(r);
+    SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);
     log_ = go + (o.empty() ? "" : "\n" + o);
@@ -734,7 +754,7 @@ bool PokemonBattle::Switch(int slot) {
 // The player used its turn on something else (an item): the opponent acts alone.
 void PokemonBattle::OpponentTurnAfter(const std::string& line) {
     BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
-    NoTeleportOutsideWild(r);
+    SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);
     log_ = line + (o.empty() ? "" : "\n" + o);

@@ -161,6 +161,7 @@ void TelexComposer::Key(uint32_t c) {
             tone_ = 0;
             Push(lc, up);
             raw_ = true;
+            raw_at_ = word_.size() - 1; // the letter just pushed
         } else {
             tone_ = tone;
         }
@@ -184,6 +185,7 @@ void TelexComposer::Key(uint32_t c) {
                 word_[i].base = lc;
                 Push(lc, up);
                 raw_ = true;
+                raw_at_ = word_.size() - 1; // the letter just pushed
                 return;
             }
         }
@@ -201,6 +203,7 @@ void TelexComposer::Key(uint32_t c) {
                     word_[i + 1].base = 'o';
                     Push(lc, up);
                     raw_ = true;
+                    raw_at_ = word_.size() - 1; // the letter just pushed
                 } else {
                     word_[i].base = kUHorn;
                     word_[i + 1].base = kOHorn;
@@ -215,6 +218,7 @@ void TelexComposer::Key(uint32_t c) {
                 b = plain;
                 Push(lc, up);
                 raw_ = true;
+                raw_at_ = word_.size() - 1; // the letter just pushed
                 return;
             }
             if (b == 'o' || b == 'u' || b == 'a') {
@@ -235,6 +239,7 @@ void TelexComposer::Key(uint32_t c) {
             word_[0].base = 'd';
             Push(lc, up);
             raw_ = true;
+            raw_at_ = word_.size() - 1; // the letter just pushed
             return;
         }
     }
@@ -243,7 +248,11 @@ void TelexComposer::Key(uint32_t c) {
 
 void TelexComposer::Respell() {
     keys_.clear();
-    for (const Letter& l : word_) {
+    // After an undo: the letters before it re-spelled, the undo as its key
+    // twice ("ass" -> "as", "aaa" -> "aa"), the rest as typed.
+    const size_t spelled = raw_ ? raw_at_ : word_.size();
+    for (size_t i = 0; i < spelled; ++i) {
+        const Letter& l = word_[i];
         const char* k;
         switch (l.base) {
         case kACirc: k = "aa"; break;
@@ -260,6 +269,13 @@ void TelexComposer::Respell() {
         if (k) keys_ += k[1];
     }
     if (tone_) keys_ += "sfrxj"[tone_ - 1];
+    if (raw_) {
+        for (size_t i = raw_at_; i < word_.size(); ++i) {
+            const char k = static_cast<char>(word_[i].upper ? word_[i].base - 0x20 : word_[i].base); // ASCII here
+            keys_ += k;
+            if (i == raw_at_) keys_ += k;
+        }
+    }
 }
 
 void TelexComposer::Backspace() {
@@ -268,7 +284,9 @@ void TelexComposer::Backspace() {
         if (tone_ && TonePosition() == static_cast<int>(word_.size()) - 1) tone_ = 0;
         word_.pop_back();
         if (!HasVowel()) tone_ = 0;
-        if (word_.empty()) raw_ = false;
+        // The letter an undo left is gone: Telex works again on what is left
+        // ("ass" -> "as", backspace -> "a", then s -> "á").
+        if (word_.size() <= raw_at_) raw_ = false;
         Respell();
         return;
     }

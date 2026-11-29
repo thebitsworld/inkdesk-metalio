@@ -49,7 +49,7 @@ bool Thumbnail::Load(const std::string& book_path) {
 
 bool Thumbnail::Save(const std::string& book_path) const {
     if (w <= 0 || h <= 0) return false;
-    FILE* f = fopen(TmpPathOf(PathFor(book_path)).c_str(), "wb");
+    FILE* f = CreateSafely(PathFor(book_path), "wb");
     if (f == nullptr) return false;
     const bool ok = fprintf(f, "INKTHUMB1 %d %d\n", w, h) > 0 && fwrite(pixels.data(), 1, pixels.size(), f) == pixels.size();
     return CommitFile(f, PathFor(book_path), ok);

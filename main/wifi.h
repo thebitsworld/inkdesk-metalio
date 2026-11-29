@@ -5,6 +5,7 @@
 // Up to 8 networks joined before are kept in NVS ("wifi": n, s<i>, p<i>),
 // the last one used first; ConnectSaved joins one of them in reach.
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -39,7 +40,13 @@ public:
     bool RadioOn() const { return started_; }
 
     bool Connected() const { return connected_; }
-    const std::string& Ip() const { return ip_; }
+    /** The address on the network joined ("" when none); a copy (the event task writes it). */
+    std::string Ip() const;
+    /**
+     * The name the device gives the router (DHCP), "inkdesk-xxxx" as its
+     * hotspot's name in lower case; set once Wi-Fi first starts.
+     */
+    std::string Hostname() const;
     /** The network joined now, else the last one used ("" if none saved). */
     std::string SavedSsid() const;
     /** Saved networks, the last used first. */
@@ -80,7 +87,9 @@ private:
     volatile bool connected_ = false;
     volatile bool failed_ = false;
     volatile bool keep_ = false; // joined by Connect: joined again when dropped
-    std::string ip_;
+    void SetIp(const char* ip); // under ip_mu_
+    mutable std::mutex ip_mu_;
+    std::string ip_; // under ip_mu_: written by the event task, read by the UI
     std::string error_;
     volatile int reason_ = 0; // last disconnect reason (wifi_err_reason_t)
 };

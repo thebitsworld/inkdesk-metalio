@@ -2,6 +2,8 @@
 
 #include "file_ops.h"
 #include "metalio_bsp.h"
+#include "net_util.h"
+#include "wifi.h"
 
 #include <algorithm>
 #include <cctype>
@@ -21,6 +23,7 @@ std::mutex g_mu;
 std::vector<std::string> g_received;
 uint64_t* g_bytes = nullptr;
 std::string g_protected; // full path of the open book
+std::string g_hostname;  // the device's DHCP name, an allowed Host
 
 std::string UrlDecode(const std::string& s) {
     std::string out;
@@ -65,10 +68,54 @@ std::string JsonEscape(const std::string& s) {
 
 esp_err_t Fail(httpd_req_t* req, httpd_err_code_t code, const char* why) { return httpd_resp_send_err(req, code, why); }
 
+// A change to the card (upload, delete, rename, new folder) comes from our
+// own page, which sends "X-Inkdesk: 1". Any other web page the phone has open
+// could otherwise post to the device's address (a form or fetch needs no
+// permission for a plain POST) and delete the books; a custom header makes
+// the browser ask first (CORS), which this server never grants.
+bool FromOurPage(httpd_req_t* req) {
+    char v[4] = {};
+    return httpd_req_get_hdr_value_str(req, "X-Inkdesk", v, sizeof(v)) == ESP_OK && strcmp(v, "1") == 0;
+}
+
+// DNS rebinding: a page on some web site whose name its owner later points at
+// the device's address would be "same origin" with this server and could
+// read and change the card from the phone's browser (the X-Inkdesk header
+// is no help then). Its requests carry that site's name as Host: only the
+// device's addresses and names are served (net_util HostAllowed), on every
+// path, reading ones too.
+esp_err_t Guarded(httpd_req_t* req) {
+    std::string own;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        own = g_hostname;
+    }
+    std::string host;
+    const size_t len = httpd_req_get_hdr_value_len(req, "Host");
+    if (len > 0 && len < 256) {
+        host.assign(len + 1, '\0');
+        if (httpd_req_get_hdr_value_str(req, "Host", host.data(), host.size()) != ESP_OK) host.clear();
+        host.resize(strlen(host.c_str()));
+    }
+    if (!HostAllowed(host, own)) {
+        ESP_LOGW(TAG, "refused Host \"%s\"", host.c_str());
+        return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
+    }
+    return reinterpret_cast<esp_err_t (*)(httpd_req_t*)>(req->user_ctx)(req);
+}
+
 // The card's names ignore case ("Books/A.epub" is "books/a.epub"): compared lower-cased.
 std::string Lower(std::string s) {
     for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+constexpr const char kNameTaken[] = "Không lưu được tệp (trùng tên thư mục?)";
+
+// No entry of that name, or a regular file (one an upload may replace).
+bool NothingOrFile(const std::string& abs) {
+    struct stat st = {};
+    return stat(abs.c_str(), &st) != 0 || S_ISREG(st.st_mode);
 }
 
 bool IsProtected(const std::string& abs) {
@@ -104,12 +151,12 @@ const a=tr.insertCell();a.className='a';if(!e.dir)a.appendChild(btn('Tải về'
 a.appendChild(btn('Đổi tên',()=>rn(p,e.name)));a.appendChild(btn('Xoá',()=>del(p,e.name,e.dir)))}}
 function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=ev=>{ev.stopPropagation();f()};return b}
 function log(s){document.getElementById('log').textContent=s}
-async function post(u){const r=await fetch(u,{method:'POST'});if(!r.ok)log(await r.text());ls(cur)}
+async function post(u){const r=await fetch(u,{method:'POST',headers:{'X-Inkdesk':'1'}});if(!r.ok)log(await r.text());ls(cur)}
 function del(p,n,d){if(confirm('Xoá '+(d?'thư mục ':'')+n+(d?' và mọi thứ trong đó':'')+'?'))post('/api/delete?path='+q(p))}
 function rn(p,n){const v=prompt('Tên mới',n);if(v&&v!=n)post('/api/rename?path='+q(p)+'&name='+q(v))}
 function mk(){const v=prompt('Tên thư mục mới');if(v)post('/api/mkdir?path='+q(cur)+'&name='+q(v))}
 function send(f){return new Promise(ok=>{const x=new XMLHttpRequest(),pg=document.getElementById('pg');
-x.open('PUT','/api/upload?path='+q(cur)+'&name='+q(f.name));pg.hidden=false;
+x.open('PUT','/api/upload?path='+q(cur)+'&name='+q(f.name));x.setRequestHeader('X-Inkdesk','1');pg.hidden=false;
 x.upload.onprogress=e=>{pg.max=e.total;pg.value=e.loaded};x.onloadend=()=>ok(x.status==200);x.send(f)})}
 async function up(){const fs=document.getElementById('f').files;let s='';
 for(const f of fs){log(s+'Đang gửi '+f.name+'…');s+=(await send(f)?'Xong: ':'Lỗi: ')+f.name+'\n'}
@@ -143,6 +190,7 @@ esp_err_t GetList(httpd_req_t* req) {
 }
 
 esp_err_t PutUpload(httpd_req_t* req) {
+    if (!FromOurPage(req)) return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
     std::string dir;
     const std::string name = fileops::SafeName(Query(req, "name"));
     std::string card = Query(req, "path");
@@ -150,6 +198,7 @@ esp_err_t PutUpload(httpd_req_t* req) {
     if (name.empty() || !fileops::ToAbsolute(card, &dir)) return Fail(req, HTTPD_400_BAD_REQUEST, "bad name or folder");
     const std::string path = dir + "/" + name, tmp = path + ".part";
     if (IsProtected(path)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi thử lại");
+    if (!NothingOrFile(path)) return Fail(req, HTTPD_400_BAD_REQUEST, kNameTaken);
     FILE* f = fopen(tmp.c_str(), "wb");
     if (f == nullptr) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
     static char buf[16 * 1024];
@@ -172,10 +221,14 @@ esp_err_t PutUpload(httpd_req_t* req) {
         remove(tmp.c_str());
         return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write");
     }
-    remove(path.c_str());
-    if (rename(tmp.c_str(), path.c_str()) != 0) { // e.g. a folder of that name
+    // Only a file is replaced: remove() on FAT also deletes an empty folder,
+    // which the upload would then take the place of. Asked again here: a
+    // folder may have been made while the body came in.
+    struct stat st = {};
+    const bool exists = stat(path.c_str(), &st) == 0;
+    if ((exists && !S_ISREG(st.st_mode)) || (exists && remove(path.c_str()) != 0) || rename(tmp.c_str(), path.c_str()) != 0) {
         remove(tmp.c_str());
-        return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không lưu được tệp (trùng tên thư mục?)");
+        return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, kNameTaken);
     }
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -217,6 +270,7 @@ esp_err_t GetDownload(httpd_req_t* req) {
 }
 
 esp_err_t PostDelete(httpd_req_t* req) {
+    if (!FromOurPage(req)) return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
     std::string abs;
     if (!fileops::ToAbsolute(Query(req, "path"), &abs) || abs == METALIO_SD_MOUNT) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
     if (IsProtected(abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi xoá");
@@ -225,6 +279,7 @@ esp_err_t PostDelete(httpd_req_t* req) {
 }
 
 esp_err_t PostRename(httpd_req_t* req) {
+    if (!FromOurPage(req)) return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
     std::string abs;
     if (!fileops::ToAbsolute(Query(req, "path"), &abs) || abs == METALIO_SD_MOUNT) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
     if (IsProtected(abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "Sách đang mở trên máy, đóng sách rồi đổi tên");
@@ -233,6 +288,7 @@ esp_err_t PostRename(httpd_req_t* req) {
 }
 
 esp_err_t PostMkdir(httpd_req_t* req) {
+    if (!FromOurPage(req)) return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
     std::string abs;
     if (!fileops::ToAbsolute(Query(req, "path"), &abs)) return Fail(req, HTTPD_400_BAD_REQUEST, "bad path");
     if (!fileops::MakeDir(abs, Query(req, "name"))) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không tạo được thư mục");
@@ -248,6 +304,7 @@ bool BookServer::Start() {
         g_received.clear();
         g_bytes = &bytes_;
         bytes_ = 0;
+        g_hostname = Wifi::Get().Hostname();
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
@@ -256,17 +313,30 @@ bool BookServer::Start() {
     cfg.max_uri_handlers = 12;
     httpd_handle_t h = nullptr;
     if (httpd_start(&h, &cfg) != ESP_OK) return false;
-    const httpd_uri_t uris[] = {
-        {"/", HTTP_GET, GetPage, nullptr},
-        {"/api/list", HTTP_GET, GetList, nullptr},
-        {"/api/upload", HTTP_PUT, PutUpload, nullptr},
-        {"/api/upload", HTTP_POST, PutUpload, nullptr},
-        {"/api/download", HTTP_GET, GetDownload, nullptr},
-        {"/api/delete", HTTP_POST, PostDelete, nullptr},
-        {"/api/rename", HTTP_POST, PostRename, nullptr},
-        {"/api/mkdir", HTTP_POST, PostMkdir, nullptr},
+    // Every path through Guarded (the Host check), the handler as its context.
+    using Handler = esp_err_t (*)(httpd_req_t*);
+    const struct {
+        const char* uri;
+        httpd_method_t method;
+        Handler handler;
+    } routes[] = {
+        {"/", HTTP_GET, GetPage},
+        {"/api/list", HTTP_GET, GetList},
+        {"/api/upload", HTTP_PUT, PutUpload},
+        {"/api/upload", HTTP_POST, PutUpload},
+        {"/api/download", HTTP_GET, GetDownload},
+        {"/api/delete", HTTP_POST, PostDelete},
+        {"/api/rename", HTTP_POST, PostRename},
+        {"/api/mkdir", HTTP_POST, PostMkdir},
     };
-    for (const httpd_uri_t& u : uris) httpd_register_uri_handler(h, &u);
+    for (const auto& r : routes) {
+        httpd_uri_t u = {};
+        u.uri = r.uri;
+        u.method = r.method;
+        u.handler = Guarded;
+        u.user_ctx = reinterpret_cast<void*>(r.handler);
+        httpd_register_uri_handler(h, &u);
+    }
     handle_ = h;
     ESP_LOGI(TAG, "listening");
     return true;
@@ -278,6 +348,13 @@ void BookServer::Stop() {
     handle_ = nullptr;
     std::lock_guard<std::mutex> lock(g_mu);
     g_bytes = nullptr;
+}
+
+uint64_t BookServer::Bytes() const {
+    // Under the lock the uploads add with: 64 bits are two words on this CPU,
+    // read apart from a write they could tear.
+    std::lock_guard<std::mutex> lock(g_mu);
+    return bytes_;
 }
 
 std::vector<std::string> BookServer::Received() const {

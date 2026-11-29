@@ -29,6 +29,8 @@ git diff vendor/v2.0.83 upstream/main -- main/boards/metalio-e-ink4-plus   # dri
 | `src/`, `include/`, `util/metalio_bsp_hooks.c` | new | inkdesk API: init order, panel refresh, hooks |
 | `src/metalio_sd.cc` | adapted from `boards/common/storage/SdCardManager.cc` | microSD mount at `/sd` (S31 internal transfer buffer, 400 to 100 kHz probe retry) |
 | `src/metalio_usb_disk.cc` | adapted from `boards/common/storage/usb_virtual_disk.cc` | The SD card as a USB drive (TinyUSB MSC on the HS UTMI port), cable switch on ANA_SW (GPIO36) |
+| `src/metalio_bt_uart.*` | from `periph/metalio_audio.cc`, `bluetooth_audio.cc` | The one owner of UART1 (AT port of the Bluetooth audio chip): a lock, the driver installed per exchange, mode 1 setup |
+| `src/metalio_audio.cc` | adapted from `common/audio/bluetooth/bt_audio_codec.cc` | Mic and speaker in mode 1: I2S slave duplex 16 kHz, PSRAM queues, software volume, PA_EN only while playing |
 
 Not ported (left out of the copy): `metalio_display_setup.cc` (LVGL),
 `epd_img1.h` (7.6 MB boot image), `periph/metalio_audio.cc`, `periph/panel_vcom.cc`,
@@ -80,7 +82,7 @@ is marked with `inkdesk:` in the source.
 
 ## Still to port (next milestones)
 
-1. **VCOM from the Bluetooth chip.** Each panel has its own VCOM stored in
+1. ~~VCOM from the Bluetooth chip~~ read at boot (`src/metalio_vcom.cc`). Each panel has its own VCOM stored in
    the Bluetooth audio chip (`panel_vcom.cc` over the chip's UART, which
    needs `metalio_audio.cc`'s mode-1 setup). Until then the panel runs at
    `EPD_VCOM_MV` (1200 mV); call `metalio_panel_set_vcom()` with the unit's
@@ -92,7 +94,7 @@ is marked with `inkdesk:` in the source.
    ports `power_hw_light_sleep_once` (rail order, TCA9555 masking, EXT1 wake
    on the power key, 60 s timer slices). Not ported: RTC wake, Wi-Fi/4G/audio
    parking (inkdesk has none of them yet).
-4. **Audio** (Bluetooth chip I2S + AT mode) for voice features.
+4. ~~Audio~~ since 29 November 2026 (`metalio_audio_*` in `metalio_bsp.h`): mode 1 only; modes 2/3 (Bluetooth headset, phone audio), 4 (low power) not done. Standby closes it; the shared P14 rail stays on as before.
 5. BLE page turners.
 
 ## Licences

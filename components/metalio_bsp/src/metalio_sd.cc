@@ -36,6 +36,30 @@ sdmmc_card_t* s_card = nullptr;
 void* s_dma_buffer = nullptr;
 bool s_mounted = false;
 std::atomic<uint32_t> s_init_khz{SDMMC_FREQ_PROBING};
+bool s_pads_parked = false; // metalio_sd_park changed the SDIO pad pulls
+
+// inkdesk: undo metalio_sd_park's SDIO pad pulls before the card is used again.
+// The SDMMC driver selects the dedicated pad routing again on init but never
+// touches these pulls, so after the first standby CMD/DATA ran with pull-downs
+// instead of their reset pull-ups. Reset values: CLK no pull, CMD/DATA pull-up.
+void RestoreParkedPads() {
+    if (!s_pads_parked) return;
+#if CONFIG_IDF_TARGET_ESP32S31
+    CNNT_PAD_CTRL.sdio_clk.sdio_clk_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_clk.sdio_clk_fun_wpu = 0;
+    CNNT_PAD_CTRL.sdio_cmd.sdio_cmd_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_cmd.sdio_cmd_fun_wpu = 1;
+    CNNT_PAD_CTRL.sdio_data0.sdio_data0_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_data0.sdio_data0_fun_wpu = 1;
+    CNNT_PAD_CTRL.sdio_data1.sdio_data1_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_data1.sdio_data1_fun_wpu = 1;
+    CNNT_PAD_CTRL.sdio_data2.sdio_data2_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_data2.sdio_data2_fun_wpu = 1;
+    CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpd = 0;
+    CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpu = 1;
+#endif
+    s_pads_parked = false;
+}
 
 bool CheckDmaBuffer(int slot, const void* buffer, size_t size) {
     return esp_ptr_internal(buffer) && sdmmc_host_check_buffer_alignment(slot, buffer, size);
@@ -77,6 +101,7 @@ extern "C" esp_err_t metalio_sd_mount(void) {
     if (s_mounted) return ESP_OK;
     const gpio_num_t pins[] = {SDMMC_CLK_PIN, SDMMC_CMD_PIN, SDMMC_D0_PIN, SDMMC_D1_PIN, SDMMC_D2_PIN, SDMMC_D3_PIN};
     for (gpio_num_t pin : pins) gpio_hold_dis(pin);
+    RestoreParkedPads();
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     if (!PrepareDmaBuffer(host)) {
@@ -139,6 +164,7 @@ sdmmc_card_t* metalio_sd_take_raw_card() {
     metalio_sd_unmount();
     const gpio_num_t pins[] = {SDMMC_CLK_PIN, SDMMC_CMD_PIN, SDMMC_D0_PIN, SDMMC_D1_PIN, SDMMC_D2_PIN, SDMMC_D3_PIN};
     for (gpio_num_t pin : pins) gpio_hold_dis(pin);
+    RestoreParkedPads();
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     if (!PrepareDmaBuffer(host)) return nullptr;
@@ -201,6 +227,7 @@ void metalio_sd_park() {
     CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpu = 0;
     CNNT_PAD_CTRL.sdio_data3.sdio_data3_fun_wpd = 1;
     CNNT_PAD_CTRL.ctrl.sdio_pad_pin_ctrl_ded_sel = 0;
+    s_pads_parked = true;
 #endif
     const gpio_num_t pins[] = {SDMMC_CLK_PIN, SDMMC_CMD_PIN, SDMMC_D0_PIN, SDMMC_D1_PIN, SDMMC_D2_PIN, SDMMC_D3_PIN};
     for (gpio_num_t pin : pins) {

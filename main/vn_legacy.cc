@@ -84,6 +84,14 @@ bool IsVniVowel(uint32_t cp) {
     }
 }
 
+// TCVN3 (TCVN 5712 VN1) capitals in the C0 range, where no other room was
+// left: Ú Ụ Ừ Ử Ữ Ứ Ự Ỳ Ỷ Ỹ Ý Ỵ (as glibc's TCVN5712-1). 0: a control code.
+constexpr uint16_t kTcvn3Low[0x18] = {
+    0, 0x00DA, 0x1EE4, 0, 0x1EEA, 0x1EEC, 0x1EEE, 0,                   // 00
+    0, 0,      0,      0, 0,      0,      0,      0,                   // 08 (tab, newlines kept)
+    0, 0x1EE8, 0x1EF0, 0x1EF2, 0x1EF6, 0x1EF8, 0x00DD, 0x1EF4,          // 10
+};
+
 // ---- detection --------------------------------------------------------------
 
 // Common Vietnamese words with diacritics: a right decoding is full of them,
@@ -202,7 +210,7 @@ TextEncoding DetectTextEncoding(const char* data, size_t len, bool at_eof) {
     TextEncoding best = TextEncoding::Cp1258;
     size_t best_hits = 0;
     for (TextEncoding enc : {TextEncoding::Cp1258, TextEncoding::Tcvn3, TextEncoding::Vni}) {
-        LegacyDecoder dec(enc);
+        LegacyDecoder dec(enc, false); // control bytes say nothing about the encoding
         std::string text;
         dec.Decode(data, n, text);
         dec.Finish(text);
@@ -251,6 +259,11 @@ void LegacyDecoder::Decode(const char* data, size_t len, std::string& out) {
     const auto* p = reinterpret_cast<const uint8_t*>(data);
     for (size_t i = 0; i < len; ++i) {
         const uint8_t b = p[i];
+        if (enc_ == TextEncoding::Tcvn3 && control_capitals_ && b < sizeof(kTcvn3Low) / sizeof(kTcvn3Low[0]) &&
+            kTcvn3Low[b] != 0) {
+            Emit(kTcvn3Low[b], out); // a capital TCVN3 puts among the control codes
+            continue;
+        }
         if (b < 0x80) {
             Emit(b, out);
             vni_vowel_ = enc_ == TextEncoding::Vni && IsVniVowel(b);

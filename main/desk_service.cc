@@ -27,10 +27,13 @@ constexpr size_t kMaxBody = 16 * 1024;
 
 std::string ForecastFile() { return std::string(BookCacheDir()) + "/desk-forecast.json"; }
 
+// Any length (the size asked first): a place name in Vietnamese (three bytes
+// a letter) or a long agent address could pass a fixed buffer and read as "".
 std::string ReadNvs(nvs_handle_t h, const char* key) {
-    char buf[96];
-    size_t len = sizeof(buf);
-    return nvs_get_str(h, key, buf, &len) == ESP_OK ? std::string(buf) : std::string();
+    size_t len = 0;
+    if (nvs_get_str(h, key, nullptr, &len) != ESP_OK || len == 0) return {};
+    std::string buf(len, '\0');
+    return nvs_get_str(h, key, buf.data(), &len) == ESP_OK ? std::string(buf.c_str()) : std::string();
 }
 
 bool ReadFile(const std::string& path, std::string* out) {
@@ -208,7 +211,7 @@ void DeskService::Apply(const Result& r) {
     }
     if (r.weather_ok && same_city) {
         weather_ = r.w;
-        if (FILE* f = fopen(TmpPathOf(ForecastFile()).c_str(), "wb")) {
+        if (FILE* f = CreateSafely(ForecastFile(), "wb")) {
             const bool ok = fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(r.w.fetchedAt), r.aqi, r.pm25) > 0 &&
                             fwrite(r.body.data(), 1, r.body.size(), f) == r.body.size();
             CommitFile(f, ForecastFile(), ok);

@@ -167,10 +167,13 @@ std::string RolledBackVersion() {
 std::string Url() {
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READONLY, &h) != ESP_OK) return {};
-    char buf[200];
-    size_t len = sizeof(buf);
+    // Any length (the size asked first), as it was saved.
     std::string out;
-    if (nvs_get_str(h, "url", buf, &len) == ESP_OK) out = buf;
+    size_t len = 0;
+    if (nvs_get_str(h, "url", nullptr, &len) == ESP_OK && len > 0) {
+        std::string buf(len, '\0');
+        if (nvs_get_str(h, "url", buf.data(), &len) == ESP_OK) out = buf.c_str();
+    }
     nvs_close(h);
     return out;
 }
@@ -178,7 +181,7 @@ std::string Url() {
 void SetUrl(const std::string& url) {
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "url", url.substr(0, 190).c_str());
+    nvs_set_str(h, "url", url.c_str());
     nvs_commit(h);
     nvs_close(h);
 }

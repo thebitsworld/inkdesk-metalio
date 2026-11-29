@@ -462,9 +462,16 @@ ServiceStatus PokemonService::resolveEvolution(const EvolutionChoice choice) {
     return ServiceStatus::NotApplicable;
   }
   PokemonRecord record{};
-  if (!store_.readRecord(pending->recordId, record)) return ServiceStatus::StorageError;
+  if (!store_.readRecord(pending->recordId, record)) {
+    // Same as resolveMoveLearn(): a prompt for a Pokemon that no longer exists
+    // can never be answered; drop it rather than jam the queue behind it.
+    if (!pokemon::discardFrontPendingEvent(state) || !store_.commit(state)) return ServiceStatus::StorageError;
+    return ServiceStatus::Ok;
+  }
   RecordMutation mutation{};
   if (!pokemon::resolveEvolution(state, record, choice, mutation)) return ServiceStatus::NotApplicable;
+  // A stale prompt was dropped without evolving anything (see the core rule).
+  const bool evolved = mutation.kind != RecordMutationKind::None;
   // The evolved species' own learnset is entirely different from what it
   // evolved from - real Gen 1 has an evolved form immediately know any of
   // its own level-appropriate moves the pre-evolution didn't already have
@@ -478,7 +485,7 @@ ServiceStatus PokemonService::resolveEvolution(const EvolutionChoice choice) {
   // Only a real evolution has new-species moves to catch up on: on Cancel the
   // record keeps its species, and this would silently refill any slot the
   // player had deliberately emptied with unknown learnset moves.
-  if (choice == EvolutionChoice::Evolve) queueMoveLearnIfNeeded(state, record, 0, levelForXp(record.totalXp), false);
+  if (evolved) queueMoveLearnIfNeeded(state, record, 0, levelForXp(record.totalXp), false);
   if (!store_.commit(state, mutation)) {
     LOG_ERR("PokemonService", "Failed to resolve evolution");
     return ServiceStatus::StorageError;
@@ -1073,7 +1080,12 @@ ServiceStatus PokemonService::loadBattleEntry(const uint32_t recordId, BattleRec
   // HP/PP/status - or a customised moveset with the level default.
   if (!battleStore_.isLoaded()) return ServiceStatus::StorageError;
 
-  const BattleRecordEntry synthesized = synthesizeBattleEntry(record, ensureIvEv(recordId));
+  const IvEvEntry ivEv = ensureIvEv(recordId);
+  // Unreadable IV/EV files hand back a stand-in roll (ensureIvEv()): a full-HP
+  // entry stored now would keep a max HP derived from IVs the Pokemon does not
+  // have, long after the real ones can be read again.
+  if (!ivEvStore_.isLoaded()) return ServiceStatus::StorageError;
+  const BattleRecordEntry synthesized = synthesizeBattleEntry(record, ivEv);
   if (!movesetStore_.isLoaded()) return ServiceStatus::StorageError;
   if (!battleStore_.upsertEntry(synthesized)) {
     // A failed insert is not necessarily "store full": a transient SD write or
@@ -1425,8 +1437,11 @@ void PokemonService::queueMoveLearnIfNeeded(PokemonState& state, const PokemonRe
 }
 
 BattleTurnResult PokemonService::resolveBattleTurn(BattleCombatant& player, BattleCombatant& opponent,
-                                                   const uint8_t playerMoveSlot, const bool wildEncounter) {
-  return stepBattle(player, opponent, playerMoveSlot, random_, wildEncounter);
+                                                   const uint8_t playerMoveSlot, const bool wildEncounter,
+                                                   const bool playerCanBeForcedOut,
+                                                   const bool opponentCanBeForcedOut) {
+  return stepBattle(player, opponent, playerMoveSlot, random_, wildEncounter, playerCanBeForcedOut,
+                    opponentCanBeForcedOut);
 }
 
 BattleTurnResult PokemonService::resolveOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent) {

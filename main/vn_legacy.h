@@ -32,7 +32,10 @@ TextEncoding DetectTextEncoding(const char* data, size_t len, bool at_eof);
 /** Streams bytes of one legacy encoding to UTF-8; state is kept across calls. */
 class LegacyDecoder {
 public:
-    explicit LegacyDecoder(TextEncoding enc) : enc_(enc) {}
+    /** `control_capitals`: decode the TCVN3 capitals kept in the C0 range
+     *  (0x01..0x17, e.g. 0x01 = Ú); only for a file known to be TCVN3. */
+    explicit LegacyDecoder(TextEncoding enc, bool control_capitals = true)
+        : enc_(enc), control_capitals_(control_capitals) {}
 
     /** Appends the UTF-8 of `data[0, len)`. The last letter is held back (it may still get marks). */
     void Decode(const char* data, size_t len, std::string& out);
@@ -45,6 +48,7 @@ private:
     void Flush(std::string& out);
 
     TextEncoding enc_;
+    bool control_capitals_ = true;
     uint32_t pending_ = 0;      // letter not written yet: marks may follow
     bool vni_vowel_ = false;    // VNI: pending_ is a vowel that a modifier byte may change
 };

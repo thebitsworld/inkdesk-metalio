@@ -21,7 +21,8 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
   KOReader sync, convert again (clears the cache), delete (asks twice).
 - **Thêm** (`explore_view`, more): the apps: file manager, transferring
   files over Wi-Fi (the file manager web page) or USB, online libraries,
-  KOReader sync, reading statistics, Desk; later dictionary, translator.
+  KOReader sync, reading statistics, Desk, Pokémon, Ghi âm; later
+  dictionary, translator. The rows share the height above the tab bar.
 - **Ứng dụng** (`apps_app`, in Thêm): the Lua apps on the card
   (`.inkdesk/apps`, and `.crosspoint/apps` of a card shared with an Xteink),
   seven a page with icon, name, a line of description and "?" for the
@@ -37,6 +38,16 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
   Cập nhật; an app's page installs, updates, opens or removes it (removing
   asks twice and keeps what the app saved). Wi-Fi goes off when the store is
   left.
+- **Ghi âm** (`recorder_view`, a test of the mic and speaker): hold the round
+  button to record (up to 10 s), let go to hear it back; the time and a
+  level meter (−60..0 dBFS) move with DU refreshes meanwhile. Each recording
+  goes to "/sd/Ghi âm" as a 16 kHz mono WAV (named by date and time, or
+  "Bản ghi 001" without a clock). "Nghe lại" plays it again, a tap stops it;
+  −/+ or the volume keys set the speaker volume (software, saved). Opening
+  it runs the Opus smoke test (its line at the bottom). Back: the back
+  button, BOOT or the left touch key; the power key leaves and rests.
+- **Mic mark**: whenever the microphone captures, the status line shows a
+  black "Mic" pill in its middle (`ui::StatusBar`, any screen).
 - **Quản lý tệp** (`files_view`, `file_ops`): the card's folders and files;
   a tap opens a folder, a book, or a .bin in the update screen; holding an
   entry: open, rename, delete (asked twice); "+ Thư mục mới". The open
