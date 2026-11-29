@@ -68,6 +68,10 @@ std::string FoldForSearch(const std::string& text, std::vector<uint32_t>* raw_po
         for (int i = 1; i < len; ++i) cp = cp << 6 | (s[i] & 0x3F);
         s += len;
         char f = 0;
+        if (cp == 0xE005) { // a picture paragraph "U+E005 <w>x<h>@<offset>": its numbers are not text
+            while (s < end && *s != '\n') ++s;
+            continue;
+        }
         if (cp >= 0xC0 && cp < 0x250) f = g_latin[cp - 0xC0];
         else if (cp >= 0x1EA0 && cp < 0x1F00) f = g_viet[cp - 0x1EA0];
         else if ((cp >= 0x300 && cp < 0x370) || (cp >= 0xE000 && cp < 0xE010)) continue; // marks: dropped

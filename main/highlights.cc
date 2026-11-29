@@ -216,19 +216,24 @@ bool Highlights::Add(size_t begin, size_t end) {
     Highlight h;
     h.begin = begin;
     h.end = end;
-    // Merge with the highlights it touches.
+    // Merge with the highlights it touches; they are removed only once the
+    // merged text could be read (else a card error would lose them and their notes).
+    auto touches = [&](const Highlight& o) { return o.found && begin <= o.end && end >= o.begin; };
+    for (const Highlight& o : items_) {
+        if (!touches(o)) continue;
+        h.begin = std::min(h.begin, o.begin);
+        h.end = std::max(h.end, o.end);
+    }
+    h.quote = QuoteOf(h.begin, h.end);
+    if (h.quote.empty()) return false;
     for (auto it = items_.begin(); it != items_.end();) {
-        if (it->found && begin <= it->end && end >= it->begin) {
-            h.begin = std::min(h.begin, it->begin);
-            h.end = std::max(h.end, it->end);
+        if (touches(*it)) {
             if (!it->note.empty()) h.note += (h.note.empty() ? "" : "\n") + it->note;
             it = items_.erase(it);
         } else {
             ++it;
         }
     }
-    h.quote = QuoteOf(h.begin, h.end);
-    if (h.quote.empty()) return false;
     h.created = static_cast<int64_t>(time(nullptr));
     items_.insert(std::upper_bound(items_.begin(), items_.end(), h,
                                    [](const Highlight& a, const Highlight& b) { return a.begin < b.begin; }),

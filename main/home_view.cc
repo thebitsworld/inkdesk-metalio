@@ -25,9 +25,17 @@ std::vector<std::string> ReadLines(const std::string& path) {
     FILE* f = OpenSafely(path, "r");
     if (f == nullptr) return lines;
     char buf[512];
+    std::string l;
+    // A line longer than buf comes in pieces: kept whole, or ToggleTask's rewrite would split it.
     while (fgets(buf, sizeof(buf), f)) {
-        std::string l = buf;
+        l += buf;
+        if (l.back() != '\n') continue;
         while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        lines.push_back(l);
+        l.clear();
+    }
+    if (!l.empty()) { // the last line, without a newline
+        while (!l.empty() && l.back() == '\r') l.pop_back();
         lines.push_back(l);
     }
     fclose(f);
@@ -83,13 +91,14 @@ void HomeView::ToggleTask(int index) {
     std::string& l = lines[t.line];
     const size_t box = l.find('[');
     if (box == std::string::npos || box + 2 >= l.size()) return;
-    t.done = !t.done;
-    l[box + 1] = t.done ? 'x' : ' ';
+    const bool done = !t.done;
+    l[box + 1] = done ? 'x' : ' ';
     FILE* f = fopen(TmpPathOf(TasksPath()).c_str(), "w");
     if (f == nullptr) return;
     bool ok = true;
     for (const std::string& s : lines) ok = fprintf(f, "%s\n", s.c_str()) > 0 && ok;
     if (!CommitFile(f, TasksPath(), ok)) return;
+    t.done = done; // only once the file has it: the screen and the file agree
     Fill(tasks_card_.Inset(3), kWhite);
     DrawTasks(tasks_card_);
     metalio_panel_refresh_area(METALIO_REFRESH_GRAY, tasks_card_.x, tasks_card_.y, tasks_card_.w, tasks_card_.h);

@@ -1,5 +1,7 @@
 // Host test for PokemonService on a real directory: starter, reading credit
 // from page turns, and the state surviving a "reboot" (new objects).
+#include <sys/stat.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -85,6 +87,25 @@ int main(int argc, char** argv) {
     CHECK(g->service.sessionCreditedSeconds() == 0);
   }
 
+  // The IV/EV file cannot be read for a while: the saved IVs are never replaced by a stand-in roll.
+  {
+    const IvEvEntry saved = std::make_unique<Game>()->service.ensureIvEv(1);
+    CHECK(saved.recordId == 1);
+    const std::string slots[] = {root + "/.inkdesk/pokemon/pokemon-ivev-a.bin", root + "/.inkdesk/pokemon/pokemon-ivev-b.bin"};
+    for (const std::string& p : slots) chmod(p.c_str(), 0);
+    FILE* probe = std::fopen(slots[0].c_str(), "rb");
+    const bool unreadable = probe == nullptr;  // root reads anyway: then there is nothing to test
+    if (probe) std::fclose(probe);
+    auto g = std::make_unique<Game>();
+    const IvEvEntry standIn = g->service.ensureIvEv(1);
+    CHECK(g->service.ensureIvEv(1).iv == standIn.iv);  // the same stand-in each time, no flicker
+    g->service.awardBattleXp(1, 5, true, 16);           // an EV gain while unreadable must not write
+    for (const std::string& p : slots) chmod(p.c_str(), 0644);
+    CHECK(g->service.ensureIvEv(1).iv == saved.iv);
+    CHECK(std::make_unique<Game>()->service.ensureIvEv(1).iv == saved.iv);
+    std::printf("unreadable IV/EV file: saved IVs kept%s\n", unreadable ? "" : " (not tested: running as root)");
+  }
+
   // The first-companion screen: each starter, named by its species, with a
   // gender rolled by the species' real ratio.
   for (uint16_t id : {1, 4, 7}) {
@@ -110,6 +131,12 @@ int main(int argc, char** argv) {
     CHECK(g->service.loadSnapshot(snap) == ServiceStatus::Ok);
     CHECK(snap.party[0].nickname[0] == '\0');
     std::printf("starter without nickname: ok\n");
+
+    // Reset right after the stores were dropped (a remount, a failed import): it must still work.
+    g->service.invalidateStores();
+    CHECK(g->service.reset() == ServiceStatus::Ok);
+    CHECK(g->service.loadSnapshot(snap) == ServiceStatus::Empty);
+    std::printf("reset after invalidateStores: ok\n");
   }
 
   std::printf("pokemon_service host test OK\n");

@@ -59,7 +59,7 @@ bool LoadBmp(const std::string& path, Bitmap* out, const char** error) {
     const uint16_t planes = U16(head + 26), bpp = U16(head + 28);
     const uint32_t compression = U32(head + 30);
     const bool bottom_up = hraw > 0;
-    const int32_t h = bottom_up ? hraw : -hraw;
+    const int32_t h = bottom_up ? hraw : hraw == INT32_MIN ? 0 : -hraw; // INT32_MIN has no positive: rejected below
     if (dib != 40 || planes != 1 || bpp != 1 || compression != 0 || w <= 0 || h <= 0 || w > 1024 || h > 1024 ||
         data_off < 14 + dib + 8) {
         std::fclose(f);

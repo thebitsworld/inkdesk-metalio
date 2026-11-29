@@ -60,14 +60,28 @@ std::string StripStyleMarks(const std::string& s) {
 
 std::string EllipsizeLine(const TextPage& font, std::string s, int max_w) {
     if (font.MeasureLine(s.c_str()) <= max_w) return s;
-    while (!s.empty()) {
-        do {
-            s.pop_back();
-        } while (!s.empty() && (static_cast<uint8_t>(s.back()) & 0xC0) == 0x80);
-        if (!s.empty()) s.pop_back(); // drop the lead byte too
-        if (font.MeasureLine((s + "…").c_str()) <= max_w) return s + "…";
+    // The longest start (cut before a character) that fits with "…": a binary
+    // search, since measuring one character shorter each time is quadratic
+    // on long strings (a highlight's quote).
+    auto fits = [&](size_t n) { return font.MeasureLine((s.substr(0, n) + "…").c_str()) <= max_w; };
+    auto lead = [&](size_t n) { return n >= s.size() || (static_cast<uint8_t>(s[n]) & 0xC0) != 0x80; };
+    size_t lo = 0, hi = s.size(); // [0, lo) fits (or lo is 0), [0, hi) does not
+    while (true) {
+        size_t mid = lo + (hi - lo) / 2;
+        while (mid > lo && !lead(mid)) --mid;
+        if (mid == lo) { // no character start below the middle: try the next one up
+            mid = lo + 1;
+            while (mid < hi && !lead(mid)) ++mid;
+            if (mid >= hi) break;
+        }
+        if (fits(mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
     }
-    return s;
+    if (lo == 0 && !fits(0)) return {};
+    return s.substr(0, lo) + "…";
 }
 
 bool ParseImageMark(const char* p, const char* end, int* w, int* h, uint32_t* offset, bool* own_page) {
@@ -436,7 +450,7 @@ size_t TextPage::Layout(const std::string& text, size_t start, const TextBox& bo
         // up to the string's end, so hand it one page worth of text, not the
         // rest of the book (that cost seconds per page on a 2.5 MB book).
         constexpr size_t kPageWindow = 6000;
-        const std::string window(p, std::min(kPageWindow, text.size() - start));
+        const std::string window(p, std::min(kPageWindow, static_cast<size_t>(text_end - p)));
         // Page slots are not reused (MAX_PAGE_SLOTS = 4): drop the previous
         // page's, or every page after the fourth decodes glyph by glyph.
         decompressor_->clearCache();

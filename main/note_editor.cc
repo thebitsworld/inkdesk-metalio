@@ -410,6 +410,13 @@ void NoteEditor::Flush() {
 }
 
 void NoteEditor::PlaceCursor(int x, int y) {
+    if (shown_ != telex_.Text() + "|" + after_) {
+        // Keys of the same batch changed the text after it was drawn: the
+        // word boxes would point into the old text (and could split a
+        // character). Lay it out as it is now; Flush redraws the whole box.
+        DrawText();
+        shown_start_ = std::string::npos;
+    }
     const std::vector<TextPage::WordHit>& hits = ui_.WordHits();
     if (hits.empty() || shown_.empty()) return;
     const size_t mark = telex_.Text().size(); // the cursor's place in shown_ ("|" there)

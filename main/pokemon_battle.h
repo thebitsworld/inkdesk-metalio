@@ -23,6 +23,8 @@ public:
     /** How it ended (None while it goes on). */
     enum class End { None, Won, Lost, Caught, Ran, Passed, BoxFull, Error };
 
+    // The Start* calls return false when no Pokémon can fight (end() stays None) or the save could not be read
+    // (end() is Error).
     /** A wild encounter (the front pending event). */
     bool StartWild(const pokemon::PendingEvent& event);
     /** A road trainer met while reading (the front pending event). */
@@ -132,6 +134,12 @@ private:
     std::string Turn(const pokemon::BattleTurnResult& r) const;
     pokemon::GymTeamMember TeamMember(size_t position) const;
     bool TrainerAct(std::string& line);
+    void SendOutInstead(size_t position);
+    bool Fail() { // a battle that could not start because of the card
+        end_ = End::Error;
+        return false;
+    }
+    void NoTeleportOutsideWild(pokemon::BattleTurnResult& r) const;
 
     pokemon::PokemonService& game_ = pokemon::devicePokemonService();
     pokemon::PokemonSnapshot snap_{};

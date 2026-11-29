@@ -1,9 +1,12 @@
 #include "http.h"
 
+#include "net_util.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <strings.h>
 
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
@@ -30,19 +33,36 @@ esp_http_client_method_t Method(const char* m) {
     return HTTP_METHOD_GET;
 }
 
+// The answer's Location header, into the std::string given as user_data
+// (esp_http_client keeps its own copy private).
+esp_err_t OnEvent(esp_http_client_event_t* e) {
+    if (e->event_id == HTTP_EVENT_ON_HEADER && e->user_data != nullptr && e->header_key != nullptr &&
+        e->header_value != nullptr && strcasecmp(e->header_key, "Location") == 0) {
+        *static_cast<std::string*>(e->user_data) = e->header_value;
+    }
+    return ESP_OK;
+}
+
 // Open the request and read the headers, following redirects. The status
 // (or 0) is returned; the client is left ready for esp_http_client_read.
-int Open(esp_http_client* c, const char* method, const HttpHeaders& headers, const std::string& body,
-         std::string* error) {
+// `url` is the request's address, then the one answering after redirects;
+// `location` is the client's user_data (NewClient). Redirects are resolved
+// here, not by esp_http_client_set_redirection: since ESP-IDF 6 it refuses
+// a relative Location ("/file.epub") on HTTPS. Credentials are not sent to
+// another host, nor HTTPS left for HTTP.
+int Open(esp_http_client* c, std::string* url, const char* method, const HttpHeaders& headers,
+         const std::string& body, std::string* location, std::string* error) {
     esp_http_client_set_method(c, Method(method));
     for (const auto& [name, value] : headers) esp_http_client_set_header(c, name.c_str(), value.c_str());
+    std::string send = body;
     for (int hop = 0; hop <= kMaxRedirects; ++hop) {
-        const esp_err_t err = esp_http_client_open(c, static_cast<int>(body.size()));
+        location->clear();
+        const esp_err_t err = esp_http_client_open(c, static_cast<int>(send.size()));
         if (err != ESP_OK) {
             *error = esp_err_to_name(err);
             return 0;
         }
-        if (!body.empty() && esp_http_client_write(c, body.data(), static_cast<int>(body.size())) < 0) {
+        if (!send.empty() && esp_http_client_write(c, send.data(), static_cast<int>(send.size())) < 0) {
             *error = "write failed";
             esp_http_client_close(c);
             return 0;
@@ -55,9 +75,25 @@ int Open(esp_http_client* c, const char* method, const HttpHeaders& headers, con
         const int status = esp_http_client_get_status_code(c);
         if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) return status;
         esp_http_client_flush_response(c, nullptr);
-        if (esp_http_client_set_redirection(c) != ESP_OK) return status;
-        if (status == 303) esp_http_client_set_method(c, HTTP_METHOD_GET);
+        if (location->empty()) return status;
+        const std::string to = ResolveUrl(*url, *location);
+        if (strncasecmp(url->c_str(), "https://", 8) == 0 && strncasecmp(to.c_str(), "https://", 8) != 0) {
+            ESP_LOGW(TAG, "redirect from HTTPS to %s refused", to.c_str());
+            return status;
+        }
+        if (strcasecmp(UrlOrigin(to).c_str(), UrlOrigin(*url).c_str()) != 0) {
+            for (const char* secret : {"Authorization", "x-auth-user", "x-auth-key"}) esp_http_client_delete_header(c, secret);
+        }
         esp_http_client_close(c);
+        if (esp_http_client_set_url(c, to.c_str()) != ESP_OK) {
+            *error = "bad redirect";
+            return 0;
+        }
+        *url = to;
+        if (status == 303) {
+            esp_http_client_set_method(c, HTTP_METHOD_GET);
+            send.clear();
+        }
     }
     *error = "too many redirects";
     return 0;
@@ -88,7 +124,7 @@ void ProbeDns(const std::string& url) {
     if (res) freeaddrinfo(res);
 }
 
-Client NewClient(const std::string& url) {
+Client NewClient(const std::string& url, std::string* location) {
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -99,6 +135,8 @@ Client NewClient(const std::string& url) {
     cfg.disable_auto_redirect = true; // followed in Open (streamed reads)
     cfg.keep_alive_enable = false;
     cfg.addr_type = HTTP_ADDR_TYPE_INET; // IPv4 lookups only (the reader has no IPv6 route)
+    cfg.event_handler = OnEvent;
+    cfg.user_data = location; // outlives the client: declared before it
     return Client(esp_http_client_init(&cfg));
 }
 
@@ -110,18 +148,18 @@ HttpResponse HttpRequest(const char* method, const std::string& url, const HttpH
     ESP_LOGI(TAG, "%s %s (internal heap %u)", method, url.c_str(),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
     ProbeDns(url);
-    Client c = NewClient(url);
+    std::string location; // the client's user_data: declared first, destroyed last
+    Client c = NewClient(url, &location);
     if (!c) {
         r.error = "no client";
         return r;
     }
-    r.status = Open(c.get(), method, headers, body, &r.error);
+    r.url = url;
+    r.status = Open(c.get(), &r.url, method, headers, body, &location, &r.error);
     if (r.status == 0) {
         ESP_LOGW(TAG, "%s: %s", url.c_str(), r.error.c_str());
         return r;
     }
-    char final_url[512] = {};
-    if (esp_http_client_get_url(c.get(), final_url, sizeof(final_url)) == ESP_OK) r.url = final_url;
     char buf[2048];
     while (true) {
         const int n = esp_http_client_read(c.get(), buf, sizeof(buf));
@@ -140,12 +178,14 @@ HttpResponse HttpRequest(const char* method, const std::string& url, const HttpH
 bool HttpDownload(const std::string& url, const HttpHeaders& headers, const std::string& path,
                   const std::function<void(size_t, size_t)>& progress, std::string* error) {
     ESP_LOGI(TAG, "download %s -> %s", url.c_str(), path.c_str());
-    Client c = NewClient(url);
+    std::string location; // the client's user_data: declared first, destroyed last
+    Client c = NewClient(url, &location);
     if (!c) {
         *error = "no client";
         return false;
     }
-    const int status = Open(c.get(), "GET", headers, {}, error);
+    std::string at = url;
+    const int status = Open(c.get(), &at, "GET", headers, {}, &location, error);
     if (status == 0) return false;
     if (status < 200 || status >= 300) {
         *error = "HTTP " + std::to_string(status);

@@ -43,6 +43,9 @@ void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
         self->connected_ = false;
         self->failed_ = true;
         self->ip_.clear();
+        // Dropped while in use (the router restarted, a moment out of
+        // reach): join again, or the transfer page stays dead.
+        if (self->keep_) esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const auto* got = static_cast<ip_event_got_ip_t*>(data);
         char ip[16];
@@ -74,8 +77,9 @@ bool Wifi::Start() {
         if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
         err = esp_event_loop_create_default();
         if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
-        g_netif = esp_netif_create_default_wifi_sta();
-        g_ap_netif = esp_netif_create_default_wifi_ap();
+        // Once only: a second one aborts (a retry after esp_wifi_init failed).
+        if (g_netif == nullptr) g_netif = esp_netif_create_default_wifi_sta();
+        if (g_ap_netif == nullptr) g_ap_netif = esp_netif_create_default_wifi_ap();
         wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
         if (esp_wifi_init(&cfg) != ESP_OK) return false;
         esp_wifi_set_storage(WIFI_STORAGE_RAM); // the network is saved by us, not by the driver
@@ -91,6 +95,7 @@ bool Wifi::Start() {
 
 void Wifi::Stop() {
     joined_.clear();
+    keep_ = false;
     if (!started_) return;
     if (!hotspot_) esp_wifi_disconnect();
     esp_wifi_stop();
@@ -104,7 +109,10 @@ void Wifi::Stop() {
 std::vector<Wifi::Network> Wifi::Scan() {
     std::vector<Network> out;
     if (!Start()) return out;
-    if (connected_) esp_wifi_disconnect(); // a scan while joined is slower; we reconnect on demand
+    // A scan while joined is slower, and refused while still joining (a
+    // Connect that timed out, a rejoin): left; we reconnect on demand.
+    keep_ = false;
+    esp_wifi_disconnect();
     connected_ = false;
     wifi_scan_config_t scan = {};
     if (esp_wifi_scan_start(&scan, true) != ESP_OK) return out;
@@ -127,7 +135,16 @@ std::vector<Wifi::Network> Wifi::Scan() {
     return out;
 }
 
+// The radio is left as it was found when joining fails: a caller that
+// found it off (a Desk fetch, an automatic sync) need not remember Stop().
 bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
+    const bool was_on = started_ && !hotspot_;
+    if (Join(ssid, pass)) return true;
+    if (!was_on) Stop();
+    return false;
+}
+
+bool Wifi::Join(const std::string& ssid, const std::string& pass) {
     error_.clear();
     if (!Start()) {
         error_ = "Không bật được Wi-Fi.";
@@ -139,13 +156,16 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
         return false;
     }
     wifi_config_t cfg = {};
-    strncpy(reinterpret_cast<char*>(cfg.sta.ssid), ssid.c_str(), sizeof(cfg.sta.ssid) - 1);
-    strncpy(reinterpret_cast<char*>(cfg.sta.password), pass.c_str(), sizeof(cfg.sta.password) - 1);
+    // All of a 32-byte name and of a 64-digit hex key: the driver takes
+    // them without a NUL when they fill the field.
+    memcpy(cfg.sta.ssid, ssid.data(), std::min(ssid.size(), sizeof(cfg.sta.ssid)));
+    memcpy(cfg.sta.password, pass.data(), std::min(pass.size(), sizeof(cfg.sta.password)));
     cfg.sta.threshold.authmode = pass.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
     cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH; // WPA3 networks too
     cfg.sta.pmf_cfg.capable = true;
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    keep_ = false;
     esp_wifi_disconnect();
     connected_ = false;
     failed_ = false;
@@ -169,6 +189,7 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
     }
     ESP_LOGI(TAG, "\"%s\": %s %s (reason %d)", ssid.c_str(), connected_ ? "joined" : "failed", ip_.c_str(), reason_);
     if (!connected_) {
+        esp_wifi_disconnect(); // the driver may still be trying: stopped (a scan is refused meanwhile)
         switch (reason_) {
         case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
         case WIFI_REASON_HANDSHAKE_TIMEOUT:
@@ -192,6 +213,7 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
     if (list.size() > kMaxSaved) list.resize(kMaxSaved);
     StoreSaved(list);
     joined_ = ssid;
+    keep_ = true;
     return true;
 }
 
@@ -280,20 +302,22 @@ bool Wifi::ConnectSaved() {
         return false;
     }
     // The saved networks in reach, in the saved order (the last used first).
+    const bool was_on = started_ && !hotspot_; // else off again if none joins (Connect)
     const std::vector<Network> seen = Scan();
     bool tried = false;
     for (const Saved& s : saved) {
         if (std::none_of(seen.begin(), seen.end(), [&](const Network& n) { return n.ssid == s.ssid; })) continue;
         tried = true;
         ESP_LOGI(TAG, "saved network \"%s\" in reach: joining", s.ssid.c_str());
-        if (Connect(s.ssid, s.pass)) return true;
+        if (Join(s.ssid, s.pass)) return true;
     }
     if (!tried) {
         // None seen: the last used, it may not show its name.
         ESP_LOGI(TAG, "no saved network seen: trying \"%s\"", saved.front().ssid.c_str());
-        if (Connect(saved.front().ssid, saved.front().pass)) return true;
+        if (Join(saved.front().ssid, saved.front().pass)) return true;
         error_ = "Không thấy mạng đã lưu nào ở đây.";
     }
+    if (!was_on) Stop();
     return false;
 }
 
@@ -346,6 +370,7 @@ std::string Wifi::HotspotPassword() const {
 bool Wifi::StartHotspot() {
     if (hotspot_) return true;
     if (!Start()) return false; // initialised (as a station), then turned into an access point
+    keep_ = false;
     esp_wifi_disconnect();
     esp_wifi_stop();
     connected_ = false;

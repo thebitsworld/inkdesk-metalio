@@ -23,6 +23,12 @@ class DeskService {
 public:
     struct Result {
         bool weather = false, pc = false; // what was asked
+        // The settings it was asked with, copied on the main task: the fetch
+        // task never reads them while Settings › Desk changes them, and a
+        // result for a city or agent changed meanwhile is not applied.
+        std::string city, agent;
+        bool had_place = false;
+        double at_lat = 0, at_lon = 0;
         bool joined = false;              // Wi-Fi was joined for it (leave it after)
         bool wifi_failed = false;
         bool weather_ok = false, pc_ok = false;
@@ -73,7 +79,8 @@ public:
     static uint32_t Now();
 
 private:
-    void Fetch(Result* r) const; // any task: reads the settings, writes only `r`
+    Result Job(bool weather, bool pc) const; // what to fetch, with the settings (the main task)
+    void Fetch(Result* r) const; // any task: reads and writes only `r`
     void Apply(const Result& r); // the main task
     void Save();
     static void Task(void* arg);

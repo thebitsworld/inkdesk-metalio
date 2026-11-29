@@ -649,7 +649,11 @@ int Section(const std::string& label, int y) {
 
 Rect ValueRow(int y, int h, const std::string& label, const std::string& note, const std::string& value, bool chevron) {
     const Rect r{kPad, y, kW - 2 * kPad, h};
-    const std::string v = chevron ? value + " ›" : value;
+    // A long value (a card font's name) is cut before it runs over the label.
+    const std::string arrow = chevron ? " ›" : "";
+    const int room = r.w - std::min(Width(UiSize::kBody, label), r.w / 2) - 20 - (chevron ? Width(UiSize::kSmall, arrow) : 0);
+    const std::string fit = Width(UiSize::kSmall, value) > room ? EllipsizeLine(Face(UiSize::kSmall), value, room) : value;
+    const std::string v = fit + arrow;
     const int vw = v.empty() ? 0 : Width(UiSize::kSmall, v);
     const int text_w = r.w - vw - 20;
     if (note.empty()) {

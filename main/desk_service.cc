@@ -147,13 +147,13 @@ void DeskService::Fetch(Result* r) const {
         if (!MetalioRtc_TimeValid()) w.SyncTime();
     }
     if (r->weather) {
-        double lat = lat_, lon = lon_;
-        if (!located_) {
+        double lat = r->at_lat, lon = r->at_lon;
+        if (!r->had_place) {
             desk::Place p;
-            if (!city_.empty()) {
-                const HttpResponse g = HttpRequest("GET", desk::geocodingUrl(city_.c_str()), {}, {}, kMaxBody);
+            if (!r->city.empty()) {
+                const HttpResponse g = HttpRequest("GET", desk::geocodingUrl(r->city.c_str()), {}, {}, kMaxBody);
                 if (!g.Ok() || !desk::parseGeocoding(g.body.c_str(), g.body.size(), p)) {
-                    r->error = g.Ok() ? "không tìm thấy " + city_ : "không tìm được địa điểm (" + g.error + ")";
+                    r->error = g.Ok() ? "không tìm thấy " + r->city : "không tìm được địa điểm (" + g.error + ")";
                 }
             } else {
                 const HttpResponse g = HttpRequest("GET", desk::kIpLocateUrl, {}, {}, kMaxBody);
@@ -166,7 +166,7 @@ void DeskService::Fetch(Result* r) const {
                 r->place = p.name;
             }
         }
-        if (located_ || r->located) {
+        if (r->had_place || r->located) {
             const HttpResponse f = HttpRequest("GET", desk::forecastUrl(lat, lon), {}, {}, kMaxBody);
             if (f.Ok() && desk::parseForecast(f.body.c_str(), f.body.size(), Now(), r->w)) {
                 r->weather_ok = true;
@@ -182,7 +182,7 @@ void DeskService::Fetch(Result* r) const {
         }
     }
     if (r->pc) {
-        std::string host = agent_;
+        std::string host = r->agent;
         if (host.rfind("http://", 0) == 0) host.erase(0, 7);
         while (!host.empty() && (host.back() == '/' || host.back() == ' ')) host.pop_back();
         if (!host.empty()) {
@@ -197,7 +197,8 @@ void DeskService::Fetch(Result* r) const {
 }
 
 void DeskService::Apply(const Result& r) {
-    if (r.located) {
+    const bool same_city = r.city == city_; // else changed while it ran: its place and weather are not for it
+    if (r.located && same_city) {
         lat_ = r.lat;
         lon_ = r.lon;
         place_ = r.place;
@@ -205,7 +206,7 @@ void DeskService::Apply(const Result& r) {
         ESP_LOGI(TAG, "place %s at %.3f, %.3f", place_.c_str(), lat_, lon_);
         Save();
     }
-    if (r.weather_ok) {
+    if (r.weather_ok && same_city) {
         weather_ = r.w;
         if (FILE* f = fopen(TmpPathOf(ForecastFile()).c_str(), "wb")) {
             const bool ok = fprintf(f, "%lu %d %d\n", static_cast<unsigned long>(r.w.fetchedAt), r.aqi, r.pm25) > 0 &&
@@ -214,7 +215,19 @@ void DeskService::Apply(const Result& r) {
         }
         ESP_LOGI(TAG, "weather %d°C sky %d aqi %d", r.w.tempC, static_cast<int>(r.w.sky), r.aqi);
     }
-    if (r.pc_ok) pc_ = r.stats;
+    if (r.pc_ok && r.agent == agent_) pc_ = r.stats;
+}
+
+DeskService::Result DeskService::Job(bool weather, bool pc) const {
+    Result r;
+    r.weather = weather;
+    r.pc = pc;
+    r.city = city_;
+    r.agent = agent_;
+    r.had_place = located_;
+    r.at_lat = lat_;
+    r.at_lon = lon_;
+    return r;
 }
 
 void DeskService::Task(void* arg) {
@@ -227,9 +240,7 @@ void DeskService::Task(void* arg) {
 
 bool DeskService::StartFetch(bool weather, bool pc) {
     if (running_ || finished_) return false; // the last result not taken yet
-    job_ = {};
-    job_.weather = weather;
-    job_.pc = pc;
+    job_ = Job(weather, pc);
     running_ = true;
     if (xTaskCreate(&DeskService::Task, "desk_fetch", 10 * 1024, this, 4, nullptr) != pdPASS) {
         running_ = false;
@@ -249,9 +260,7 @@ bool DeskService::TakeResult(Result* out) {
 }
 
 DeskService::Result DeskService::FetchNow(bool weather, bool pc) {
-    Result r;
-    r.weather = weather;
-    r.pc = pc;
+    Result r = Job(weather, pc);
     Fetch(&r);
     Apply(r);
     return r;

@@ -123,9 +123,15 @@ bool Dictionary::Book::LoadSamples(const std::string& cache) {
 bool Dictionary::Book::Load() {
     if (loaded || broken) return loaded;
     const int64_t t0 = esp_timer_get_time();
+    // Named after the path under the dictionary folder ("/sd/dict/en/en" ->
+    // dict_en_en.qix); a name holding "_dict" ("en_dict/en_dict") must not
+    // cut it short, or two dictionaries share one file.
+    const size_t dir_len = strlen(INKDESK_DICT_DIR);
     std::string key;
-    for (char c : base) key += (c == '/' || c == ' ') ? '_' : c;
-    const std::string cache = std::string(BookCacheDir()) + "/dict" + key.substr(key.rfind("_dict") + 5) + ".qix";
+    for (char c : base.compare(0, dir_len, INKDESK_DICT_DIR) == 0 ? base.substr(dir_len) : base) {
+        key += (c == '/' || c == ' ') ? '_' : c;
+    }
+    const std::string cache = std::string(BookCacheDir()) + "/dict" + key + ".qix";
     if (!LoadSamples(cache)) {
         // Scan the .idx once: word '\0' offset size (4 or 8 + 4 bytes).
         FILE* f = fopen((base + ".idx").c_str(), "rb");
@@ -242,7 +248,16 @@ bool Dictionary::Book::Find(const std::string& key, std::string* head, uint32_t*
     if (f == nullptr) return false;
     fseek(f, samples[lo].idx_offset, SEEK_SET);
     const int tail = (offset_bits == 64 ? 8 : 4) + 4;
-    std::vector<uint8_t> buf(3 * kSampleEvery * 64);
+    // Read up to and including the entry of the sample after the key (it
+    // may still match in another case); long headwords (phrases) need more
+    // than a fixed guess. A headword is at most 255 bytes.
+    constexpr uint32_t kMaxEntry = 256 + 12;
+    constexpr uint32_t kMaxSpan = 3 * kSampleEvery * kMaxEntry;
+    uint32_t span = kMaxSpan;
+    if (hi < samples.size() && samples[hi].idx_offset >= samples[lo].idx_offset) {
+        span = std::min(kMaxSpan, samples[hi].idx_offset - samples[lo].idx_offset + kMaxEntry);
+    }
+    std::vector<uint8_t> buf(span);
     const size_t got = fread(buf.data(), 1, buf.size(), f);
     fclose(f);
     bool found = false;
@@ -397,7 +412,10 @@ bool Dictionary::Lookup(const std::string& word, Result* out) {
                 } else { // binary (sound, picture): 32-bit size first, skipped
                     if (last) break;
                     if (p + 4 > data.size()) break;
-                    p += 4 + BigEndian32(reinterpret_cast<const uint8_t*>(data.data() + p));
+                    // A size past the entry (a broken file) would wrap p around on 32 bits.
+                    const uint32_t bytes = BigEndian32(reinterpret_cast<const uint8_t*>(data.data() + p));
+                    if (bytes > data.size() - p - 4) break;
+                    p += 4 + bytes;
                 }
             }
             out->headword = head;

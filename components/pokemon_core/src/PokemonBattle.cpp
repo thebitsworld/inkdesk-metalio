@@ -766,7 +766,10 @@ uint16_t computeDamage(const BattleCombatant& attacker, const BattleCombatant& d
   if (critical) damage *= 2U;
 
   const EffectiveTypes attackerTypes = effectiveTypesFor(attacker, *attackerSpecies);
-  const bool stab = move.type == attackerTypes.primary || move.type == attackerTypes.secondary;
+  // A typeless hit (confusion's self-hit) never gets STAB - without the None
+  // check it matched every single-typed attacker's empty secondary type.
+  const bool stab = move.type != PokemonType::None &&
+                    (move.type == attackerTypes.primary || move.type == attackerTypes.secondary);
   if (stab) damage = damage * STAB_BONUS_PERCENT / 100U;
 
   const EffectiveTypes defenderTypes = effectiveTypesFor(defender, *defenderSpecies);
@@ -1090,7 +1093,10 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
       if (!noEffect) {
         switch (fixedDamage->kind) {
           case FixedDamageKind::Ohko:
-            damage = defender.currentHp;
+            // Behind a Substitute the decoy takes the hit and breaks; the
+            // Pokemon's own HP could be lower than the decoy's and leave it
+            // standing after a "one-hit KO".
+            damage = defender.substituteHp > 0 ? defender.substituteHp : defender.currentHp;
             result.event = BattleLogEvent::OneHitKo;
             break;
           case FixedDamageKind::LevelDamage:

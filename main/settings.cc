@@ -139,9 +139,11 @@ void Settings::Load() {
     uint8_t v = 0;
     if (nvs_get_u8(h, "lightpct", &v) == ESP_OK && v <= 100) light_level_ = v;
     if (nvs_get_u8(h, "warmth", &v) == ESP_OK && v <= 100) light_warmth_ = v;
-    char name[64];
-    size_t len = sizeof(name);
-    if (nvs_get_str(h, "fontname", name, &len) == ESP_OK) font_name_ = name;
+    size_t len = 0;
+    if (nvs_get_str(h, "fontname", nullptr, &len) == ESP_OK && len > 0) {
+        std::string name(len, '\0');
+        if (nvs_get_str(h, "fontname", name.data(), &len) == ESP_OK) font_name_ = name.c_str();
+    }
     nvs_close(h);
 }
 
@@ -180,7 +182,7 @@ void Settings::SetLightWarmth(int percent) {
 }
 
 void Settings::SetFontName(const std::string& name) {
-    font_name_ = name.substr(0, 60);
+    font_name_ = name; // whole: a cut name matches no family on the card
     nvs_handle_t h;
     if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_str(h, "fontname", font_name_.c_str());
@@ -200,8 +202,7 @@ bool Settings::Step(Setting s, int delta) {
     const int i = static_cast<int>(s);
     const int next = std::min(kSpecs[i].count - 1, std::max(0, index_[i] + delta));
     if (next == index_[i]) return false;
-    index_[i] = next;
-    Save(i);
+    Set(s, next); // as a choice: the light level replaces what an edge swipe set
     return true;
 }
 

@@ -222,7 +222,9 @@ void LibraryView::DrawChips() {
     clear_query_ = {};
     if (!query_.empty()) {
         // A search is on: its chip clears it.
-        clear_query_ = Chip(x, y, "Tìm: " + query_ + "  ×", true);
+        // A long query is cut so the chip and its "×" stay on screen.
+        const int room = kW - 2 * kPad - 28 - Width(UiSize::kSmall, "Tìm:   ×");
+        clear_query_ = Chip(x, y, "Tìm: " + EllipsizeLine(Face(UiSize::kSmall), query_, room) + "  ×", true);
         x = clear_query_.Right() + 12;
     }
     struct C {

@@ -86,6 +86,10 @@ public:
         if (it == entries_.end()) return false;
         const Entry& e = it->second;
         if (e.usize > kMaxEntryBytes || e.csize > kMaxEntryBytes) return false;
+        // The compressed and the inflated data are in memory at once, and a
+        // failed allocation aborts: skip an entry that cannot fit.
+        const size_t need = static_cast<size_t>(e.csize) + (e.method == 0 ? 0 : e.usize);
+        if (need + 64 * 1024 > heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)) return false;
         uint8_t local[30];
         fseek(f_, e.local, SEEK_SET);
         if (fread(local, 1, sizeof(local), f_) != sizeof(local) || Le32(local) != 0x04034b50) return false;
@@ -210,7 +214,7 @@ size_t DecodeEntity(const std::string& s, size_t i, std::string& out) {
         const std::string digits = s.substr(i + (hex ? 3 : 2), semi - i - (hex ? 3 : 2));
         if (digits.empty()) return i;
         cp = static_cast<uint32_t>(strtoul(digits.c_str(), nullptr, hex ? 16 : 10));
-        if (cp == 0 || cp > 0x10FFFF) return i;
+        if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return i;
         utf8AppendCodepoint(cp, out);
         return semi + 1;
     }
@@ -342,7 +346,8 @@ public:
     void Block(const std::string& line) {
         const bool heading = heading_;
         Break();
-        if (out_.size() + line.size() + 1 <= out_.capacity()) {
+        // + 2: the chapter's closing '\n' must still fit (see Break).
+        if (out_.size() + line.size() + 2 <= out_.capacity()) {
             out_ += line;
             out_ += '\n';
         } else {
@@ -549,7 +554,7 @@ void MarkOwnPagePictures(std::string& chapter) {
         }
         p = nl + 1;
     }
-    if (lines == 0 || chapter.size() + lines > chapter.capacity()) return;
+    if (lines == 0 || chapter.size() + lines + 1 > chapter.capacity()) return; // + 1: the closing '\n'
     std::string marked;
     marked.reserve(chapter.capacity());
     for (size_t p = 0; p < chapter.size();) {
@@ -889,7 +894,8 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
         const auto it = manifest.find(idref);
         if (it == manifest.end()) continue;
         const size_t size = zip.Size(ResolveHref(opf_dir, it->second.href));
-        if (size > largest_html) largest_html = size;
+        // Larger entries are never read (Zip::Read); their claimed size would overflow the sums below.
+        if (size > largest_html && size <= kMaxEntryBytes) largest_html = size;
     }
     const size_t want = largest_html + largest_html / 256 + 4096;
     const size_t free_block = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

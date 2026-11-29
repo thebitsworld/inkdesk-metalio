@@ -107,6 +107,22 @@ int Paragraphs(UiSize size, const std::string& text, int x, int baseline, int w,
     return baseline;
 }
 
+// The last `n` lines of a text with '\n' breaks wrapped to `w`: what happened last (a faint, "choose another") stays in view.
+void LastLines(UiSize size, const std::string& text, int x, int baseline, int w, int n, uint8_t ink) {
+    std::vector<std::string> lines;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) end = text.size();
+        for (std::string& line : Wrap(size, text.substr(pos, end - pos), w, 64)) lines.push_back(std::move(line));
+        pos = end + 1;
+    }
+    for (size_t i = lines.size() > static_cast<size_t>(n) ? lines.size() - n : 0; i < lines.size(); ++i) {
+        Text(size, lines[i], x, baseline, ink, kWhite, w);
+        baseline += LineHeight(size) + 2;
+    }
+}
+
 } // namespace
 
 const char* PokemonView::TypeName(pokemon::PokemonType t) {
@@ -509,7 +525,7 @@ void PokemonView::ShowBattle(const Battle& b, bool full) {
     // The log.
     const Rect box{kPad, y, kW - 2 * kPad, 168};
     RoundFrame(box, 18, 2, kRule);
-    Paragraphs(UiSize::kBody, b.log, box.x + 20, box.y + 40, box.w - 40, 5, kBlack, false);
+    LastLines(UiSize::kBody, b.log, box.x + 20, box.y + 40, box.w - 40, 5, kBlack);
     y += box.h + 16;
 
     if (!b.menu_title.empty()) {

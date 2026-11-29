@@ -272,6 +272,10 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, siz
             // A huge paragraph: cut it after an ASCII byte (never inside a character).
             size_t cut = ready.size();
             while (cut > 0 && (static_cast<uint8_t>(ready[cut - 1]) & 0x80)) --cut;
+            if (cut == 0) { // no ASCII byte at all: cut before the last character's lead byte
+                cut = ready.size() - 1;
+                while (cut > 0 && (static_cast<uint8_t>(ready[cut]) & 0xC0) == 0x80) --cut;
+            }
             if (cut > 0 && !flush(cut)) return false;
         }
     }
@@ -331,6 +335,7 @@ bool ReadIndex(const std::string& index_path, const std::string& text_path, std:
     struct stat st = {};
     if (*size == 0 || stat(text_path.c_str(), &st) != 0 || static_cast<size_t>(st.st_size) != *size) return false;
     const long count = strtol(count_line.c_str(), nullptr, 10);
+    if (count > bytes / 5) return false; // a damaged count: every entry line takes at least 5 bytes
     toc->clear();
     toc->reserve(count > 0 ? static_cast<size_t>(count) : 0);
     for (long i = 0; i < count; ++i) {
@@ -706,7 +711,9 @@ int ClearBookCache(const std::string& path) {
 void SaveLastChapter(const std::string& chapter) {
     nvs_handle_t h;
     if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_str(h, "lastch", chapter.substr(0, 120).c_str());
+    std::string cut = chapter.substr(0, 120);
+    cut.resize(static_cast<size_t>(utf8SafeTruncateBuffer(cut.data(), static_cast<int>(cut.size())))); // whole letters only
+    nvs_set_str(h, "lastch", cut.c_str());
     nvs_commit(h);
     nvs_close(h);
 }

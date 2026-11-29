@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -46,17 +47,20 @@ std::vector<Entry> List(const std::string& abs_dir) {
 
 bool ToAbsolute(const std::string& card_path, std::string* abs) {
     if (card_path.empty() || card_path[0] != '/') return false;
-    // No ".." anywhere, and no empty or "." parts that could hide one.
-    size_t i = 0;
-    while (i < card_path.size()) {
-        size_t j = card_path.find('/', i + 1);
-        if (j == std::string::npos) j = card_path.size();
-        const std::string part = card_path.substr(i + 1, j - i - 1);
-        if (part == ".." || part == ".") return false;
-        i = j;
-    }
+    // No NUL (the C path would end there: "/\0x" is the root to the card) and
+    // no backslash (FAT takes it for a folder separator).
+    if (card_path.find('\0') != std::string::npos || card_path.find('\\') != std::string::npos) return false;
     std::string p = card_path;
     while (p.size() > 1 && p.back() == '/') p.pop_back();
+    // No ".." anywhere, and no empty or "." parts that could hide one.
+    size_t i = 0;
+    while (p != "/" && i < p.size()) {
+        size_t j = p.find('/', i + 1);
+        if (j == std::string::npos) j = p.size();
+        const std::string part = p.substr(i + 1, j - i - 1);
+        if (part.empty() || part == ".." || part == ".") return false;
+        i = j;
+    }
     *abs = std::string(METALIO_SD_MOUNT) + (p == "/" ? "" : p);
     return true;
 }
@@ -77,11 +81,21 @@ std::string SafeName(const std::string& raw) {
         out += c;
     }
     while (!out.empty() && (out[0] == '.' || out[0] == ' ')) out.erase(0, 1);
+    if (out.size() > 200) {
+        // Cut between characters: FAT refuses a name with half a UTF-8 character.
+        size_t n = 200;
+        while (n > 0 && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) --n;
+        out.resize(n);
+    }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
-    return out.substr(0, 200);
+    return out;
 }
 
 bool Remove(const std::string& abs) {
+    // Never the whole card, however a caller came to it.
+    if (abs.find('\0') != std::string::npos || abs.find_first_not_of('/', strlen(METALIO_SD_MOUNT)) == std::string::npos) {
+        return false;
+    }
     struct stat st = {};
     if (stat(abs.c_str(), &st) != 0) return false;
     if (S_ISDIR(st.st_mode)) {
@@ -108,7 +122,9 @@ bool Rename(const std::string& abs, const std::string& new_name) {
     const size_t slash = abs.find_last_of('/');
     const std::string to = abs.substr(0, slash + 1) + name;
     struct stat st = {};
-    if (to == abs || stat(to.c_str(), &st) == 0) return false; // the same, or taken
+    // FAT ignores case: a new name that only changes it finds the entry itself.
+    const bool case_only = strcasecmp(to.c_str(), abs.c_str()) == 0;
+    if (to == abs || (!case_only && stat(to.c_str(), &st) == 0)) return false; // the same, or taken
     return rename(abs.c_str(), to.c_str()) == 0;
 }
 

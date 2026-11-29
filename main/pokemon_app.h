@@ -86,6 +86,7 @@ private:
         Settings, ImportAsk,             // settings, replacing the save with a file from the card
         Battle, BattleEnd,
         PartyMove,                       // a new place in the party for the Pokémon in the summary
+        SaveError,                       // the save cannot be read: leave, or install pokemon-save.bin over it
     };
     // Target: who gets the medicine; Slot: which of its moves an Ether fills.
     enum class BattleMenu { Main, Moves, Balls, Switch, Bag, Target, Slot };
@@ -170,14 +171,17 @@ private:
     uint16_t dex_species_ = 0;
     int moveset_slot_ = 0;                 // the move slot being changed
     std::vector<uint8_t> pick_moves_;      // the moves offered to relearn
+    int pick_page_ = 0;                    // their page, when they need more rows than fit
 
     // A battle
     std::unique_ptr<PokemonBattle> battle_;
     BattleMenu bmenu_ = BattleMenu::Main;
     std::vector<uint8_t> bag_items_;       // the items listed in the bag / offered in a battle
+    int battle_bag_page_ = 0;              // the page of the battle bag, when its items need more buttons than fit
     bool clear_received_ = false;          // the message on screen lists items to clear on OK
     uint8_t battle_item_ = 0;              // the medicine being used in a battle
     int battle_target_ = 0;                // the party member it goes to
-    bool import_from_choose_ = false;      // the save import was asked from the first-companion screen
+    bool import_from_choose_ = false;      // the save import was asked from the first-companion (or save error) screen
+    bool error_offers_import_ = false;     // the save error screen shows "Nhập save" (a file waits on the card)
     Prefs prefs_{};
 };

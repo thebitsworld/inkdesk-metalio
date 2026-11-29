@@ -79,8 +79,9 @@ void UsbView::Poll() {
     }
 }
 
-void UsbView::Stop() {
+bool UsbView::Stop() {
     if (metalio_usb_disk_stop() != ESP_OK) ESP_LOGW(TAG, "card not remounted after USB");
+    return !metalio_usb_disk_active(); // still exported (USB task busy): the PC has the card yet
 }
 
 bool UsbView::HitDone(int x, int y) const {

@@ -51,7 +51,8 @@ std::string Unescape(const std::string& s) {
             const unsigned cp = name.size() > 1 && (name[1] == 'x' || name[1] == 'X')
                                     ? static_cast<unsigned>(strtoul(name.c_str() + 2, nullptr, 16))
                                     : static_cast<unsigned>(strtoul(name.c_str() + 1, nullptr, 10));
-            if (cp > 0) AppendUtf8(out, cp);
+            // Beyond Unicode or a lone surrogate ("&#99999999;") would come out as broken UTF-8.
+            if (cp > 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp > 0xDFFF)) AppendUtf8(out, cp);
         } else {
             out += s.substr(i, semi - i + 1);
         }

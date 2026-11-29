@@ -40,7 +40,7 @@ bool fileCrc(const std::string& path, uint32_t& size, uint32_t& crc) {
   HalFile file = Storage.open(path.c_str(), O_RDONLY);
   if (!file) return false;
   const uint64_t fileSize = file.fileSize64();
-  if (fileSize == 0 || fileSize > SAVE_BUNDLE_MAX_FILE_BYTES) {
+  if (fileSize > SAVE_BUNDLE_MAX_FILE_BYTES) {
     file.close();
     return false;
   }
@@ -201,6 +201,10 @@ bool BundleSource::open() {
       LOG_ERR(LOG_TAG, "Failed to read %s", path.c_str());
       return false;
     }
+    // A slot cut to 0 bytes (power cut right after its truncating open) holds
+    // nothing any store can use (the other slot decides). The bundle has no
+    // empty entries, so leave it out rather than refuse the whole export.
+    if (entry.size == 0) continue;
     header_.entries[header_.entryCount++] = entry;
   }
   if (!encodeSaveBundleTable(header_, table_.data(), table_.size(), tableBytes_)) return false;

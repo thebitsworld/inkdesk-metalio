@@ -62,8 +62,22 @@ bool LoadFont(const std::string& path, FontFile* out, std::string* error) {
         *error = "không đọc được " + path;
         return false;
     }
-    const int offset = stbtt_GetFontOffsetForIndex(out->data.get(), 0);
-    if (offset < 0 || !stbtt_InitFont(&out->info, out->data.get(), offset)) {
+    // stb_truetype trusts the offsets in the file (it has no buffer size):
+    // a cut-off copy would make it read past the buffer. Check that the
+    // header and every table the directory lists are in the file.
+    uint8_t* d = out->data.get();
+    const size_t size = static_cast<size_t>(n);
+    const int offset = size >= 16 ? stbtt_GetFontOffsetForIndex(d, 0) : -1;
+    bool tables_ok = offset >= 0 && static_cast<size_t>(offset) <= size && size - offset >= 12;
+    if (tables_ok) {
+        const size_t count = ttUSHORT(d + offset + 4);
+        tables_ok = (size - offset - 12) / 16 >= count;
+        for (size_t i = 0; tables_ok && i < count; ++i) {
+            uint8_t* rec = d + offset + 12 + 16 * i;
+            tables_ok = static_cast<uint64_t>(ttULONG(rec + 8)) + ttULONG(rec + 12) <= size;
+        }
+    }
+    if (!tables_ok || !stbtt_InitFont(&out->info, d, offset)) {
         *error = "không phải phông TrueType/OpenType: " + path;
         return false;
     }

@@ -18,9 +18,11 @@
 #include "metalio_accel.h"
 #include "metalio_keys.h"
 #include "metalio_sd_internal.h"
+#include "metalio_touch.h"
 #include "s31_sleep.h"
 
 #include <cstdio>
+#include <mutex>
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -43,6 +45,9 @@ enum : unsigned { kSd = 1u << 0, kTps = 1u << 1, kBus = 1u << 2, kRails = 1u << 
 bool s_parked = false;
 bool s_sd_was_mounted = false;
 unsigned s_applied = 0;
+bool s_touch_paused = false; // inkdesk: vendor PauseStandbyBackgroundWork (touch sampling off while parked)
+
+esp_err_t ExitLocked();
 
 // The shared INT line (power key via TCA9555, accelerometer) must be idle high before arming EXT1.
 bool WaitIntLineHigh() {
@@ -79,13 +84,21 @@ void ReviveUsbSerial() {
 
 } // namespace
 
+std::mutex& MetalioPanelMutex(); // metalio_bsp.cc: held for every waveform
+
 extern "C" bool metalio_standby_active(void) {
     return s_parked;
 }
 
 extern "C" esp_err_t metalio_standby_enter(void) {
+    // inkdesk: never park the TPS and tear down the LCD bus under a running waveform.
+    std::lock_guard<std::mutex> panel_lock(MetalioPanelMutex());
     if (s_parked) return ESP_OK;
     if (metalio_usb_disk_active()) return ESP_ERR_INVALID_STATE;
+    // inkdesk: no touch polling on the shared I2C bus while parked, and no taps
+    // queued between slices to be replayed after wake (vendor pauses it too).
+    metalio_touch_set_feed_paused(true);
+    s_touch_paused = true;
     Frontlight::GetInstance().ForceAllLow();
     s_sd_was_mounted = metalio_sd_mounted();
     metalio_sd_park();
@@ -93,7 +106,7 @@ extern "C" esp_err_t metalio_standby_enter(void) {
     esp_err_t err = epd_board_metalio_eink4_plus_tps_enter_sleep();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "TPS sleep failed: %s", esp_err_to_name(err));
-        metalio_standby_exit();
+        ExitLocked();
         return err;
     }
     s_applied |= kTps;
@@ -166,6 +179,13 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
 }
 
 extern "C" esp_err_t metalio_standby_exit(void) {
+    std::lock_guard<std::mutex> panel_lock(MetalioPanelMutex());
+    return ExitLocked();
+}
+
+namespace {
+
+esp_err_t ExitLocked() {
     esp_err_t result = ESP_OK;
     if (s_applied & kRails) {
         // The panel needs P5; retry a few times before giving up.
@@ -198,6 +218,12 @@ extern "C" esp_err_t metalio_standby_exit(void) {
     s31_sleep::Checkpoint(s31_sleep::Phase::Restored, s_applied);
     s_applied = 0;
     s_parked = false;
+    if (s_touch_paused) {
+        s_touch_paused = false;
+        metalio_touch_set_feed_paused(false);
+    }
     ESP_LOGI(TAG, "exited");
     return result;
 }
+
+} // namespace

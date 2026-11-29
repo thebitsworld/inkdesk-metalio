@@ -759,7 +759,7 @@ ServiceStatus PokemonService::useVitamin(const uint32_t recordId, const uint8_t 
   PokemonRecord record{};
   if (readRecord(recordId, record) != ServiceStatus::Ok) return ServiceStatus::StorageError;
   IvEvEntry entry = ensureIvEv(recordId);
-  if (entry.recordId != recordId) return ServiceStatus::StorageError;
+  if (entry.recordId != recordId || !ivEvStore_.isLoaded()) return ServiceStatus::StorageError;
   if (entry.ev[statIndex] >= VITAMIN_EV_CAP) return ServiceStatus::NotApplicable;
 
   const ServiceStatus consumed = consumeBagItem(itemId);
@@ -1068,8 +1068,13 @@ ServiceStatus PokemonService::loadBattleEntry(const uint32_t recordId, BattleRec
     output = *existing;
     return ServiceStatus::Ok;
   }
+  // A store that could not be read only looks empty: synthesizing (and the
+  // upsert below, which reads the files again) would overwrite the saved
+  // HP/PP/status - or a customised moveset with the level default.
+  if (!battleStore_.isLoaded()) return ServiceStatus::StorageError;
 
   const BattleRecordEntry synthesized = synthesizeBattleEntry(record, ensureIvEv(recordId));
+  if (!movesetStore_.isLoaded()) return ServiceStatus::StorageError;
   if (!battleStore_.upsertEntry(synthesized)) {
     // A failed insert is not necessarily "store full": a transient SD write or
     // verify failure also lands here, and evicting then would destroy an
@@ -1171,6 +1176,13 @@ IvEvEntry PokemonService::ensureIvEv(const uint32_t recordId, const bool shiny) 
     rollShinyIvSet(random_, fresh.iv);
   } else {
     rollIvSet(random_, fresh.iv);
+  }
+  // The store could not be read: "no entry" is unknown, not true. Writing now
+  // (upsertEntry() reads the files again and may succeed) would replace the
+  // real IVs with this roll - keep it in memory only until a read succeeds.
+  if (!ivEvStore_.isLoaded()) {
+    cachePendingIvEvRoll(fresh);
+    return fresh;
   }
   if (!ivEvStore_.upsertEntry(fresh)) {
     LOG_ERR("PokemonService", "Failed to persist rolled IV/EV for record %u", recordId);
@@ -1469,7 +1481,8 @@ ServiceStatus PokemonService::awardBattleXp(const uint32_t recordId, const uint8
     for (size_t index = 0; index < STAT_COUNT; ++index) {
       ivEv.ev[index] = static_cast<uint8_t>(std::min<uint32_t>(255U, ivEv.ev[index] + yield[index]));
     }
-    if (!ivEvStore_.upsertEntry(ivEv)) {
+    // Not loaded: ivEv is a stand-in roll (see ensureIvEv()), not the saved entry - never write it over that.
+    if (!ivEvStore_.isLoaded() || !ivEvStore_.upsertEntry(ivEv)) {
       LOG_ERR("PokemonService", "Failed to persist EV gain for record %u", recordId);
     }
   }
@@ -1530,6 +1543,8 @@ ServiceStatus PokemonService::grantXp(PokemonRecord record, const uint32_t xpGai
 
 ServiceStatus PokemonService::reset() {
   readingSessionActive_ = false;
+  // inkdesk: after invalidateStores() the store refuses to write until it has read the card again.
+  prepareStore();
   if (!store_.reset()) {
     LOG_ERR("PokemonService", "Failed to reset Pokemon save");
     return ServiceStatus::StorageError;

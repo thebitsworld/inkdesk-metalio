@@ -53,7 +53,7 @@ bool exportSaveBundle(const char* path, uint32_t& bytes) {
   }
   source.close();
   ok = ok && out.sync();
-  out.close();
+  ok = out.close() && ok;
   if (ok) ok = (!Storage.exists(path) || Storage.remove(path)) && Storage.rename(tmp.c_str(), path);
   if (!ok) Storage.remove(tmp.c_str());
   return ok;
@@ -64,6 +64,8 @@ ImportResult importSaveBundle(const char* path) {
   // Copy the file to the game's staging place, where its own checks and installer take over.
   FsFile in = Storage.open(path, O_RDONLY);
   if (!in || !Storage.ensureDirectoryExists("/.inkdesk/pokemon")) return ImportResult::StorageError;
+  // No bundle is this big: refuse before copying (a wrong multi-GB file would fill the card and hang the UI).
+  if (in.fileSize64() > SAVE_BUNDLE_MAX_TOTAL_BYTES) return ImportResult::Corrupt;
   save_transfer::discardStagedBundle();
   FsFile out = Storage.open(save_transfer::STAGING_PATH, O_WRONLY | O_CREAT | O_TRUNC);
   bool ok = static_cast<bool>(out);
@@ -76,7 +78,7 @@ ImportResult importSaveBundle(const char* path) {
   }
   in.close();
   ok = ok && out.sync();
-  out.close();
+  ok = out.close() && ok;
   if (!ok) {
     save_transfer::discardStagedBundle();
     return ImportResult::StorageError;

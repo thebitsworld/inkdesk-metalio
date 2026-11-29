@@ -1,12 +1,53 @@
 // Host test of the StarDict reader: bash tools/host-render/test_dict.sh
 #include <cstdio>
 #include <string>
+#include <vector>
+
+#include <sys/stat.h>
 
 #include "dictionary.h"
 
 namespace {
 
 int failures = 0;
+
+// A plain StarDict dictionary (sametypesequence=m) at INKDESK_DICT_DIR/<name>/<name>
+// with headwords already in StarDict order.
+void WriteDict(const std::string& name, const std::vector<std::string>& words) {
+    const std::string dir = std::string(INKDESK_DICT_DIR) + "/" + name;
+    mkdir(dir.c_str(), 0755);
+    const std::string base = dir + "/" + name;
+    std::string idx, data;
+    for (const std::string& w : words) {
+        const std::string body = "meaning of " + w;
+        const uint32_t off = static_cast<uint32_t>(data.size()), size = static_cast<uint32_t>(body.size());
+        idx += w;
+        idx += '\0';
+        for (uint32_t v : {off, size}) {
+            for (int s = 24; s >= 0; s -= 8) idx += static_cast<char>(v >> s & 0xFF);
+        }
+        data += body;
+    }
+    FILE* f = fopen((base + ".ifo").c_str(), "wb");
+    fprintf(f, "StarDict's dict ifo file\nversion=2.4.2\nbookname=%s\nsametypesequence=m\n", name.c_str());
+    fclose(f);
+    f = fopen((base + ".idx").c_str(), "wb");
+    fwrite(idx.data(), 1, idx.size(), f);
+    fclose(f);
+    f = fopen((base + ".dict").c_str(), "wb");
+    fwrite(data.data(), 1, data.size(), f);
+    fclose(f);
+}
+
+std::vector<std::string> Numbered(const char* prefix, int count, size_t pad) {
+    std::vector<std::string> v;
+    for (int i = 0; i < count; ++i) {
+        char n[16];
+        snprintf(n, sizeof(n), "%03d", i);
+        v.push_back(prefix + std::string(n) + std::string(pad, 'x'));
+    }
+    return v;
+}
 
 void Check(Dictionary& dict, const char* word, const char* head, const char* contains) {
     Dictionary::Result r;
@@ -22,6 +63,15 @@ void Check(Dictionary& dict, const char* word, const char* head, const char* con
 } // namespace
 
 int main() {
+    // Long headwords (phrases): 64 index entries are far more than a few KB.
+    WriteDict("long_dict", Numbered("long-entry-", 200, 150));
+    // Two dictionaries in folders named "*_dict" whose .idx files are the
+    // same size: each needs its own saved samples.
+    WriteDict("p_dict", Numbered("pword", 300, 0));
+    WriteDict("q_dict", Numbered("qword", 300, 0));
+    const std::string long63 = "long-entry-063" + std::string(150, 'x');
+    const std::string long199 = "long-entry-199" + std::string(150, 'x');
+
     Dictionary dict;
     dict.Scan();
     if (!dict.Available()) {
@@ -44,6 +94,11 @@ int main() {
         Check(dict, "filler0250", "filler0250", "number 250");
         Check(dict, "filler0499", "filler0499", "number 499");
         Check(dict, "nonexistent", nullptr, "");
+        Check(dict, long63.c_str(), long63.c_str(), "meaning of long-entry-063");
+        Check(dict, long199.c_str(), long199.c_str(), "meaning of long-entry-199");
+        Check(dict, "pword010", "pword010", "meaning of pword010");
+        Check(dict, "qword010", "qword010", "meaning of qword010");
+        Check(dict, "qword299", "qword299", "meaning of qword299");
         Dictionary again;
         again.Scan();
         dict = std::move(again);

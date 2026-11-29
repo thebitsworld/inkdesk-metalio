@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <string>
 
+#include "net_util.h"
 #include "opds.h"
 
 static int failures = 0;
@@ -131,6 +132,17 @@ int main() {
         ExpectEq(cats[2].name, "bare.example.org", "bare url name");
     }
     Expect(ParseCatalogs(FormatCatalogs(cats)).size() == 3, "catalog round trip");
+
+    // Character references past Unicode or lone surrogates are dropped, not turned into broken UTF-8.
+    const std::string bad_refs = R"(<feed xmlns="http://www.w3.org/2005/Atom"><title>A&#99999999;B&#xD800;C&#x1F600;</title></feed>)";
+    Expect(ParseOpds(bad_refs, "https://x/", &feed), "bad refs feed");
+    ExpectEq(feed.title, "ABC\xF0\x9F\x98\x80", "bad character references");
+
+    // Redirect targets (http.cc resolves Location with ResolveUrl).
+    ExpectEq(ResolveUrl("https://h.org/opds/feed?x=1", "/get/1.epub"), "https://h.org/get/1.epub", "redirect host-relative");
+    ExpectEq(ResolveUrl("https://h.org/opds/feed?x=1", "https://cdn.net/1.epub"), "https://cdn.net/1.epub", "redirect absolute");
+    ExpectEq(ResolveUrl("https://h.org/opds/feed", "dl/1.epub"), "https://h.org/opds/dl/1.epub", "redirect relative");
+    ExpectEq(UrlOrigin("https://h.org:8443/a"), "https://h.org:8443", "origin with port");
 
     fprintf(stderr, failures ? "OPDS: %d failure(s)\n" : "OPDS OK\n", failures);
     return failures ? 1 : 0;

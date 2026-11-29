@@ -92,7 +92,7 @@ private:
                 if (cp >= 0xD800 && cp < 0xDC00 && end_ - p_ >= 6 && p_[0] == '\\' && p_[1] == 'u') {
                     p_ += 2;
                     uint32_t low = 0;
-                    if (!Hex4(&low)) return false;
+                    if (!Hex4(&low) || low < 0xDC00 || low > 0xDFFF) return false; // else a code point past Unicode
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
                 }
                 PutUtf8(*out, cp);

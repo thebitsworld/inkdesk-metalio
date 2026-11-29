@@ -26,6 +26,8 @@ class PokemonMovesetStore {
  public:
   // inkdesk: forget what was read; the next use reads the card again (it was out, or a PC changed it).
   void invalidate() { loaded_ = false; }
+  // inkdesk: false while the files could not be read (findEntry() then says "none" without knowing).
+  bool isLoaded() const { return loaded_; }
   // Reads whichever of the two files is newest. Called automatically by every
   // other method on first use (idempotent).
   void load() const;

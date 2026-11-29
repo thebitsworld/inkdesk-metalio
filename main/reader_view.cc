@@ -754,6 +754,8 @@ void ReaderView::ShowNote(size_t offset) {
     if (offset >= base && offset < base + text.size()) {
         PageStyle style = style_;
         style.first_line_indent = 0;
+        // The page's highlights are offsets into its window: only valid if this is the same one.
+        if (base != page_base_) body_.SetMarks({});
         body_.DrawPage(text, offset - base, box, style);
     }
     metalio_panel_refresh(METALIO_REFRESH_GRAY);
@@ -781,6 +783,7 @@ void ReaderView::ShowDefinition(const std::string& title, const std::string& tex
     style.justify = false;
     style.paragraph_gap = 6;
     const TextBox box = {page.x + 4, kDefTop + 96, page.w - 8, h - 96 - kDefButtonH - 24};
+    body_.SetMarks({}); // the page's highlights and selection are offsets into its window, not this text
     const size_t shown = body_.DrawPage(text, 0, box, style);
     if (shown < text.size()) ui_.DrawLine("…", page.x + page.w - 30, kDefBottom - kDefButtonH - 16);
     // Buttons: "Lưu từ" (or "Đã lưu") on the left, "Đóng" on the right.
@@ -873,6 +876,18 @@ void ReaderView::EndSelection(bool redraw) {
 
 void ReaderView::JumpTo(size_t offset) {
     selecting_ = false;
+    // A place from elsewhere (a bookmark saved for an older text, a synced
+    // percentage) may lie past the end or inside a character.
+    const size_t total = book_->Size();
+    if (offset >= total) {
+        offset = total > 0 ? ParagraphStart(total - 1) : 0;
+    } else {
+        size_t base = 0;
+        const std::string& w = book_->Window(offset, offset + 4, &base);
+        while (offset >= base && offset - base < w.size() && (static_cast<uint8_t>(w[offset - base]) & 0xC0) == 0x80) {
+            ++offset;
+        }
+    }
     starts_.assign(1, offset);
     index_ = 0;
     at_end_ = false;

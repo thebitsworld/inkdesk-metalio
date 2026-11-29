@@ -6,6 +6,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -141,6 +142,15 @@ bool SdFonts::File::Open(const std::string& file) {
         const uint32_t intervals = Read<uint32_t>(t + 4), glyphs = Read<uint32_t>(t + 8);
         const uint16_t kern_l = Read<uint16_t>(t + 17), kern_r = Read<uint16_t>(t + 19);
         const uint8_t kern_lc = t[21], kern_rc = t[22], ligs = t[23];
+        // The tables' sizes come from the file: check them before using them.
+        const uint64_t tables = 12ull * intervals + 16ull * glyphs + 3ull * kern_l + 3ull * kern_r +
+                                static_cast<uint64_t>(kern_lc) * kern_rc + 8ull * ligs;
+        if (tables > bytes) {
+            ESP_LOGW(TAG, "%s: style %d is damaged", file.c_str(), id);
+            heap_caps_free(block);
+            data[id] = nullptr;
+            continue;
+        }
         size_t at = 0;
         EpdFontData& fd = styles[id];
         fd = EpdFontData{};
@@ -167,9 +177,20 @@ bool SdFonts::File::Open(const std::string& file) {
         fd.ascender = Read<int16_t>(t + 13);
         fd.descender = Read<int16_t>(t + 15);
         fd.is2Bit = true;
-        // Every table and glyph bitmap must lie in the block.
-        bool ok = at <= bytes;
-        for (uint32_t g = 0; ok && g < glyphs; ++g) ok = at + fd.glyph[g].dataOffset + fd.glyph[g].dataLength <= bytes;
+        // Every table and glyph bitmap must lie in the block, every interval
+        // in the glyph table and every kerning class in the matrix.
+        bool ok = at <= bytes && fd.advanceY > 0;
+        for (uint32_t g = 0; ok && g < glyphs; ++g) {
+            const EpdGlyph& gl = fd.glyph[g];
+            ok = static_cast<uint64_t>(at) + gl.dataOffset + gl.dataLength <= bytes &&
+                 gl.dataLength >= (static_cast<uint32_t>(gl.width) * gl.height + 3) / 4;
+        }
+        for (uint32_t i = 0; ok && i < intervals; ++i) {
+            const EpdUnicodeInterval& iv = fd.intervals[i];
+            ok = iv.first <= iv.last && static_cast<uint64_t>(iv.offset) + (iv.last - iv.first) < glyphs;
+        }
+        for (uint16_t k = 0; ok && k < kern_l; ++k) ok = fd.kernLeftClasses[k].classId <= kern_lc;
+        for (uint16_t k = 0; ok && k < kern_r; ++k) ok = fd.kernRightClasses[k].classId <= kern_rc;
         if (!ok) {
             ESP_LOGW(TAG, "%s: style %d is damaged", file.c_str(), id);
             heap_caps_free(block);
@@ -212,9 +233,31 @@ std::string SdFonts::TtfSize(const std::string& family, int size) {
     const std::string path = dir + "/" + family + name;
     struct stat st = {};
     if (stat(path.c_str(), &st) == 0 && st.st_size > 0) return path;
+    // stb_truetype trusts the offsets inside a font: a damaged .ttf can crash the
+    // build, and the reading font is built at start, so it would crash every boot.
+    // A marker counts the builds that never finished; after two it is skipped
+    // (the built-in font is used) until the font file changes.
+    const std::string marker = path + ".building";
+    int attempts = 0;
+    if (FILE* m = fopen(marker.c_str(), "rb")) {
+        if (fscanf(m, "%d", &attempts) != 1) attempts = 1;
+        fclose(m);
+    }
+    if (attempts >= 2) {
+        ESP_LOGW(TAG, "%s %d: earlier builds did not finish (damaged font?), skipped", family.c_str(), size);
+        return {};
+    }
+    if (FILE* m = fopen(marker.c_str(), "wb")) {
+        fprintf(m, "%d", attempts + 1);
+        fflush(m);
+        fsync(fileno(m));
+        fclose(m);
+    }
     if (busy_) busy_("Đang dựng phông " + family + " cỡ " + std::to_string(size) + "…");
     std::string error;
-    if (!TtfToCpfont(it->second, size, path, &error)) {
+    const bool built = TtfToCpfont(it->second, size, path, &error);
+    remove(marker.c_str());
+    if (!built) {
         ESP_LOGW(TAG, "%s %d: %s", family.c_str(), size, error.c_str());
         return {};
     }

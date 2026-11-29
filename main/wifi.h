@@ -62,6 +62,7 @@ public:
 
 private:
     bool Start();
+    bool Join(const std::string& ssid, const std::string& pass); // Connect, the radio left on
     struct Saved {
         std::string ssid, pass;
     };
@@ -74,6 +75,7 @@ private:
     bool hotspot_ = false;
     volatile bool connected_ = false;
     volatile bool failed_ = false;
+    volatile bool keep_ = false; // joined by Connect: joined again when dropped
     std::string ip_;
     std::string error_;
     volatile int reason_ = 0; // last disconnect reason (wifi_err_reason_t)

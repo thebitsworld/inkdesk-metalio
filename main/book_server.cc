@@ -25,7 +25,8 @@ std::string g_protected; // full path of the open book
 std::string UrlDecode(const std::string& s) {
     std::string out;
     for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '%' && i + 2 < s.size()) {
+        if (s[i] == '%' && i + 2 < s.size() && isxdigit(static_cast<unsigned char>(s[i + 1])) &&
+            isxdigit(static_cast<unsigned char>(s[i + 2]))) {
             char hex[3] = {s[i + 1], s[i + 2], 0};
             out += static_cast<char>(strtol(hex, nullptr, 16));
             i += 2;
@@ -36,7 +37,9 @@ std::string UrlDecode(const std::string& s) {
     return out;
 }
 
-// A query value, decoded ("" if missing).
+// A query value, decoded ("" if missing). One with a NUL in it ("%00") is
+// refused: the checks see the whole string but the card only what is
+// before the NUL ("/%00" would pass as a folder and delete the card's root).
 std::string Query(httpd_req_t* req, const char* key) {
     const size_t len = httpd_req_get_url_query_len(req);
     if (len == 0 || len > 2048) return {};
@@ -45,7 +48,9 @@ std::string Query(httpd_req_t* req, const char* key) {
     std::string v(len + 1, '\0');
     if (httpd_query_key_value(q.c_str(), key, v.data(), v.size()) != ESP_OK) return {};
     v.resize(strlen(v.c_str()));
-    return UrlDecode(v);
+    std::string decoded = UrlDecode(v);
+    if (decoded.find('\0') != std::string::npos) return {};
+    return decoded;
 }
 
 std::string JsonEscape(const std::string& s) {
@@ -60,9 +65,17 @@ std::string JsonEscape(const std::string& s) {
 
 esp_err_t Fail(httpd_req_t* req, httpd_err_code_t code, const char* why) { return httpd_resp_send_err(req, code, why); }
 
+// The card's names ignore case ("Books/A.epub" is "books/a.epub"): compared lower-cased.
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
 bool IsProtected(const std::string& abs) {
     std::lock_guard<std::mutex> lock(g_mu);
-    return !g_protected.empty() && (abs == g_protected || g_protected.compare(0, abs.size() + 1, abs + "/") == 0);
+    if (g_protected.empty()) return false;
+    const std::string a = Lower(abs), p = Lower(g_protected);
+    return a == p || p.compare(0, a.size() + 1, a + "/") == 0;
 }
 
 const char kPage[] = R"HTML(<!doctype html><html lang="vi"><head><meta charset="utf-8">
@@ -142,13 +155,15 @@ esp_err_t PutUpload(httpd_req_t* req) {
     static char buf[16 * 1024];
     size_t left = req->content_len, total = 0;
     bool ok = true;
+    int timeouts = 0; // in a row: a phone gone mid-upload never closes the socket, and the server would wait forever
     while (left > 0) {
         const int got = httpd_req_recv(req, buf, std::min(left, sizeof(buf)));
-        if (got == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (got == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) continue;
         if (got <= 0 || fwrite(buf, 1, got, f) != static_cast<size_t>(got)) {
             ok = false;
             break;
         }
+        timeouts = 0;
         left -= got;
         total += got;
     }
@@ -158,7 +173,10 @@ esp_err_t PutUpload(httpd_req_t* req) {
         return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "write");
     }
     remove(path.c_str());
-    rename(tmp.c_str(), path.c_str());
+    if (rename(tmp.c_str(), path.c_str()) != 0) { // e.g. a folder of that name
+        remove(tmp.c_str());
+        return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Không lưu được tệp (trùng tên thư mục?)");
+    }
     {
         std::lock_guard<std::mutex> lock(g_mu);
         g_received.push_back(fileops::ToCardPath(path));

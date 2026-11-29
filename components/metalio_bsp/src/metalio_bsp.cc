@@ -131,6 +131,9 @@ EpdDrawMode ModeFor(metalio_refresh_t kind) {
 esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
     if (!s_status.epd) return ESP_ERR_INVALID_STATE;
     std::lock_guard<std::mutex> panel_lock(s_panel_mutex);
+    // inkdesk: standby parks the panel under this lock; a refresh from another
+    // task (battery notice) would power the TPS and re-init the bus mid-park.
+    if (metalio_standby_active()) return ESP_ERR_INVALID_STATE;
     EpdiyHighlevelState* hl = MetalioEpd_Hl();
     const EpdDrawMode mode = ModeFor(kind);
 
@@ -188,6 +191,11 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
 }
 
 } // namespace
+
+// inkdesk: metalio_standby.cc parks and restores the panel under the same lock.
+std::mutex& MetalioPanelMutex() {
+    return s_panel_mutex;
+}
 
 extern "C" esp_err_t metalio_bsp_init(void) {
     // Vendor startup order: record the previous sleep trace, then set the

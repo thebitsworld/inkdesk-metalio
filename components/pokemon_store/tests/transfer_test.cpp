@@ -30,6 +30,13 @@ int main(int argc, char** argv) {
   PokemonSnapshot before{};
   CHECK(g.loadSnapshot(before) == ServiceStatus::Ok);
 
+  // A slot cut to 0 bytes by a power cut (here the Hall of Fame's, written once
+  // in a game) holds nothing: it must not make the whole export fail.
+  {
+    FILE* f = std::fopen((root + "/.inkdesk/pokemon/pokemon-hof-a.bin").c_str(), "wb");
+    CHECK(f);
+    std::fclose(f);
+  }
   CHECK(exportSaveBundle("/pokemon-save.bin", bytes));
   std::printf("exported %u bytes\n", (unsigned)bytes);
   CHECK(bytes > 400);

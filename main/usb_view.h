@@ -15,8 +15,8 @@ public:
     bool Start();
     /** Redraw when the PC connection state changes; call from the main loop. */
     void Poll();
-    /** Take the card back. */
-    void Stop();
+    /** Take the card back; false if it is still exported to the PC (try again). */
+    bool Stop();
 
     bool HitDone(int x, int y) const;
 

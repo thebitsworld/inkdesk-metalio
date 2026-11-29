@@ -603,7 +603,7 @@ public:
 
     // Out of the Wi-Fi screen: back to where it was opened (sending books: Khám phá).
     void LeaveWifi() {
-        Wifi::Get().Stop();
+        StopWifi();
         UpdateStatusLine();
         net_after_ = nullptr;
         if (net_cancel_) { // back to the task's screen, the task given up
@@ -730,6 +730,11 @@ public:
     }
 
     void StopTransfer() {
+        EndTransfer();
+        ShowLibrary();
+    }
+
+    void EndTransfer() {
         server_.Stop();
         Wifi::Get().Stop();
         UpdateStatusLine();
@@ -737,7 +742,6 @@ public:
         library_.Scan(sd_ok_);
         SdFonts::Get().Scan();
         dict_.Scan();
-        ShowLibrary();
     }
 
     // While books arrive: keep awake, show each one.
@@ -983,13 +987,14 @@ public:
         if (r == KoSync::Result::Ok && remote.progress != KoXPointer(book_, here)) {
             bool exact = false;
             sync_remote_ = KoOffsetOf(book_, remote.progress, remote.percentage, &exact);
+            sync_exact_ = exact;
             ESP_LOGI(TAG, "sync: server %s (%.4f) -> %u%s, here %u", remote.progress.c_str(), remote.percentage,
                      static_cast<unsigned>(sync_remote_), exact ? "" : " (approximate)", static_cast<unsigned>(here));
             if (ks.Smart()) { // the place further in the book wins
                 if (sync_remote_ > here) {
                     Wifi::Get().Stop();
                     mode_ = Mode::Reader;
-                    reader_.JumpTo(sync_remote_);
+                    JumpToRemote();
                     DrawBanner(("Đến chỗ của " + (remote.device.empty() ? std::string("máy kia") : remote.device) +
                                 " (" + Percent(remote.percentage) + ").")
                                    .c_str());
@@ -1034,8 +1039,12 @@ public:
     // book, standby). Wi-Fi is joined for it and stopped after.
     void PushQuietly() {
         if (!AutoSyncOn()) return;
+        WaitDeskFetch(); // a Desk fetch started before the book may still be using Wi-Fi
         Wifi& w = Wifi::Get();
-        if (!w.Connected() && !w.ConnectSaved()) return;
+        if (!w.Connected() && !w.ConnectSaved()) {
+            w.Stop(); // a failed join leaves the radio on
+            return;
+        }
         UpdateDocId();
         const KoSync::Result r = KoSync::Get().Push(ko_doc_id_, KoXPointer(book_, reader_.Position()), HerePercent());
         ESP_LOGI(TAG, "auto sync on leaving: %s", KoSync::Describe(r));
@@ -1047,6 +1056,13 @@ public:
         const KoSync::Result r = KoSync::Get().Push(ko_doc_id_, KoXPointer(book_, reader_.Position()), HerePercent());
         LeaveSync(r == KoSync::Result::Ok ? ("Đã gửi vị trí " + Percent(HerePercent()) + " lên máy chủ.").c_str()
                                           : KoSync::Describe(r));
+    }
+
+    // The server's place: exact (an xpointer) as is, from a percentage at its
+    // paragraph's start (not mid-word).
+    void JumpToRemote() {
+        if (sync_exact_) reader_.JumpTo(sync_remote_);
+        else reader_.JumpToParagraphOf(sync_remote_);
     }
 
     // Back to the page (Wi-Fi off), with a message in a band if any.
@@ -1066,7 +1082,7 @@ public:
         case 0: // the server's place
             Wifi::Get().Stop();
             mode_ = Mode::Reader;
-            reader_.JumpTo(sync_remote_);
+            JumpToRemote();
             break;
         case 1:
             PushHere();
@@ -1195,11 +1211,11 @@ public:
     void LeaveNetScreen() {
         switch (net_from_) {
         case NetFrom::Settings:
-            Wifi::Get().Stop();
+            StopWifi();
             ShowSettings();
             break;
         case NetFrom::Explore:
-            Wifi::Get().Stop();
+            StopWifi();
             ShowExplore();
             break;
         case NetFrom::Wifi:
@@ -1524,7 +1540,11 @@ public:
         if (FILE* f = fopen(path.c_str(), "ab")) {
             if (fresh) fprintf(f, "# Từ vựng\n\n");
             std::string gist = looked_up_.text.substr(0, looked_up_.text.find('\n'));
-            if (gist.size() > 200) gist = gist.substr(0, 200) + "…";
+            if (gist.size() > 200) {
+                size_t cut = 200;
+                while (cut > 0 && (static_cast<unsigned char>(gist[cut]) & 0xC0) == 0x80) --cut; // not inside a letter
+                gist = gist.substr(0, cut) + "…";
+            }
             fprintf(f, "- **%s**: %s _(%s)_\n", looked_up_.headword.c_str(), gist.c_str(), book_.Title().c_str());
             fclose(f);
             ESP_LOGI(TAG, "word \"%s\" saved to %s", looked_up_.headword.c_str(), path.c_str());
@@ -1654,11 +1674,44 @@ public:
         // Elsewhere (the owner's layout): left back one level, held Hôm nay;
         // middle to the left (previous page), right to the right.
         if (key == 0) {
-            if (long_press) GoTab(ui::Tab::kToday);
+            if (long_press) HoldHome();
             else BackOneLevel();
         } else {
             OnKey(key == 1 ? kVolUp : kVolDown);
         }
+    }
+
+    // The left touch key held: Hôm nay from any screen, left the way its own back
+    // would leave it (no book server, Wi-Fi or task waiting for a network kept behind).
+    void HoldHome() {
+        if (mode_ == Mode::Quick) mode_ = quick_under_;
+        switch (mode_) {
+        case Mode::Reader:
+        case Mode::Toc:
+        case Mode::Highlights:
+            LeaveReader(ui::Tab::kToday);
+            return;
+        case Mode::SyncChoice: // nothing pushed: the choice was not made
+            Wifi::Get().Stop();
+            LeaveBook();
+            break;
+        case Mode::Transfer:
+            EndTransfer();
+            break;
+        case Mode::Wifi:
+            net_after_ = nullptr;
+            net_cancel_ = nullptr;
+            StopWifi();
+            break;
+        case Mode::Kosync:
+        case Mode::Opds:
+        case Mode::OpdsBook:
+            StopWifi();
+            break;
+        default:
+            break;
+        }
+        GoTab(ui::Tab::kToday);
     }
 
     // One level up from where we are; the tabs go to Hôm nay.
@@ -1850,9 +1903,10 @@ public:
     // Reading time: activity while a book is on screen counts (ReadingStats);
     // leaving the book pauses and saves.
     void TrackReading() {
-        // The keyboard counts when it is a note on the book, not when it names a Pokémon.
+        // The keyboard counts when it is a note or a search on the book, not when it names a
+        // Pokémon or types a setting or a Wi-Fi password.
         const bool reading = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights ||
-                             (mode_ == Mode::NoteEdit && typing_ != Typing::PokemonText);
+                             (mode_ == Mode::NoteEdit && typing_ == Typing::None && wifi_password_for_.empty());
         // The Pokémon leader earns time only while pages really turn (pokemon_reading.h).
         if (sd_ok_) {
             pokemon_reading_.Poll(reading, reader_.TurnCount(), reader_.ProgressPercent(),
@@ -1931,12 +1985,27 @@ private:
     }
 
     void StartUsb() {
+        // Nothing may write to the card once the PC has it (also opened from the quick
+        // panel over a book, sending books or Desk): the reading time and the game's
+        // credit saved now, Desk's fetch finished, the book server and Wi-Fi stopped.
+        stats_.Pause();
+        if (sd_ok_) pokemon_reading_.Suspend(static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        was_reading_ = false;
+        WaitDeskFetch();
+        server_.Stop();
+        Wifi::Get().Stop();
+        net_after_ = nullptr;
+        net_cancel_ = nullptr;
+        UpdateStatusLine();
         mode_ = Mode::Usb;
         if (!usb_.Start()) ESP_LOGW(TAG, "USB drive not started");
     }
 
     void StopUsb() {
-        usb_.Stop();
+        if (!usb_.Stop()) { // the PC still has the card: stay here, nothing may touch it yet
+            DrawBanner("Máy tính vẫn đang dùng thẻ. Hãy tháo ổ đĩa (Eject) rồi chạm Xong lần nữa.");
+            return;
+        }
         sd_ok_ = metalio_sd_mounted();
         if (sd_ok_) pokemon::initPokemonStorage(METALIO_SD_MOUNT); // the PC may have changed the game's saves
         library_.Scan(sd_ok_); // the PC may have added or removed books
@@ -2048,6 +2117,9 @@ private:
         case Mode::Files:
             files_.Show();
             break;
+        case Mode::SyncChoice: // under the quick panel; the choice is not kept: the page, Wi-Fi off
+            LeaveSync();
+            break;
         default:
             ShowLibrary();
             break;
@@ -2070,13 +2142,17 @@ private:
         stats_.Pause(); // the time until now is saved; standby does not count
         WaitDeskFetch(); // its Wi-Fi goes off below
         server_.Stop(); // no radio in standby
-        if (mode_ == Mode::Reader) PushQuietly(); // automatic sync: the place before sleeping
+        // The screen under the quick panel first: it is the one the checks below are about.
+        if (mode_ == Mode::Quick) mode_ = quick_under_;
+        if (mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights) {
+            PushQuietly(); // automatic sync: the place before sleeping
+        }
         Wifi::Get().Stop();
+        UpdateStatusLine();
         if (mode_ == Mode::Transfer || mode_ == Mode::Wifi) mode_ = Mode::Library; // woken: the library, Wi-Fi off
         net_after_ = nullptr;
         net_cancel_ = nullptr;
         if (mode_ == Mode::SyncChoice) mode_ = Mode::Reader;
-        if (mode_ == Mode::Quick) mode_ = quick_under_;
         if (mode_ == Mode::LibHold) mode_ = Mode::Library;
         if (sd_ok_) pokemon_reading_.Suspend(static_cast<uint32_t>(esp_timer_get_time() / 1000)); // save the credited minutes
         was_reading_ = false;
@@ -2140,8 +2216,10 @@ private:
                 ShowPoweredOff();
                 metalio_bsp_power_off_pulse();
                 vTaskDelay(pdMS_TO_TICKS(3000));
-                // Still running (for example on USB power): keep resting.
-                DrawBanner(kResting);
+                // Still running (for example on USB power): keep resting. Desk's face
+                // whole again, as its minute ticks below redraw only the clock.
+                if (desk_face) desk_.Show(DeskData(), desk_.Rotation());
+                else DrawBanner(kResting);
                 if (metalio_standby_enter() != ESP_OK) break;
             }
         }
@@ -2190,8 +2268,15 @@ private:
         tab_ = ui::Tab::kLibrary;
         if (!sd_ok_) {
             sd_ok_ = MountSd(); // the card may have been inserted since boot
+            if (sd_ok_) { // what Start reads from the card (else the stats saved next would replace its history)
+                stats_.Load();
+                dict_.Scan();
+                SdFonts::Get().Scan();
+                reader_.SetLayout(Settings::Get().Layout());
+            }
             library_.Scan(sd_ok_);
         }
+        RescanAfterFiles();
         UpdateStatusLine();
         library_.RefreshProgress();
         library_.SetLastBook(LoadLastBookPath(), LoadLastChapter());
@@ -2250,9 +2335,20 @@ private:
         if (!book_.Path().empty()) SaveLastChapter(ChapterAt(reader_.Position()));
     }
 
+    // The file manager may have deleted, renamed or moved books, fonts or
+    // dictionaries: the library (and Hôm nay's book, looked up in it) read again.
+    void RescanAfterFiles() {
+        if (!files_visited_) return;
+        files_visited_ = false;
+        library_.Scan(sd_ok_);
+        SdFonts::Get().Scan();
+        dict_.Scan();
+    }
+
     void ShowToday() {
         mode_ = Mode::Today;
         tab_ = ui::Tab::kToday;
+        RescanAfterFiles();
         UpdateStatusLine();
         HomeView::Data d;
         d.book_path = LoadLastBookPath();
@@ -2560,6 +2656,14 @@ private:
         if (DeskService::Get().TakeResult(&r)) NoteDeskResult(r); // Wi-Fi stays: the caller wants it
     }
 
+    // Wi-Fi off from a screen a Desk fetch may still be running under (it
+    // started on Desk and goes on after leaving it): Wifi is not thread-safe,
+    // so the fetch ends first.
+    void StopWifi() {
+        WaitDeskFetch();
+        Wifi::Get().Stop();
+    }
+
     // Every pass of the main loop: the Pomodoro, and Desk's minute.
     void PollDesk() {
         desk::Pomodoro& pomodoro = DeskService::Get().Pomodoro();
@@ -2753,6 +2857,7 @@ private:
     // ---- The file manager ----
     void ShowFiles() {
         mode_ = Mode::Files;
+        files_visited_ = true;
         files_.SetProtected(book_.Path());
         files_.Open("/");
     }
@@ -2899,6 +3004,7 @@ private:
     int64_t desk_failed_at_ = 0;    // of the last failed fetch (tried again after 5 minutes)
     std::string desk_note_;         // a line on Desk (an error)
     bool sd_ok_ = false;
+    bool files_visited_ = false; // the file manager was opened: the library is read again before it is shown
     TxtBook book_;
     Highlights highlights_;
     LibraryView library_;
@@ -2968,6 +3074,7 @@ private:
     NetFrom net_from_ = NetFrom::Settings; // where KOSync/OPDS go back to
     std::string ko_doc_path_, ko_doc_id_; // the document id of the open book, computed once
     size_t sync_remote_ = 0;              // the server's place in the book (SyncChoice)
+    bool sync_exact_ = true;              // false: sync_remote_ is from a percentage, any byte (go to its paragraph)
     // OPDS.
     TocView opds_list_;
     std::vector<OpdsCatalog> catalogs_;

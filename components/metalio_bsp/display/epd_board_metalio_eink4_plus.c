@@ -672,15 +672,19 @@ static bool probe_and_init_ioexp(i2c_port_t port) {
         pca9555_set_addr(addr);
         ESP_LOGI(TAG, "TCA/PCA9555 ACK at 0x%02X", addr);
 
-        /* Port0：VCOM/PWRUP/WAKEUP/Motor/PA/P05 输出，其余输入（含 PWR_GOOD） */
-        if (pca9555_set_config(port, CFG_P0_INPUT_MASK, CFG_PORT_CTRL) != ESP_OK) {
-            ESP_LOGW(TAG, "set_config port0 fail at 0x%02X", addr);
-            continue;
-        }
         output_lock();
         s_outputs[CFG_PORT_CTRL].desired = CFG_PIN_CAM_SCR;
         s_outputs[CFG_PORT_CTRL].valid = false;
         if (output_write_locked(CFG_PORT_CTRL) != ESP_OK) {
+            output_unlock();
+            continue;
+        }
+        /* Port0：VCOM/PWRUP/WAKEUP/Motor/PA/P05 输出，其余输入（含 PWR_GOOD）
+         * inkdesk: latch the outputs before switching the direction; the TCA9555
+         * output register powers up as 0xFF, so the old order drove PWRUP/WAKEUP/
+         * VCOM_CTRL (and the motor) high until the next write. */
+        if (pca9555_set_config(port, CFG_P0_INPUT_MASK, CFG_PORT_CTRL) != ESP_OK) {
+            ESP_LOGW(TAG, "set_config port0 fail at 0x%02X", addr);
             output_unlock();
             continue;
         }
@@ -734,7 +738,11 @@ static void epd_board_init(uint32_t epd_row_width) {
     if (s_ioexp_irq_sem == NULL) {
         s_ioexp_irq_sem = xSemaphoreCreateBinary();
     }
-    esp_err_t isr = gpio_install_isr_service(ESP_INTR_FLAG_EDGE);
+    /* inkdesk: level CPU interrupt. The GPIO interrupt line stays high while any
+     * pin status is pending; as an edge interrupt (CLIC on the S31) a pin event
+     * arriving while the service runs leaves the line high with no new edge, and
+     * every GPIO interrupt (TCA INT, touch, BOOT) is lost from then on. */
+    esp_err_t isr = gpio_install_isr_service(0);
     if (isr != ESP_OK && isr != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "gpio_install_isr_service: %s", esp_err_to_name(isr));
     } else {

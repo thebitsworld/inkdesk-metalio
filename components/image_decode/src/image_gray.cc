@@ -272,6 +272,12 @@ bool DecodeGray(const uint8_t* data, size_t size, int max_w, int max_h, GrayImag
     case ImageKind::Jpeg:
         return DecodeJpeg(data, size, max_w, max_h, out, error);
     case ImageKind::Png:
+        // The IHDR size (pngle takes the same, the first chunk) sizes pngle's
+        // row buffer and the scaler's tables: keep it to JPEG's 16-bit range.
+        if (w <= 0 || h <= 0 || w > 65535 || h > 65535) {
+            *error = "PNG size out of range";
+            return false;
+        }
         return DecodePng(data, size, max_w, max_h, out, error);
     default:
         *error = "not a JPEG or PNG";
