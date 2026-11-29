@@ -56,6 +56,7 @@
 #include "reader_view.h"
 #include "settings.h"
 #include "settings_view.h"
+#include "sleep_image.h"
 #include "toc_view.h"
 #include "txt_book.h"
 #include "usb_view.h"
@@ -460,6 +461,9 @@ public:
                 break;
             case SettingsView::Event::kDeskOpen:
                 ShowDesk();
+                break;
+            case SettingsView::Event::kOffPreview:
+                PreviewOffScreen();
                 break;
             case SettingsView::Event::kDeskCity:
                 StartTyping(Typing::DeskCity, "Vị trí thời tiết", "Tên thành phố, ví dụ Hà Nội (để trống: đoán theo mạng)",
@@ -2389,6 +2393,21 @@ public:
         was_reading_ = false;
     }
 
+    // The power key held 3 s: the off screen, then the power-off pulse.
+    void PowerOff() {
+        ESP_LOGW(TAG, "power long press: the off screen, then the power-off pulse");
+        if (mode_ == Mode::Quick) mode_ = quick_under_; // the screen to come back to
+        BeforePowerOff();
+        ShowPoweredOff();
+        metalio_bsp_power_off_pulse();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        // Still running (on USB power): back to the screen.
+        ESP_LOGW(TAG, "still running after the power-off pulse");
+        MetalioKeys_TakePowerClick();
+        RedrawCurrent();
+        NoteActivity();
+    }
+
     void MaybeStandby() {
         if (mode_ == Mode::Apps && apps_app_.KeepAwake()) { // a running timer, a game on two readers
             NoteActivity();
@@ -2721,7 +2740,9 @@ private:
             // Desk while resting: the main page, a new minute after each slice.
             desk_.SetPage(DeskView::Page::kMain);
             desk_.Show(DeskData(), DeskRotation());
-        } else if (in_book && Settings::Get().Index(Setting::kSleepScreen) == 0) {
+        } else if (Settings::Get().SleepScreenMode() == SleepScreen::kOffLike) {
+            ShowOffScreen(false); // as when powered off, saying it rests
+        } else if (in_book && Settings::Get().SleepScreenMode() == SleepScreen::kCover) {
             reader_.ShowSleepScreen(SleepExtraLine());
         } else {
             DrawBanner(kResting);
@@ -2783,6 +2804,7 @@ private:
                 // Still running (for example on USB power): keep resting. Desk's face
                 // whole again, as its minute ticks below redraw only the clock.
                 if (desk_face) desk_.Show(DeskData(), desk_.Rotation());
+                else if (Settings::Get().SleepScreenMode() == SleepScreen::kOffLike) ShowOffScreen(false);
                 else DrawBanner(kResting);
                 if (metalio_standby_enter() != ESP_OK) break;
             }
@@ -2799,15 +2821,167 @@ private:
         NoteActivity();
     }
 
-    // The screen left when the device powers itself off: the whole panel
-    // cleared first, so nothing of the resting screen stays as a ghost
-    // (Tenor Reader 1.0.9).
-    void ShowPoweredOff() {
+    // The screen left when the device powers off (by itself after a long
+    // rest, or the power key held): what "Khi tắt máy hiện" chose, so the
+    // panel shows the device is off rather than the last screen. The whole
+    // panel is cleared and flashed first, so nothing of the screen before
+    // stays as a ghost (Tenor Reader 1.0.9).
+    void ShowPoweredOff() { ShowOffScreen(true); }
+
+    // That screen; `off` false says the device rests (standby set to "Như khi tắt").
+    void ShowOffScreen(bool off) {
+        const int rotation = metalio_panel_rotation();
         metalio_panel_set_rotation(0);
+        DrawOffScreen(off);
+        metalio_panel_refresh(off ? METALIO_REFRESH_CLEAN : METALIO_REFRESH_FULL);
+        metalio_panel_set_rotation(rotation);
+    }
+
+    // Settings › "Xem thử màn hình tắt": the off screen until a touch or a key (at most a minute).
+    void PreviewOffScreen() {
+        ShowPoweredOff();
+        metalio_touch_point_t p;
+        while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10)); // the tap that asked
+        const int64_t until = esp_timer_get_time() + 60LL * 1000 * 1000;
+        while (esp_timer_get_time() < until) {
+            if (metalio_touch_read(&p)) {
+                while (metalio_touch_read(&p)) vTaskDelay(pdMS_TO_TICKS(10));
+                break;
+            }
+            if (MetalioKeys_IsDown(kBoot) || MetalioKeys_IsDown(kVolUp) || MetalioKeys_IsDown(kVolDown)) {
+                while (MetalioKeys_IsDown(kBoot) || MetalioKeys_IsDown(kVolUp) || MetalioKeys_IsDown(kVolDown)) {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+                break;
+            }
+            if (MetalioKeys_TakePowerClick()) break;
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        metalio_touch_read(&p); // a replayed release
+        MetalioKeys_TakeEdge();
+        NoteActivity();
+        settings_.Show();
+    }
+
+    // The off (or resting) screen in the framebuffer at rotation 0, no refresh.
+    void DrawOffScreen(bool off) {
+        const Settings& cfg = Settings::Get();
+        const char* title = off ? "Máy đã tắt" : "Đang nghỉ";
+        const char* hint = off ? "Giữ nút nguồn để bật lại" : "Bấm nút nguồn để tiếp tục";
+        const int cx = ui::kW / 2, cy = ui::kH / 2;
         metalio_panel_clear();
-        ui::TextCenter(UiSize::kTitle, "Máy đã tắt", ui::kW / 2, ui::kH / 2 - 10);
-        ui::TextCenter(UiSize::kSmall, "Giữ nút nguồn để bật lại", ui::kW / 2, ui::kH / 2 + 50, ui::kInk2);
-        metalio_panel_refresh(METALIO_REFRESH_CLEAN);
+        switch (cfg.OffScreenMode()) {
+        case OffScreen::kImage:
+        case OffScreen::kRandom: {
+            const std::string name =
+                sd_ok_ ? sleep_image::Pick(cfg.OffScreenMode() == OffScreen::kRandom, cfg.SleepImage()) : std::string();
+            if (!name.empty() && sleep_image::Draw(name, 0, 0, ui::kW, ui::kH)) return;
+            metalio_panel_clear(); // no picture: the words, and why
+            ui::TextCenter(UiSize::kCaption, "Không có ảnh trong thư mục " + cfg.SleepDir(), cx, ui::kH - 60, ui::kInk2);
+            break;
+        }
+        case OffScreen::kCover:
+            if (DrawOffCover(off)) return;
+            metalio_panel_clear();
+            break;
+        case OffScreen::kStats:
+            DrawOffStats(title, hint);
+            return;
+        case OffScreen::kDark:
+            metalio_panel_fill_rect(0, 0, ui::kW, ui::kH, ui::kBlack);
+            ui::DrawIcon(ui::Icon::kMoon, cx - 48, cy - 200, 96, ui::kWhite, ui::kBlack);
+            ui::TextCenter(UiSize::kTitle, title, cx, cy - 10, ui::kWhite, ui::kBlack);
+            ui::TextCenter(UiSize::kSmall, hint, cx, cy + 50, ui::kTrack, ui::kBlack);
+            return;
+        case OffScreen::kBlank:
+            return;
+        case OffScreen::kText:
+            break;
+        }
+        ui::DrawIcon(ui::Icon::kMoon, cx - 48, cy - 200, 96, ui::kBlack);
+        ui::TextCenter(UiSize::kTitle, title, cx, cy - 10);
+        ui::TextCenter(UiSize::kSmall, hint, cx, cy + 50, ui::kInk2);
+    }
+
+    // The book being read: the reader's sleep screen in a book, else the
+    // last book's EPUB cover. False when there is none.
+    bool DrawOffCover(bool off) {
+        const char* line = off ? "Máy đã tắt · giữ nút nguồn để bật lại" : "Đang nghỉ · bấm nút nguồn để tiếp tục";
+        const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
+        if (in_book && reader_.HasBook()) {
+            reader_.ShowSleepScreen(SleepExtraLine(), line, false);
+            return true;
+        }
+        if (!sd_ok_) return false;
+        const std::string path = LoadLastBookPath();
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".epub") != 0) return false;
+        constexpr int kAreaX = 72, kAreaY = 72, kAreaW = ui::kW - 2 * kAreaX, kAreaH = 900;
+        const Thumbnail cover = Thumbnail::FromEpub(path, kAreaW, kAreaH);
+        if (cover.w <= 0) return false;
+        const int x = kAreaX + (kAreaW - cover.w) / 2, y = kAreaY + (kAreaH - cover.h) / 2;
+        cover.Draw(x, y);
+        ui::Frame({x - 12, y - 12, cover.w + 24, cover.h + 24}, 2, ui::kBlack);
+        const std::string extra = SleepExtraLine();
+        if (!extra.empty()) ui::TextCenter(UiSize::kBody, extra, ui::kW / 2, kAreaY + kAreaH + 80);
+        ui::TextCenter(UiSize::kSmall, line, ui::kW / 2, ui::kH - 50, ui::kInk2);
+        return true;
+    }
+
+    // Reading stats: today against the goal, the streak, this month, the last 7 days.
+    void DrawOffStats(const char* title, const char* hint) {
+        const int cx = ui::kW / 2;
+        constexpr int kPadX = 56;
+        ui::DrawIcon(ui::Icon::kMoon, cx - 36, 70, 72, ui::kBlack);
+        ui::TextCenter(UiSize::kTitle, title, cx, 200);
+        const ReadingStats::Day today = stats_.Today();
+        if (today.date == 0) {
+            ui::TextCenter(UiSize::kBody, "Đặt ngày giờ để có thống kê đọc", cx, ui::kH / 2, ui::kInk2);
+        } else {
+            ui::TextCenter(UiSize::kCaption, "HÔM NAY ĐỌC", cx, 290, ui::kInk2);
+            ui::TextCenter(UiSize::kHuge, ReadingStats::Minutes(today.seconds), cx, 370);
+            const int goal = Settings::Get().DailyGoalSeconds();
+            if (goal > 0) {
+                const int pct = std::min(100, static_cast<int>(static_cast<int64_t>(today.seconds) * 100 / goal));
+                const int bw = ui::kW - 2 * kPadX;
+                ui::Frame({kPadX, 400, bw, 20}, 2, ui::kBlack);
+                metalio_panel_fill_rect(kPadX, 400, bw * pct / 100, 20, ui::kBlack);
+                ui::TextCenter(UiSize::kSmall, "Mục tiêu " + ReadingStats::Minutes(static_cast<uint32_t>(goal)) + " · " +
+                                                   std::to_string(pct) + "%",
+                               cx, 460, ui::kInk2);
+            }
+            // Streak and month side by side.
+            const int streak = stats_.Streak(60);
+            ui::TextCenter(UiSize::kCaption, "CHUỖI NGÀY", ui::kW / 4, 540, ui::kInk2);
+            ui::TextCenter(UiSize::kLargeBold, std::to_string(streak) + " ngày", ui::kW / 4, 590);
+            ui::TextCenter(UiSize::kCaption, "THÁNG NÀY", ui::kW * 3 / 4, 540, ui::kInk2);
+            ui::TextCenter(UiSize::kLargeBold, ReadingStats::Minutes(stats_.MonthSeconds()), ui::kW * 3 / 4, 590);
+            // The last 7 days, today at the right.
+            constexpr int kChartTop = 660, kChartH = 220;
+            const int slot = (ui::kW - 2 * kPadX) / 7;
+            uint32_t most = 60;
+            for (int d = 0; d < 7; ++d) most = std::max(most, stats_.DayBefore(d).seconds);
+            for (int d = 0; d < 7; ++d) {
+                const ReadingStats::Day day = stats_.DayBefore(6 - d);
+                const int bh = static_cast<int>(static_cast<int64_t>(day.seconds) * kChartH / most);
+                const int x = kPadX + d * slot + slot / 4;
+                metalio_panel_fill_rect(x, kChartTop + kChartH - bh, slot / 2, bh, d == 6 ? ui::kBlack : ui::kInk3);
+                ui::TextCenter(UiSize::kCaption, day.date ? std::to_string(day.date % 100) : "", x + slot / 4,
+                               kChartTop + kChartH + 36, ui::kInk2);
+            }
+            ui::HLine(kPadX, kChartTop + kChartH, ui::kW - 2 * kPadX, 2, ui::kBlack);
+        }
+        // The book on screen, its progress.
+        const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
+        if (in_book && reader_.HasBook()) {
+            const std::string name = EllipsizeLine(ui::Face(UiSize::kBody), book_.Title(), ui::kW - 2 * kPadX);
+            ui::TextCenter(UiSize::kBody, name, cx, 1010);
+            ui::TextCenter(UiSize::kSmall, "Đã đọc " + std::to_string(reader_.ProgressPercent()) + "%", cx, 1050, ui::kInk2);
+        }
+        const metalio_battery_t battery = metalio_battery();
+        std::string foot = hint;
+        if (battery.level >= 0) foot += " · pin " + std::to_string(battery.level) + "%";
+        ui::HLine(kPadX, ui::kH - 100, ui::kW - 2 * kPadX, 1, ui::kRule);
+        ui::TextCenter(UiSize::kSmall, foot, cx, ui::kH - 50, ui::kInk2);
     }
 
     // Shown while a book is converted to the card the first time it is opened.
@@ -3687,7 +3861,10 @@ private:
         explicit GbHost(App& a) : app(a) {}
         void Standby() override { app.Standby(); }
         void PowerClick() override { app.OnPowerClick(); }
-        void BeforePowerOff() override { app.BeforePowerOff(); }
+        void BeforePowerOff() override {
+            app.BeforePowerOff();
+            app.ShowPoweredOff(); // the off screen, not the game, once the power is gone
+        }
         void WifiOff() override {
             app.server_.Stop();
             app.StopWifi();
@@ -3900,11 +4077,7 @@ extern "C" void app_main(void) {
             app.KeyTick();
             app.OnPowerClick();
         }
-        if (MetalioKeys_TakeShutdownPulse()) {
-            ESP_LOGW(TAG, "power long press: sending the power-off pulse");
-            app.BeforePowerOff();
-            metalio_bsp_power_off_pulse();
-        }
+        if (MetalioKeys_TakeShutdownPulse()) app.PowerOff(); // the off screen first, then the pulse
 
         app.Poll();
         app.MaybeStandby();

@@ -126,6 +126,7 @@ private:
     void RunDraw(bool clean);
     void Present(LuaRunner::Refresh kind);
     void Settle(); // the requests of the last callback
+    void FastSession(bool on); // panel rails kept up between updates while an app's picture shows
     void Run(const std::function<void()>& fn);
     void PollLink();
     void PairTouch(int x, int y);
@@ -158,6 +159,9 @@ private:
     lua_apps::App running_;
     std::string error_;
     int partials_ = 0;          // partial refreshes since the last full one
+    bool polish_due_ = false;   // game-speed updates (4 grays) shown since the last full GL16 one
+    uint32_t last_present_ = 0; // when the app's picture was last put on the panel
+    bool fast_ = false;         // the panel's fast session (rails kept up between updates) is ours
     uint32_t last_update_ = 0;
     bool clean_next_ = true;
     bool clean_pending_ = false; // the next draw ends with a clean refresh (a turn)

@@ -283,6 +283,9 @@ void epd_clear_area(EpdRect area);
  */
 void epd_clear_area_cycles(EpdRect area, int cycles, int cycle_time);
 
+/** inkdesk: epd_clear_area_cycles with the default cycle time, reporting a scan error. */
+enum EpdDrawError epd_clear_area_checked(EpdRect area, int cycles);
+
 /**
  * @returns Rectancle representing the whole screen area.
  */

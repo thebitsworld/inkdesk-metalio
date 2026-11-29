@@ -4,7 +4,8 @@
 // files, folders first, a page at a time (swipe left/right). A tap opens a
 // folder, a book (.epub/.txt) in the reader, a firmware (.bin) in the
 // update screen; holding an entry opens its sheet: open, rename, delete
-// (asked twice). The back button, BOOT or a swipe in from the left go up a
+// (asked twice), and for a folder or a picture (.jpg/.png/.bmp, also a tap)
+// "use for the power-off screen" (Settings::SleepDir / SleepImage). The back button, BOOT or a swipe in from the left go up a
 // folder, and out at the card's root. "Thư mục mới" at the bottom.
 
 #include <string>
@@ -44,6 +45,9 @@ public:
 private:
     void ShowSheet(int index);
     bool IsProtected(const std::string& abs) const;
+    std::string ChildPath(const std::string& name) const; // card path of an entry of this folder
+    bool IsSleepDir(const std::string& card_path) const;  // the power-off pictures' folder
+    bool IsSleepPicture(const std::string& name) const;   // this folder's `name` is the chosen picture
 
     std::string dir_ = "/"; // card path
     std::vector<fileops::Entry> entries_;
@@ -57,6 +61,6 @@ private:
     bool sheet_open_ = false;
     int sheet_index_ = -1;
     bool delete_armed_ = false;
-    std::vector<int> sheet_actions_; // 0 open, 1 rename, 2 delete
+    std::vector<int> sheet_actions_; // SheetAction (files_view.cc)
     ui::Sheet sheet_;
 };

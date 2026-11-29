@@ -260,6 +260,16 @@ void CopyFrontToBack(const EpdRect& r) {
     }
 }
 
+// The back buffer says white over a native rectangle (after the clear flashes).
+void FillBackWhite(const EpdRect& r) {
+    EpdiyHighlevelState* hl = MetalioEpd_Hl();
+    const int stride = FbStride();
+    for (int y = r.y; y < r.y + r.height; ++y) {
+        uint8_t* b = hl->back_fb + y * stride;
+        for (int x = r.x; x < r.x + r.width; ++x) b[x / 2] |= x % 2 ? 0xF0 : 0x0F;
+    }
+}
+
 void MarkBack(const EpdRect& r) {
     std::lock_guard<std::mutex> lock(s_back_mu);
     if (!s_back_pending) {
@@ -456,8 +466,16 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
     if (!epd_board_metalio_eink4_plus_tps_ok()) {
         result = EPD_DRAW_EMPTY_LINE_QUEUE;
     } else if (kind == METALIO_REFRESH_CLEAN && area != nullptr && !s_first_frame) {
-        // Area clean (game area): GC16 flash of every pixel in the area only.
-        result = epd_hl_update_area_full(hl, MODE_GC16, kTemperatureC, *area);
+        // Area clean (game area). A GC16 alone starts from the levels the back
+        // buffer claims, which ghosted pixels no longer hold: the game area
+        // went darker clean after clean on the owner's unit. So first one
+        // black/white flash cycle saturates every pixel of the area, then
+        // GC16 draws it from white (as the whole-screen clean does).
+        result = epd_clear_area_checked(*area, 1);
+        if (result == EPD_DRAW_SUCCESS) {
+            FillBackWhite(*area);
+            result = epd_hl_update_area_full(hl, MODE_GC16, kTemperatureC, *area);
+        }
     } else if (kind == METALIO_REFRESH_CLEAN || s_first_frame) {
         // The panel state is unknown at boot: clear it before trusting the back buffer.
         result = epd_clear_checked();

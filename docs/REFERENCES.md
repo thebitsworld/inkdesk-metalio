@@ -40,6 +40,7 @@ inkdesk already uses code from the CrossInk family: EpdFont, Utf8, uzlib
 | On-screen keyboard laid out like Gboard | (owner's request) | `main/note_editor.cc` |
 | Status bar choices: left/right ends, a book or chapter progress line, clock | CrossInk | Settings "Chân trang …", `ReaderView::DrawFooter` |
 | Sleep screen with the book's cover, % read, battery, today's reading | DuoReader, dpReader | `ReaderView::ShowSleepScreen` |
+| Power-off screen choices (text, a chosen or random picture as JPEG/PNG/BMP from a card folder the owner picks, `/sleep` by default, cover, reading stats, dark, blank), also for standby | CrossInk (xteink-pokemon-game sleep screens) | Settings "Nghỉ và tắt máy", `main/sleep_image.cc`, `App::DrawOffScreen` |
 | Reading stats per day, daily goal, streak, 7-day bars | dpReader, DuoReader | `main/reading_stats.cc`, `main/stats_view.cc` |
 | Dictionary on a held word (StarDict, dictzip), save the word | CrossInk, DuoReader | `main/dictionary.cc` |
 | Search in the book, marks and case ignored | DuoReader | `main/book_search.cc` |

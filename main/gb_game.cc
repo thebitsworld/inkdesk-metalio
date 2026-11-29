@@ -66,6 +66,21 @@ void ApplyGameGrays() {
     if (err != ESP_OK) ESP_LOGW(TAG, "game grays %d/%d: %s", dark, light, esp_err_to_name(err));
 }
 
+// When the game area gets its clean (Settings "Làm sạch hình game"). Only
+// after pictures changed: a still screen gathers no ghosts.
+bool CleanDue(int64_t now, int64_t last_clean, int64_t last_change, int pictures) {
+    constexpr int64_t kSecond = 1000 * 1000;
+    if (pictures <= 0) return false;
+    switch (Settings::Get().Index(Setting::kGameClean)) {
+    case 0: // when the picture stands still (a dialogue, a menu) after enough play, and at least once a minute
+        if (pictures >= 15 && now - last_change >= 3 * kSecond / 2 && now - last_clean >= 8 * kSecond) return true;
+        return now - last_clean >= 60 * kSecond;
+    case 1: return now - last_clean >= 20 * kSecond;
+    case 2: return now - last_clean >= 45 * kSecond;
+    default: return false; // only from the menu
+    }
+}
+
 void FreeAndNull(uint8_t*& p) {
     if (p) heap_caps_free(p);
     p = nullptr;
@@ -502,6 +517,9 @@ void GbGame::DrawLoop() {
     int64_t last_clean = esp_timer_get_time();
     bool was_running = false;
     bool pulse = false; // the pulse scan drives the picture (Settings: Màn hình game, Nhanh)
+    int64_t last_change = 0;      // last picture that changed something
+    int pictures_since_clean = 0; // changed pictures since the last clean
+    int64_t last_fps = 0;         // the pictures-a-second line under the game
     while (!quit_) {
         draw_idle_ = false;
         if (!run_) {
@@ -515,6 +533,13 @@ void GbGame::DrawLoop() {
         if (!was_running) { // just resumed: the screen was drawn whole (DrawScreen), clean
             was_running = true;
             last_clean = now;
+            last_change = now;
+            pictures_since_clean = 0;
+            last_fps = now;
+            fps_frames_ = frames_.load();
+            fps_pictures_ = pictures_.load();
+            fps_scans_ = 0;
+            fps_busy_us_ = 0;
             if (Settings::Get().Index(Setting::kGameScreen) == 1) {
                 const esp_err_t err = metalio_panel_pulse_begin(kGameX, kGameY, kGameW, kGameH);
                 pulse = err == ESP_OK;
@@ -526,10 +551,15 @@ void GbGame::DrawLoop() {
             pulse = false; // the scanner gave up (stalled scans): back to the waveform
             clean_due_ = true;
         }
-        if (clean_due_.exchange(false) || now - last_clean >= kCleanEveryUs) {
+        if (clean_due_.exchange(false) || CleanDue(now, last_clean, last_change, pictures_since_clean)) {
             metalio_panel_refresh_area(METALIO_REFRESH_CLEAN, kGameX, kGameY, kGameW, kGameH);
             last_clean = esp_timer_get_time();
+            pictures_since_clean = 0;
             continue;
+        }
+        if (Settings::Get().Index(Setting::kGameFps) == 1 && now - last_fps >= kFpsEveryUs) {
+            ShowFps(now - last_fps, pulse);
+            last_fps = esp_timer_get_time();
         }
         const int64_t min_gap = pulse ? kMinPulseUs : kMinDisplayUs;
         if (now - last_picture < min_gap) {
@@ -560,8 +590,37 @@ void GbGame::DrawLoop() {
             metalio_panel_refresh_area(METALIO_REFRESH_GAME, px, py, pw, ph);
         }
         pictures_.fetch_add(1, std::memory_order_relaxed);
+        last_change = esp_timer_get_time();
+        ++pictures_since_clean;
     }
     draw_idle_ = true;
+}
+
+// The pictures-a-second line under the controls (Settings "Hiện số hình/giây"):
+// rates over the last `span_us`, drawn and refreshed by the drawer itself.
+void GbGame::ShowFps(int64_t span_us, bool pulse) {
+    const uint32_t f = frames_.load(), p = pictures_.load();
+    const double secs = std::max<double>(0.001, static_cast<double>(span_us) / 1e6);
+    const double emulated = static_cast<double>(f - fps_frames_) / secs;
+    const double pictures = static_cast<double>(p - fps_pictures_) / secs;
+    fps_frames_ = f;
+    fps_pictures_ = p;
+    char buf[96];
+    if (pulse) {
+        const metalio_pulse_stats_t ps = metalio_panel_pulse_stats();
+        const int scans = ps.scans - fps_scans_;
+        const int64_t busy = ps.busy_us - fps_busy_us_;
+        fps_scans_ = ps.scans;
+        fps_busy_us_ = ps.busy_us;
+        snprintf(buf, sizeof(buf), "%.0f hình/giây · quét %.0f lần/giây · giả lập %.1f", pictures,
+                 busy > 0 ? scans * 1e6 / static_cast<double>(busy) : 0.0, emulated);
+    } else {
+        snprintf(buf, sizeof(buf), "%.1f hình/giây · giả lập %.1f khung/giây", pictures, emulated);
+    }
+    const Rect r{0, kH - kFpsH, kW, kFpsH};
+    Fill(r, kWhite);
+    TextCenter(UiSize::kCaption, buf, kW / 2, r.y + 30, kInk2);
+    metalio_panel_refresh_area(METALIO_REFRESH_FAST, r.x, r.y, r.w, r.h);
 }
 
 void GbGame::DrawScreen() {

@@ -48,8 +48,29 @@ enum class Setting : int {
     kVolume, // speaker volume in tens of percent (the "Ghi âm" screen; software volume)
     kGameScreen, // Game Boy picture: 0 the game waveform (steady), 1 the pulse scan (fast, experimental); its menu
     kGameGrays,  // Game Boy picture: how light its two grays are (darkest .. lightest); its menu
+    kGameClean,  // Game Boy picture: when the game area is cleaned (when still, every 20 s / 45 s, only on request)
+    kGameFps,    // Game Boy: pictures a second shown under the game (0 off, 1 on)
+    kOffScreen,  // what stays on the panel once the device is off (OffScreen)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
+};
+
+/** kOffScreen's choices: the screen left on the panel when the device powers off. */
+enum class OffScreen : int {
+    kText,   // "Máy đã tắt" and how to switch on
+    kImage,  // the picture chosen from <card>/sleep (Settings::SleepImage)
+    kRandom, // a picture from <card>/sleep at random, a new one each time
+    kCover,  // the book being read: its cover, title and % read
+    kStats,  // reading stats: today, the streak, the last 7 days
+    kDark,   // black, with "Máy đã tắt" in white
+    kBlank,  // nothing (white)
+};
+
+/** kSleepScreen's choices: what standby shows. */
+enum class SleepScreen : int {
+    kCover,   // in a book: its cover (elsewhere: a band over the screen)
+    kPage,    // the screen stays, a band over its bottom
+    kOffLike, // the same screen as when powered off (kOffScreen)
 };
 
 /** How the reader lays out pages (from the reading settings). */
@@ -120,6 +141,14 @@ public:
     /** Reading font from the card ("" = the built-in `kFontFamily`), saved. */
     const std::string& FontName() const { return font_name_; }
     void SetFontName(const std::string& name);
+    /** The picture chosen for the power-off screen: a file name in <card>/sleep ("" = none yet), saved. */
+    const std::string& SleepImage() const { return sleep_image_; }
+    void SetSleepImage(const std::string& name);
+    /** The card folder the power-off pictures come from, "/sleep" by default ("/" the card's root), saved. */
+    const std::string& SleepDir() const { return sleep_dir_; }
+    void SetSleepDir(const std::string& dir);
+    OffScreen OffScreenMode() const { return static_cast<OffScreen>(Index(Setting::kOffScreen)); }
+    SleepScreen SleepScreenMode() const { return static_cast<SleepScreen>(Index(Setting::kSleepScreen)); }
 
 private:
     Settings();
@@ -130,4 +159,7 @@ private:
     int light_warmth_ = -1; // -1: from the kLightColor choice
     bool light_was_on_ = false;
     std::string font_name_;
+    std::string sleep_image_;
+    std::string sleep_dir_ = "/sleep";
+    void SaveStr(const char* key, const std::string& value);
 };

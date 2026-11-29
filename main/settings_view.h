@@ -36,6 +36,7 @@ public:
         kUpdate,    // the firmware update screen
         kTouchHaptic, // the touch tick's strength changed
         kAi,          // Trợ lý AI (its own screen)
+        kOffPreview,  // show the power-off screen as it is set, until a touch or key
     };
 
     /** States shown on the first level (the app knows them). */
@@ -58,7 +59,7 @@ public:
     bool SheetOpen() const { return level_ == Level::kSheet; }
 
 private:
-    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts, kAction, kKeys };
+    enum class Ctl { kSegment, kStepper, kToggle, kSheet, kFonts, kAction, kKeys, kSleepImages, kSleepDir };
     struct Item {
         Setting s;
         Ctl ctl;
@@ -73,7 +74,7 @@ private:
         const char* title;
         std::vector<Item> items;
     };
-    enum class Level { kTop, kGroup, kSheet, kFonts, kKeys, kActions };
+    enum class Level { kTop, kGroup, kSheet, kFonts, kKeys, kActions, kSleepImages, kSleepDirs };
     // A drawn row: where, and what a touch on it does.
     struct Row {
         ui::Rect box, control;
@@ -89,6 +90,10 @@ private:
     void DrawFonts();
     void DrawKeys();
     void DrawActions();
+    void DrawSleepImages(); // the pictures in the chosen folder, one to choose
+    void DrawSleepDirs();   // card folders to browse, one to use for the pictures
+    void OpenSleepDir(const std::string& dir); // browse `dir` (first page)
+    Event TouchSleepDirs(int x, int y);
     Event TouchKeys(int x, int y);
     void OpenSheet(int item);
     std::vector<std::string> FontChoices() const; // "" for each built-in, then card families
@@ -107,5 +112,9 @@ private:
     int keys_page_ = 0;
     Setting changed_ = Setting::kCount;
     std::vector<Row> rows_;
+    std::vector<std::string> sleep_images_; // file names, read when the page opens
+    std::string browse_dir_ = "/";          // the folder page: where it is on the card
+    std::vector<std::string> browse_folders_; // its sub-folders
+    int browse_pictures_ = 0;                 // pictures in it
     ui::Sheet sheet_;
 };

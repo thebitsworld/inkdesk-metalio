@@ -316,6 +316,13 @@ enum EpdDrawError epd_clear_checked(void) {
     return render_context.error;
 }
 
+// inkdesk: the clear flashes on one area only, with the scan error reported.
+enum EpdDrawError epd_clear_area_checked(EpdRect area, int cycles) {
+    render_context.error = EPD_DRAW_SUCCESS;
+    epd_clear_area_cycles(area, cycles, clear_cycle_time);
+    return render_context.error;
+}
+
 void epd_clear_area_cycles(EpdRect area, int cycles, int cycle_time) {
     const short white_time = cycle_time;
     const short dark_time = cycle_time;

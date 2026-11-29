@@ -14,9 +14,11 @@
 // - The drawer task (pinned to the other core) asks for a picture, waits for
 //   it, writes only the changed part into the framebuffer (4 x 4 per Game Boy
 //   pixel, gray levels from gb_layout.h) and refreshes that area with
-//   METALIO_REFRESH_GAME inside a fast-refresh session; every kCleanEveryUs of
-//   play (or when asked) a METALIO_REFRESH_CLEAN of the game area removes the
-//   ghosts. With Settings "Màn hình game: Nhanh (thử nghiệm)" it hands each
+//   METALIO_REFRESH_GAME inside a fast-refresh session; a METALIO_REFRESH_CLEAN
+//   of the game area (black/white flash, then GC16) removes the ghosts when
+//   the picture stands still after play, or on a period (Settings "Làm sạch
+//   hình game"), or when asked. With "Hiện số hình/giây" it also redraws a
+//   speed line under the controls every few seconds. With Settings "Màn hình game: Nhanh (thử nghiệm)" it hands each
 //   picture to the pulse scan instead (metalio_panel_pulse_frame, up to
 //   every emulated frame): the BSP's scanner pushes the pixels toward it scan
 //   by scan; the CLEANs stay. If the scan cannot start or gives up, the
@@ -45,7 +47,9 @@ void GbTouchContacts(int n, const int* ids, const int* lx, const int* ly, const 
 class GbGame {
 public:
     static constexpr int kEmuCore = 1;
-    static constexpr int64_t kCleanEveryUs = 45LL * 1000 * 1000; // a CLEAN of the game area this often
+    // When the game area is cleaned: Settings "Làm sạch hình game" (gb_game.cc CleanDue).
+    static constexpr int64_t kFpsEveryUs = 3LL * 1000 * 1000;    // the pictures-a-second line, this often
+    static constexpr int kFpsH = 44;                             // its strip at the bottom of the screen
     static constexpr int64_t kMinDisplayUs = 150 * 1000;         // at most ~6.5 pictures a second
     static constexpr int64_t kMinPulseUs = 16 * 1000;            // pulse scan: every emulated frame (~60 a second)
     static constexpr size_t kMaxRomBytes = 8u * 1024 * 1024;     // the largest the cores know (header code 8)
@@ -108,6 +112,7 @@ private:
     void DrawLoop();
     void Blit(const uint8_t* frame, int gx0, int gy0, int gx1, int gy1);
     void StopTasks();
+    void ShowFps(int64_t span_us, bool pulse);
     bool WaitIdle();
 
     std::string rom_path_, base_, title_;
@@ -141,4 +146,8 @@ private:
     std::atomic<bool> pulse_used_{false}; // the drawer started the pulse scan this stretch
     int64_t resumed_at_ = 0;
     Stats stats_;
+    // The drawer's pictures-a-second line: counters at its last update.
+    uint32_t fps_frames_ = 0, fps_pictures_ = 0;
+    int fps_scans_ = 0;
+    int64_t fps_busy_us_ = 0;
 };

@@ -608,6 +608,7 @@ bool Connect(const uint8_t addr[6], uint8_t type, bool pairing, const std::strin
     r.valid = true;
     memcpy(r.addr, addr, 6);
     r.type = type;
+    bool bonded = false;
     for (int i = 0; i < 80 && s.run && esp_hidh_dev_exists(dev); ++i) {
         ble_addr_t peer;
         peer.type = type;
@@ -616,9 +617,21 @@ bool Connect(const uint8_t addr[6], uint8_t type, bool pairing, const std::strin
         if (ble_gap_conn_find_by_addr(&peer, &desc) == 0 && desc.sec_state.bonded) {
             memcpy(r.addr, desc.peer_id_addr.val, 6);
             r.type = desc.peer_id_addr.type;
+            bonded = true;
             break;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (pairing && bonded && esp_hidh_dev_exists(dev)) {
+        // esp_hidh subscribed to the input reports during discovery, before
+        // the link was encrypted: many pads refuse that, so the connection
+        // stands but no button ever arrives (seen on the owner's pad: the
+        // test showed nothing until a later reconnect in the game). Connect
+        // once more on the bonded, encrypted link; the manager does that as
+        // soon as the close lands.
+        ESP_LOGI(TAG, "bonded: reconnecting so the input reports are subscribed encrypted");
+        esp_hidh_dev_close(dev);
+        for (int i = 0; i < 60 && s.connected; ++i) vTaskDelay(pdMS_TO_TICKS(50));
     }
     {
         std::lock_guard<std::mutex> lock(s.mu);
