@@ -58,6 +58,7 @@
 #include "txt_book.h"
 #include "usb_view.h"
 #include "explore_view.h"
+#include "recorder_view.h"
 #include "file_ops.h"
 #include "files_view.h"
 #include "gesture.h"
@@ -2511,6 +2512,11 @@ private:
             mode_ = Mode::Pokemon;
             pokemon_app_.Open();
             break;
+        case ExploreView::Item::kRecorder:
+            recorder_.Run(sd_ok_); // until the user leaves; no standby meanwhile
+            NoteActivity();
+            ShowExplore();
+            break;
         case ExploreView::Item::kNone:
             break;
         }
@@ -3055,6 +3061,7 @@ private:
     Mode quick_under_ = Mode::Library; // the screen under the quick panel
     ui::Tab tab_ = ui::Tab::kLibrary;  // the last tab shown
     ExploreView explore_;
+    RecorderView recorder_; // Thêm › Ghi âm (owns the loop while open)
     HomeView home_;
     QuickPanel quick_;
     DeskView desk_;

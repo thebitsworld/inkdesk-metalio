@@ -45,7 +45,27 @@ mean "read the vendor code, write our own".
       (needs Wi-Fi/NTP or a manual set).
 - [ ] BSP: VCOM from the Bluetooth chip, SD card, standby/light sleep,
       Bluetooth-chip audio (order and notes in
-      `components/metalio_bsp/README.md`).
+      `components/metalio_bsp/README.md`). VCOM and standby are done
+      (handover notes 2-3 below) and the card is mounted at `/sd`;
+      Bluetooth-chip audio is what is left.
+- Screen darkness (review of 29 November 2026). In place: VCOM read from the
+  Bluetooth chip at boot (the owner's unit has no record and keeps 1200 mV),
+  a "black depth" setting Vừa / Đậm / Rất đậm = 1200 / 1600 / 2000 mV (locked
+  when the unit has its own VCOM), and for book text "Độ đậm chữ" and
+  "Tương phản chữ" −5..+5 with "Làm mịn chữ" (`TextPage::SetTone`, docs/UI.md).
+  Still to do:
+  - [ ] Temperature for the waveforms: every refresh passes a fixed 25 °C
+        (`kTemperatureC` in `metalio_bsp.cc`, `epd_board_ambient_temperature()`
+        returns 25, as the vendor does). In the cold the page comes out
+        lighter and ghosts more; read the TPS65185 thermistor instead.
+        Most worth doing.
+  - [ ] Darkness/contrast reach book text only: the interface (menus,
+        Pokémon, Hôm nay) keeps the fonts' own tone, and EPUB pictures are
+        dithered to 16 grays once at conversion with no brightness/contrast
+        control. Extend if the owner finds them too light.
+  - [ ] Check on the device: black depth Đậm and Rất đậm (gray background or
+        ghosting at a high VCOM?) and text tone −5..+5. Only 1200 mV with the
+        default tone has been seen so far.
 - [x] UI stack decided (27 November 2026): **LVGL 9.5** for system UI
       (home, settings, menus, dialogs, Desk); **reading pages and games draw
       straight into the BSP framebuffer** with libraries from
@@ -136,18 +156,59 @@ mean "read the vendor code, write our own".
 - [ ] Calendar (ICS), local to-do list, frontlight schedule.
 - [ ] Word of the day and current book on the standby face.
 
-## Phase 3: voice assistant (3-5 weeks)
+## Phase 3: mic, speaker and AI assistant (4-7 weeks)
 
-- [ ] Keep the vendor's Bluetooth-audio-chip speaker/mic path (UART AT mode
-      1 + I2S 16 kHz; see `docs/ble_chip-audio-protocol.md`).
-- [ ] Gemini key entry (settings, NVS) and a text assistant over the Gemini
-      REST API first (no audio needed): explain / translate / summarise a
-      selected passage, the page or the chapter, from the selection bar and
-      the reader menu.
-- [ ] Push-to-talk with Gemini Live (WebSocket), as esp32-pet: hold a key or
-      the screen to talk, release to send; state machine idle / connecting /
-      listening / speaking / error; session kept ~60 s after the last turn;
-      device tools by function calling (never OTA, reset or key changes).
+Plan of 29 November 2026, details (Vietnamese) in
+[docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md).
+Mic/speaker and the text half of the assistant can start in parallel.
+
+**Mic and speaker (1-2 weeks)**
+- [x] BSP `metalio_audio`: the Bluetooth audio chip in mode 1 (local amp +
+      mic): UART1 AT (`AT+RX=2`, 700 ms, `AT+MODE=1` → `SET MODE 1`), one
+      owner of UART1 shared with the VCOM read; I2S as slave (the chip clocks
+      it), 16 kHz, 32-bit stereo slots, capture shifted right 12 and clipped
+      to 16 bit (`docs/vendor/ble_chip-audio-protocol.md`).
+- [x] Capture and playback queues in PSRAM; software volume until the AT
+      volume command is confirmed; audio path powered down when idle and in
+      standby (mode 4 is not integrated anywhere).
+- [x] Opus codec (`78/esp-opus-encoder`, as the vendor) for xiaozhi.
+- [x] A "Ghi âm" test (hold to record 10 s, release to play, WAV to SD) and a
+      mic-on mark in the status bar whenever it captures.
+      Built and tried on the device 29 Nov 2026 (branch claude/feat-audio-912ca1):
+      mic on the left slot, 16 kHz with no samples dropped, playback clear
+      with no hum during panel refreshes, Opus 13 ms to encode a 60 ms frame,
+      standby entered after closing. Not measured: the idle current.
+
+**Assistant (3-5 weeks)**
+- [ ] `AiProvider` interface: text ask (streamed when possible) and a voice
+      session (start / mic audio / stop; transcript, answer text, answer
+      audio; idle / connecting / listening / speaking / error). Device tools
+      (current page, selection, add a note, dictionary, Pomodoro, open a
+      book); never OTA, reset, key changes or deleting data.
+- [ ] **xiaozhi by default**, public server xiaozhi.me: OTA call
+      (`https://api.tenclass.net/xiaozhi/ota/`), first-run 6-digit activation
+      code shown on screen and entered at xiaozhi.me; WebSocket `hello`
+      (Opus, 16 kHz, mono, 60 ms frames), push-to-talk `listen start/stop`,
+      `stt` / `llm` / `tts` messages, Opus answer audio, device tools over
+      MCP. Model and voice are chosen on xiaozhi.me. A server-address field
+      stays in advanced settings; no own server. The vendor firmware's
+      `websocket_protocol.cc` / `mcp/` are the reference.
+- [ ] Owner keys for **Gemini** (REST text, Gemini Live voice: PCM 16 kHz up,
+      24 kHz down), **ChatGPT** (REST text, Realtime voice) and **Claude**
+      (Messages API text, streamed). Claude has no native voice: it borrows
+      speech-to-text and text-to-speech from Gemini or ChatGPT ("Giọng cho
+      Claude"), reading each sentence as it streams; text only without one of
+      those keys.
+- [ ] Keys pasted from a phone through the Wi-Fi transfer page
+      (`book_server.cc`) or typed on the device; NVS, not encrypted (that needs
+      eFuses), never in the log, URLs or SD files; only the last 4 characters
+      shown; "Xóa key". TLS with the certificate bundle checked.
+- [ ] Reader: "Giải thích / Dịch / Tóm tắt" on the selection bar and the
+      reading menu (text ask, current provider) — needs no audio, do first.
+- [ ] Assistant screen: hold BOOT or "Giữ để nói" (~500 ms) to talk, release
+      to send; the conversation paged (no scrolling); session closed ~60 s
+      after the last turn, radio and audio off.
+- [ ] Measure internal RAM (Wi-Fi + TLS + audio) and battery per session type.
 - [ ] Read-aloud with cloud TTS; voice notes transcribed into book notes.
 
 ## Phase 4: English learning (4-6 weeks)
@@ -164,13 +225,95 @@ mean "read the vendor code, write our own".
 
 ## Phase 5: apps, games, ecosystem (ongoing)
 
-- [ ] Small apps through the vendor's ELF app ABI (`tools/elf_app/`) or an
-      embedded Lua VM: Pomodoro, calculator, caro.
+**Apps from the SD card (3-5 weeks): Lua only, with two-device play**
+(decided 29 November 2026; no vendor ELF apps; details in
+[docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md)).
+- [ ] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
+      54 apps there, sandboxed to the app's own folder): `LuaRunner` with a
+      PSRAM heap cap (~2 MB per app) and a bytecode cache; `smudge.*` drawn
+      on our kit at 684x1216 / 16 grays (apps written for 1-bit 480x800:
+      centred or scaled per app), touch, BOOT = back, volume keys.
+- [ ] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
+      `/.crosspoint/apps/` so a card shared with an Xteink works; an
+      "Ứng dụng" list in Khám phá; store from the GitHub `apps/` folder over
+      Wi-Fi; apps runnable in tools/sim.
+- [ ] Two-device play (1-2 weeks): a sandboxed link API for Lua (e.g.
+      `smudge.link_*`): pair two devices with a 4-digit code shown on screen,
+      then short messages (≤ ~250 bytes) between the same app on both, on that
+      app's own channel; no raw sockets. Transport: **ESP-NOW** first (direct,
+      no router; `esp_now.h` is in ESP-IDF 6.1 for esp32s31), UDP broadcast on
+      the same Wi-Fi as a fallback, an internet relay maybe later. Turn-based
+      games need no native speed. Two-device modes for caro, cờ tướng and
+      tiến lên first. The same API in the xteink firmware would let a Metalio
+      play an Xteink (its chips have ESP-NOW too).
+- Why not the vendor's ELF apps (dropped 29 November 2026): native code with
+  no sandbox (a bug takes the firmware down; an app can read NVS, where the
+  Wi-Fi password and the AI keys live unencrypted, since NVS encryption needs
+  eFuses); their `xz_app_api_t` would have to be rebuilt on our kit without
+  LVGL and followed release by release; their 11 apps are small utilities;
+  and their networking only connects out (no UDP bind, broadcast, multicast
+  or listening), so it would not give two-device play either.
+- Done when 2048, caro, sudoku, solitaire and Pomodoro run on the device, a
+  failing app only shows a message, and two devices finish a game of caro
+  over ESP-NOW.
+
+**Game Boy emulator (3-6 weeks): Game Boy and Game Boy Color only**
+(decided 29 November 2026; no NES or other systems).
+- [ ] Peanut-GB (DMG, MIT) and Walnut-CGB (CGB, MIT) from
+      xteink-pokemon-game; ROMs supplied by the owner in `/sd/games` (never
+      bundled); a game library (recent, favourites).
+- [ ] Picture 160x144 x4 = 640x576 centred, touch D-pad and A/B/Start/Select
+      under it, volume keys; BLE gamepad later. GBC colours dithered to 16
+      grays.
+- [ ] Screen stage 1: fast EPDiy waveform (DU/A2) on the game area only,
+      4-6 pictures a second, periodic cleaning.
+- [ ] Battery saves (`.sav`) and quick saves (`.state`) on SD, saved on
+      standby; sound through the speaker (after the mic/speaker work);
+      emulator on one core, drawing on the other; Wi-Fi off while playing.
+- [ ] Screen stage 2, research: per-pixel pulse scan as InkBoy/PaperBoy
+      (~30 scans a second estimated, pokemon-src
+      `docs/development/metalio-e-ink4-plus.md`). Image-retention / panel
+      risk: short trials, cleaning, an off switch, measured before default.
+- Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
+  ghosting after cleaning, and saves load back.
+
 - [ ] Pokémon companion rewarded by reading and learning time.
-- [ ] Game Boy screen last: per-pixel EPDiy waveforms, research first
-      (image-retention risk).
 - [ ] Send books/articles to the device (Telegram bot or small web page);
       progress sync with the owner's Xteink X4.
+
+## Ideas to consider (from eFlower, 29 November 2026)
+
+eFlower 1.0.1 is another firmware for this device
+(trungtypo.com/blog/eflower-metalio-4-plus; based on Witch(hunt) Reader and
+CrossPoint Reader; licence not stated on that page, so take ideas, not code).
+Not planned yet; weigh these while improving the reader:
+
+1. Read a chapter aloud (TTS), once mic/speaker is in: volume by a right-edge
+   swipe or the volume keys, BOOT to start/stop. Prefer the voices of the AI
+   provider the owner has a key for (or xiaozhi). eFlower also uses Edge-TTS
+   (free Vietnamese voices Hoài My, Nam Minh), but that is the Edge browser's
+   unofficial service and may be blocked at any time: an extra at most.
+2. API keys through a QR code: eFlower shows a device code and the key is
+   pasted on a web page (needs their server). Ours without a server: a QR
+   code pointing at the device's own Wi-Fi page (`book_server.cc`) to paste
+   the key; `qrcodegen` is already used in `wifi_view.cc`. Fold into the
+   assistant work (Phase 3).
+3. Reader gestures (none of these exist yet): pinch to change the font size,
+   a long edge swipe to jump 10 pages, hold the bottom edge for a bookmark,
+   hold mid-page for the dictionary, top-edge / left-edge swipes for the
+   frontlight; all remappable in Cài đặt › Điều khiển.
+4. Auto page turn every 5-120 s, or off. Auto turns must not credit the
+   Pokémon reading time (the X4 game excludes them as anti-cheat).
+5. Reading stats: pages per minute, time left to finish the book, a 30-day
+   chart (on top of `reading_stats`).
+6. Library as a 3x3 cover grid as well as a list, tabs Thư mục / Tất cả sách,
+   tested up to ~2,000 books.
+
+Already in inkdesk: firmware update from the SD card (`updater.cc`,
+`inkdesk-update.bin`), the browser flasher (`tools/web-installer`), and the
+pixel-clock drop on a display-bus error (EPDiy). Not worth taking: drawing
+EPUBs with their own CSS (inkdesk converts to text and lays out itself, which
+is steadier and faster on e-ink) and rewriting the partition table on flash.
 
 ## Cross-cutting
 
@@ -198,18 +341,22 @@ mean "read the vendor code, write our own".
    2026: drivers only, vendor code as reference.
 2. ~~Default UI language~~ Decided 28 November 2026: Vietnamese and
    English (a language setting; Vietnamese stays the default).
-3. ~~AI backend~~ Decided 28 November 2026: Google Gemini called straight
-   from the device, as in the owner's esp32-pet (Mochi, docs/AI_PLAN.md
-   there, decision D35): Gemini Live over a WebSocket for voice (mic PCM
-   16 kHz up, 24 kHz speech down, function calling for device tools) and
-   the REST API for text answers. The owner enters their own Gemini key on
-   the device (kept in NVS, never in the firmware, URLs or the log); TLS
-   with Google's root certificate checked. No backend, no xiaozhi.
+3. ~~AI backend~~ Changed 29 November 2026 (replaces the 28 November
+   "Gemini only, no backend, no xiaozhi"): **xiaozhi by default** on the
+   public xiaozhi.me server (activation code, model and voice chosen there),
+   plus the owner's own keys for Gemini, ChatGPT and Claude called straight
+   from the device (keys in NVS, never in the firmware, URLs or the log; TLS
+   checked). Claude borrows speech-to-text and text-to-speech from Gemini or
+   ChatGPT. See Phase 3.
 
 4. ~~Interface~~ Decided 28 November 2026: design A+ with touch gestures
    (tabs Hôm nay / Thư viện / Khám phá / Cài đặt, pull-down quick panel,
    controls by number of choices), our own drawing kit. See
    [docs/UI.md](docs/UI.md).
+5. ~~SD-card apps~~ Decided 29 November 2026: Lua only, with a link API for
+   two-device play (ESP-NOW first); the vendor's ELF apps dropped (Phase 5).
+6. ~~Emulator scope~~ Decided 29 November 2026: Game Boy and Game Boy Color
+   only (Phase 5).
 
 ## Handover notes (state on 27 November 2026, end of session)
 

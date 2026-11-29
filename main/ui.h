@@ -105,7 +105,7 @@ enum class Icon {
     kToday, kLibrary, kExplore, kSettings, kStats, kSearch, kBack, kNext, kWifi, kSync, kUsb, kSleep, kRead,
     kCheck, kTrash, kRefresh, kInfo, kLight, kVolume, kVolumeOff, kPlay, kPause, kSkip, kStop, kCalendar,
     kComputer, kTimer, kSun, kPartly, kCloud, kRain, kStorm, kSnow, kFog, kMoon, kGlobe, kSend, kBookmark,
-    kFolder, kFile, kApps, kChip,
+    kFolder, kFile, kApps, kChip, kMic,
 };
 /** An icon `size` px square with its top-left at x, y. */
 void DrawIcon(Icon icon, int x, int y, int size, uint8_t ink = kBlack, uint8_t paper = kWhite);
@@ -114,8 +114,14 @@ void DrawIcon(Icon icon, int x, int y, int size, uint8_t ink = kBlack, uint8_t p
 
 /** Shown in the status line while Wi-Fi is on (the app sets it). */
 void SetWifiState(const std::string& text);
-/** Clock and date at the left (once the time is set), Wi-Fi and battery at the right. */
+/**
+ * Clock and date at the left (once the time is set), Wi-Fi and battery at the
+ * right, and a "Mic" mark in the middle while the microphone captures
+ * (metalio_audio_capturing).
+ */
 void StatusBar();
+/** Where the mic mark goes (to refresh it when capture starts or stops). */
+Rect MicMark();
 /**
  * Title under the status line, with a round back button when `back`, and a
  * gray note at the right. `rule` draws a line under it. Returns its bottom.

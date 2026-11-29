@@ -118,6 +118,9 @@ extern "C" bool metalio_standby_active(void) {
 }
 
 extern "C" esp_err_t metalio_standby_enter(void) {
+    // inkdesk: the audio path off first: amplifier, I2S DMA (which would hold
+    // light sleep off) and queues. P14 stays on, as before audio existed.
+    metalio_audio_close();
     // inkdesk: never park the TPS and tear down the LCD bus under a running waveform.
     std::lock_guard<std::mutex> panel_lock(MetalioPanelMutex());
     if (s_parked) return ESP_OK;

@@ -45,6 +45,7 @@ enum class Setting : int {
     kTextDarkness,
     kTextContrast,
     kTextSmooth,
+    kVolume, // speaker volume in tens of percent (the "Ghi âm" screen; software volume)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
