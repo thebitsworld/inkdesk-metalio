@@ -9,7 +9,7 @@ Chưa làm gì trong số này; số tuần là ước lượng.
 | --- | --- | --- | --- | --- |
 | 1 | Mic và loa | — | 1-2 tuần | Trung bình (chip Bluetooth, tài liệu thiếu) |
 | 2 | Trợ lý AI: xiaozhi mặc định, thêm key Gemini / ChatGPT / Claude | 1 (giọng nói); phần chữ làm được trước | 3-5 tuần | Trung bình (RAM khi Wi-Fi + TLS + âm thanh) |
-| 3 | Chạy ứng dụng từ thẻ nhớ (Lua, rồi ELF của hãng) | — (ELF ghi âm/phát cần 1) | 4-6 tuần | Thấp (Lua), trung bình (ELF không sandbox) |
+| 3 | Chạy ứng dụng từ thẻ nhớ (chỉ Lua) + chơi 2 máy qua ESP-NOW | — | 3-5 tuần | Thấp |
 | 4 | Giả lập game (Game Boy trước) | 3 (danh sách app, phím), 1 (tiếng) | 3-6 tuần | Cao ở phần màn nhanh (lưu ảnh trên màn) |
 
 Thứ tự đề xuất: **3 và 1 song song** (không đụng nhau) → **2** → **4**.
@@ -20,8 +20,8 @@ PSRAM trống ~14 MB, RAM trong trống ~207 KB. RAM trong là chỗ chật nh�
 Wi-Fi + TLS + âm thanh cùng lúc phải đo; giả lập và Wi-Fi không chạy cùng lúc.
 
 Thay đổi quyết định: ROADMAP "Open decisions" mục 3 (28/11: "chỉ Gemini, không
-backend, không xiaozhi") được thay bằng chức năng 2 dưới đây — cần sửa ROADMAP
-khi kế hoạch này được duyệt.
+backend, không xiaozhi") được thay bằng chức năng 2 dưới đây — đã sửa trong
+ROADMAP.md ngày 29/11/2026.
 
 ---
 
@@ -131,18 +131,24 @@ Một lớp chung `AiProvider` để giao diện không phụ thuộc nhà cung 
 
 ---
 
-## 3. Chạy ứng dụng từ thẻ nhớ
+## 3. Chạy ứng dụng từ thẻ nhớ (chỉ Lua, có chơi 2 máy)
 
-Có hai đường; đề xuất **Lua trước**.
+Đã chốt 29/11/2026: **chỉ dùng Lua**, bỏ ELF của hãng, thêm API để chơi 2 máy.
 
-| | A. Lua 5.4 "smudge" (từ xteink-pokemon-game, gốc CrossSmudge, MIT) | B. ELF của hãng (`tools/elf_app`, ABI `xz_app_api_t`) |
-| --- | --- | --- |
-| Có sẵn | **54 app** (2048, cờ caro, sudoku, solitaire, minesweeper, Pomodoro...), bộ chạy ~2.800 dòng | 11 app (máy tính, lịch, Pomodoro, ghi âm, mê cung nghiêng máy...) |
-| An toàn | Có sandbox: app chỉ đọc/ghi thư mục của nó | **Không sandbox**: mã máy chạy chung với firmware |
-| Công sức | Port bộ chạy Lua + ánh xạ API vẽ lên bộ vẽ của inkdesk | Viết lại toàn bộ API widget (hãng làm trên LVGL, inkdesk không dùng LVGL) |
-| Tốc độ | Đủ cho game bài/bàn cờ | Nhanh nhất |
+**Vì sao bỏ ELF**
+- Mã máy chạy chung với firmware, **không có sandbox**: một lỗi làm sập máy;
+  app đọc được NVS, nơi lưu mật khẩu Wi-Fi và key AI không mã hóa (mã hóa NVS
+  cần ghi eFuse, đã cấm).
+- Phải viết lại cả bảng hàm `xz_app_api_t` (hãng làm trên LVGL) và theo kịp
+  mỗi lần hãng đổi.
+- 11 app của hãng chỉ là tiện ích nhỏ, làm lại bằng Lua nhanh hơn.
+- API mạng của ELF chỉ gọi ra ngoài (không UDP bind, broadcast, multicast,
+  không lắng nghe), nên cũng không chơi 2 máy trực tiếp được.
 
-**Việc cần làm (Lua)**
+**Bộ chạy Lua 5.4 "smudge"** (từ xteink-pokemon-game, gốc CrossSmudge, MIT;
+54 app có sẵn: 2048, caro, cờ tướng, tiến lên, ô ăn quan, sudoku, solitaire,
+minesweeper, Pomodoro...; bộ chạy ~2.800 dòng; có sandbox: app chỉ đọc/ghi thư
+mục của nó).
 1. Thêm thư viện Lua 5.4 và `LuaRunner` (giới hạn bộ nhớ trên PSRAM, ví dụ
    2 MB/app như X4 Pro; biên dịch sẵn bytecode vào thư mục cache).
 2. Ánh xạ API `smudge.*`: vẽ chữ/hình lên framebuffer 684x1216 (16 mức xám;
@@ -154,36 +160,23 @@ Có hai đường; đề xuất **Lua trước**.
 5. Cửa hàng app: tải từ thư mục `apps/` trên GitHub qua Wi-Fi (như X4).
 6. Giả lập trên PC (tools/sim) chạy được app để thử không cần nạp.
 
-**Việc cần làm (ELF của hãng — đã chốt 29/11/2026: làm cả hai, Lua trước rồi ELF)**
-1. Bộ nạp: component `elf_loader` (của Espressif, esp-iot-solution, Apache-2.0;
-   hãng dùng bản đã chỉnh trong `components/elf_loader`) — kiểm manifest,
-   kích thước, SHA256, target `esp32s31`, `XZ_APP_ABI_VERSION == 1`, nạp và
-   relocate từ thẻ, không giữ cả gói trong RAM.
-2. Viết lại bảng hàm `xz_app_api_t` (`main/business/app_store/app_api.h` của hãng)
-   trên bộ vẽ của inkdesk thay vì LVGL: label, button, set_text, set_style,
-   container, input + bàn phím, progress, drawing (vùng vẽ trắng đen), thông
-   báo, hẹn giờ (tối đa 8), lưu trữ riêng (32 khóa x 16 KiB), giữ thức, gia
-   tốc kế, rung, phát/ghi âm (cần chức năng 1). Hàm nào chưa có thì để trống và
-   không bật bit năng lực tương ứng — app của hãng tự kiểm.
-3. Vòng đời: gọi `app_main`, mọi callback chạy trên luồng giao diện, Quay lại
-   do app xử lý trước, khi thoát dừng âm thanh/hẹn giờ/gia tốc kế rồi gọi
-   `on_exit` một lần.
-4. Thư mục và danh sách: ELF cài vào thư mục app trên thẻ (theo bố cục của hãng
-   để dùng lại kho app của họ), hiện chung danh sách "Ứng dụng" với app Lua,
-   có nhãn "app gốc".
-5. **An toàn**: ELF là mã máy chạy chung với firmware, **không có sandbox**.
-   Lần đầu mở một app ELF hỏi xác nhận; chỉ cài từ nguồn tin cậy; SHA256 chỉ
-   kiểm toàn vẹn, không kiểm người phát hành. App làm treo máy thì lần khởi
-   động sau không tự mở lại app đó.
-6. Thử với 11 app của hãng: máy tính, đổi đơn vị, lịch, đổi cơ số, Pomodoro,
-   ghi âm, mê cung nghiêng máy...; ghi lại app nào chạy được.
+**Chơi 2 máy (1-2 tuần)**
+1. API kết nối cho Lua (ví dụ `smudge.link_*`), vẫn trong sandbox: ghép 2 máy
+   bằng mã 4 số hiện trên màn, rồi gửi/nhận tin ngắn (tối đa ~250 byte) giữa
+   cùng một app trên hai máy, trên kênh riêng của app đó; không mở socket tùy ý.
+2. Đường truyền: **ESP-NOW** trước (nối thẳng, không cần router, độ trễ thấp;
+   ESP-IDF 6.1 có `esp_now.h` cho esp32s31); UDP broadcast khi hai máy cùng
+   Wi-Fi làm dự phòng; server trung gian để chơi xa thì để sau.
+3. Game theo lượt không cần tốc độ mã máy. Làm chế độ 2 máy cho caro, cờ tướng,
+   tiến lên trước.
+4. Nếu thêm cùng API vào firmware xteink thì Metalio chơi được với Xteink X4
+   (chip của X4 cũng có ESP-NOW).
 
-Ước lượng mục 3 tăng lên **4-6 tuần** (Lua 2-3 tuần, ELF thêm 2-3 tuần).
+Ước lượng mục 3: **3-5 tuần** (Lua 2-3 tuần, chơi 2 máy 1-2 tuần).
 
-**Xong khi**: 5 app Lua tiêu biểu chạy đúng trên máy (2048, caro, sudoku,
-solitaire, Pomodoro) và ít nhất máy tính, lịch, Pomodoro bản ELF của hãng chạy
-được; app lỗi chỉ hiện thông báo, không làm sập firmware (riêng ELF: không đảm
-bảo được, chỉ giảm thiểu).
+**Xong khi**: 2048, caro, sudoku, solitaire, Pomodoro chạy đúng trên máy; app
+lỗi chỉ hiện thông báo, không làm sập firmware; hai máy chơi hết một ván caro
+qua ESP-NOW.
 
 ---
 
@@ -233,10 +226,10 @@ chế độ chờ.
    = nhận dạng giọng (lời → chữ) và đọc trả lời (chữ → giọng) bằng Gemini hoặc
    ChatGPT, nên cần thêm key của một trong hai hãng đó; không có key nào thì
    Claude chỉ dùng chữ.
-3. ~~Định dạng app?~~ **Đã chốt 29/11/2026: làm cả Lua và ELF của hãng** (Lua
-   trước, ELF sau).
+3. ~~Định dạng app?~~ **Đã chốt 29/11/2026: chỉ Lua, bỏ ELF của hãng**, thêm
+   API chơi 2 máy (ESP-NOW trước).
 4. ~~Giả lập?~~ **Đã chốt 29/11/2026: chỉ Game Boy và Game Boy Color.** NES và
    máy khác không nằm trong kế hoạch này.
 
-Tất cả 4 điểm đã chốt; bước tiếp theo là đưa kế hoạch vào ROADMAP.md (Phase 3,
-Phase 5 và sửa "Open decisions" mục 3).
+Tất cả 4 điểm đã chốt và đã đưa vào ROADMAP.md (Phase 3, Phase 5, "Open
+decisions" mục 3, 5, 6).

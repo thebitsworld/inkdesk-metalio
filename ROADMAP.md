@@ -221,8 +221,8 @@ Mic/speaker and the text half of the assistant can start in parallel.
 
 ## Phase 5: apps, games, ecosystem (ongoing)
 
-**Apps from the SD card (4-6 weeks): Lua first, then the vendor's ELF apps**
-(decided 29 November 2026; details in
+**Apps from the SD card (3-5 weeks): Lua only, with two-device play**
+(decided 29 November 2026; no vendor ELF apps; details in
 [docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md)).
 - [ ] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
       54 apps there, sandboxed to the app's own folder): `LuaRunner` with a
@@ -233,20 +233,25 @@ Mic/speaker and the text half of the assistant can start in parallel.
       `/.crosspoint/apps/` so a card shared with an Xteink works; an
       "Ứng dụng" list in Khám phá; store from the GitHub `apps/` folder over
       Wi-Fi; apps runnable in tools/sim.
-- [ ] Then the vendor's ELF apps (`tools/elf_app/`, ABI
-      `XZ_APP_ABI_VERSION == 1`): Espressif's `elf_loader` (Apache-2.0, as
-      the vendor uses it) with manifest/size/SHA256/target checks; the
-      `xz_app_api_t` table (`main/business/app_store/app_api.h` there)
-      re-implemented on our kit instead of LVGL (labels, buttons, inputs and
-      keyboard, drawing, timers, private storage, notices, keep-awake,
-      accelerometer, vibration; audio after the mic/speaker work), unbuilt
-      parts left out of the capability bits.
-- [ ] ELF apps are native code with **no sandbox**: confirm on first open,
-      trusted sources only, and an app that crashed the device is not
-      reopened at the next boot. Try the vendor's 11 apps; at least
-      calculator, calendar and Pomodoro must run.
-- Done when 2048, caro, sudoku, solitaire and Pomodoro (Lua) run on the
-  device and a failing Lua app only shows a message.
+- [ ] Two-device play (1-2 weeks): a sandboxed link API for Lua (e.g.
+      `smudge.link_*`): pair two devices with a 4-digit code shown on screen,
+      then short messages (≤ ~250 bytes) between the same app on both, on that
+      app's own channel; no raw sockets. Transport: **ESP-NOW** first (direct,
+      no router; `esp_now.h` is in ESP-IDF 6.1 for esp32s31), UDP broadcast on
+      the same Wi-Fi as a fallback, an internet relay maybe later. Turn-based
+      games need no native speed. Two-device modes for caro, cờ tướng and
+      tiến lên first. The same API in the xteink firmware would let a Metalio
+      play an Xteink (its chips have ESP-NOW too).
+- Why not the vendor's ELF apps (dropped 29 November 2026): native code with
+  no sandbox (a bug takes the firmware down; an app can read NVS, where the
+  Wi-Fi password and the AI keys live unencrypted, since NVS encryption needs
+  eFuses); their `xz_app_api_t` would have to be rebuilt on our kit without
+  LVGL and followed release by release; their 11 apps are small utilities;
+  and their networking only connects out (no UDP bind, broadcast, multicast
+  or listening), so it would not give two-device play either.
+- Done when 2048, caro, sudoku, solitaire and Pomodoro run on the device, a
+  failing app only shows a message, and two devices finish a game of caro
+  over ESP-NOW.
 
 **Game Boy emulator (3-6 weeks): Game Boy and Game Boy Color only**
 (decided 29 November 2026; no NES or other systems).
@@ -310,8 +315,8 @@ Mic/speaker and the text half of the assistant can start in parallel.
    (tabs Hôm nay / Thư viện / Khám phá / Cài đặt, pull-down quick panel,
    controls by number of choices), our own drawing kit. See
    [docs/UI.md](docs/UI.md).
-5. ~~SD-card apps~~ Decided 29 November 2026: Lua first, then the vendor's
-   ELF apps too (Phase 5).
+5. ~~SD-card apps~~ Decided 29 November 2026: Lua only, with a link API for
+   two-device play (ESP-NOW first); the vendor's ELF apps dropped (Phase 5).
 6. ~~Emulator scope~~ Decided 29 November 2026: Game Boy and Game Boy Color
    only (Phase 5).
 
