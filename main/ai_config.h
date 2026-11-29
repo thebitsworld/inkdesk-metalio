@@ -20,6 +20,9 @@ public:
     /** The assistant used by the reader and the Trợ lý screen (default xiaozhi). */
     AiVendor Provider() const;
     void SetProvider(AiVendor v);
+    /** Who answers the reader's typed questions: the provider, except that with
+     *  xiaozhi (built for speech) a vendor with a key answers (Gemini, ChatGPT, Claude). */
+    AiVendor TextProvider() const;
 
     bool HasKey(AiVendor v) const;
     std::string Key(AiVendor v) const;

@@ -25,7 +25,7 @@ constexpr UiSize kText = UiSize::kBody;
 void AiAnswerView::Run(const std::string& title, const std::string& quote, const std::vector<AiMessage>& messages) {
     title_ = title;
     quote_ = quote;
-    const AiVendor vendor = AiConfig::Get().Provider();
+    const AiVendor vendor = AiConfig::Get().TextProvider();
     vendor_ = AiVendorName(vendor);
     text_.clear();
     error_.clear();

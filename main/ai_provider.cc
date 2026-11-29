@@ -84,6 +84,27 @@ public:
         xiaozhi::Link link;
         std::string error;
         if (!xiaozhi::Open(st.config, &link, &error)) return error;
+        // Let the server's MCP handshake (initialize, tools/list) settle first, as in
+        // a voice session, where the first turn comes after it.
+        AiWebSocket::Msg m;
+        for (int64_t until = esp_timer_get_time() + 2500 * 1000; esp_timer_get_time() < until;) {
+            if (cancel && cancel->load()) return {};
+            if (!link.ws.Pop(&m, 200)) {
+                if (link.ws.Closed()) return "Xiaozhi đóng kết nối: " + link.ws.CloseReason();
+                continue;
+            }
+            XzMessage x;
+            if (m.binary || !XzParse(m.data, &x)) continue;
+            ESP_LOGI(TAG, "xiaozhi before the question: %s %s", x.type.c_str(), x.state.c_str());
+            if (x.type != "mcp") continue;
+            const aijson::Node* payload = aijson::At(&x.root, "payload");
+            std::string reply;
+            McpCall call;
+            if (payload != nullptr && McpHandle(*payload, "inkdesk-metalio", "1", &reply, &call) == McpAction::kReply) {
+                link.ws.SendText(XzMcp(link.session_id, reply));
+            }
+            until = esp_timer_get_time() + 800 * 1000; // a little longer after each one
+        }
         std::string question;
         for (const char c : messages.empty() ? std::string() : messages.back().text) {
             if (c == '\n' || c == '\r' || c == '\t') {
@@ -104,7 +125,6 @@ public:
         Resampler down(link.server_rate, 16000);
         bool answered = false, done = false;
         int64_t last = esp_timer_get_time();
-        AiWebSocket::Msg m;
         std::vector<int16_t> pcm, pcm16;
         while (!done) {
             if (cancel && cancel->load()) break;
@@ -114,7 +134,9 @@ public:
                     break;
                 }
                 if ((esp_timer_get_time() - last) / 1000 > 25000) {
-                    error = answered ? std::string() : "Xiaozhi không trả lời (mất mạng?)";
+                    error = answered ? std::string()
+                                     : "Xiaozhi không trả lời câu hỏi bằng chữ. Thêm key Gemini, ChatGPT hoặc Claude "
+                                       "trong Cài đặt › Trợ lý AI: Hỏi AI trong sách sẽ dùng key đó.";
                     break;
                 }
                 continue;

@@ -131,6 +131,16 @@ AiVendor AiConfig::Provider() const {
     return static_cast<AiVendor>(provider_);
 }
 
+AiVendor AiConfig::TextProvider() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    const AiVendor v = static_cast<AiVendor>(provider_);
+    if (v != AiVendor::kXiaozhi) return v;
+    for (const AiVendor k : {AiVendor::kGemini, AiVendor::kChatGpt, AiVendor::kClaude}) {
+        if (!keys_[static_cast<int>(k)].empty()) return k;
+    }
+    return v;
+}
+
 void AiConfig::SetProvider(AiVendor v) {
     std::lock_guard<std::mutex> lock(mu_);
     provider_ = static_cast<int>(v);

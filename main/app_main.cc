@@ -1591,7 +1591,7 @@ public:
             if (reader_.CurrentChapter() != nullptr) add(AiAsk::kSummarizeChapter, "Tóm tắt chương đến trang này", "");
         }
         reader_.Show(METALIO_REFRESH_GRAY, false); // the page under the sheet
-        const AiVendor v = AiConfig::Get().Provider();
+        const AiVendor v = AiConfig::Get().TextProvider();
         ai_sheet_.Draw(selection ? "Hỏi AI về đoạn chọn" : "Hỏi AI về trang này",
                        std::string("Trả lời bởi ") + AiVendorName(v) + " · cần Wi-Fi · đổi trong Cài đặt › Trợ lý AI", rows,
                        -1, false);
