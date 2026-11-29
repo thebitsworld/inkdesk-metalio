@@ -2,8 +2,8 @@
 
 // "Thêm" tab (more, design A+): the apps, one large row each: the file
 // manager, transferring files over Wi-Fi or USB, online libraries (OPDS),
-// KOReader sync, reading statistics and Desk; later the dictionary, a
-// translator and others.
+// KOReader sync, reading statistics, Desk, Pokémon and the Lua apps on the
+// card (Ứng dụng); later the dictionary, a translator and others.
 
 #include <string>
 #include <vector>
@@ -12,7 +12,7 @@
 
 class ExploreView {
 public:
-    enum class Item { kNone, kFiles, kOpds, kSend, kUsb, kSync, kStats, kDesk, kPokemon };
+    enum class Item { kNone, kFiles, kOpds, kSend, kUsb, kSync, kStats, kDesk, kPokemon, kApps };
 
     /** Notes under the rows that change (sync account, today's reading, the Pokémon companion). */
     void Show(const std::string& sync_note, const std::string& stats_note, const std::string& pokemon_note);

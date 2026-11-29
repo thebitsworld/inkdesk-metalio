@@ -21,10 +21,13 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     --shots) SHOTS=${args[$((i + 1))]} ;;
   esac
 done
-mkdir -p "$SD/books" "$SD/.inkdesk/cache" "$SHOTS"
+mkdir -p "$SD/books" "$SD/.inkdesk/cache" "$SD/.inkdesk/apps" "$SHOTS"
+# The Lua apps of the repository on the card (newer files only: an app's own saves stay).
+cp -ru "$R/apps/." "$SD/.inkdesk/apps/" 2>/dev/null || true
+rm -f "$SD/.inkdesk/apps/README.md" "$SD/.inkdesk/apps/catalog.json"
 OUT=$SD/.inkdesk
 # SIM_FLAGS (e.g. "-fsanitize=address,undefined -g") builds a separate copy with them.
-CACHE=$HOME/.cache/inkdesk-sim${SIM_FLAGS:+-san}
+CACHE=${SIM_CACHE:-$HOME/.cache/inkdesk-sim${SIM_FLAGS:+-san}} # SIM_CACHE: a build of its own
 BUILD=$CACHE/gen
 OBJ=$CACHE/obj
 PREV=$(mktemp -d)
@@ -43,6 +46,7 @@ cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 typedef enum { METALIO_REFRESH_CLEAN, METALIO_REFRESH_FULL, METALIO_REFRESH_GRAY, METALIO_REFRESH_FAST } metalio_refresh_t;
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray);
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
+extern "C" uint8_t metalio_panel_get_pixel(int x, int y);
 extern "C" void metalio_panel_clear(void);
 extern "C" int metalio_panel_refresh(metalio_refresh_t kind);
 extern "C" int metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
@@ -160,16 +164,17 @@ CXXSRCS=(
   "$T/sim_main.cc" "$R/main/pokemon_app.cc" "$R/main/pokemon_battle.cc" "$R/main/pokemon_move_effect.cc" "$R/main/pokemon_reading.cc" "$R"/components/pokemon_store/src/*.cpp
   $R/main/{text_page,fonts,epub_text,txt_book,hyphenator,vn_legacy,highlights,telex,suggest,note_editor,reader_view,bookmarks,settings_view,clock_view,reading_stats,stats_view,dictionary,book_search,sd_fonts,thumbnail,library_view,wifi_view,toc_view,settings,kosync_map,md5,net_util,opds,panel_view,ttf_font,battery_icon}.cc
   "$BUILD/wifi_stub.cc" "$BUILD/kosync_stub.cc"
+  $R/main/{lua_canvas,lua_apps,lua_runner,peer_link,link_radio,apps_app}.cc
   $UI_SRCS
   $ID/src/image_gray.cc
   $CT/Epub/htmlEntities.cpp $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp $CT/InflateReader/InflateReader.cpp
 )
-CSRCS=("$CT/uzlib/tinflate.c" "$CT/uzlib/uzlib_checksums.c")
+CSRCS=("$CT/uzlib/tinflate.c" "$CT/uzlib/uzlib_checksums.c" "$R"/components/lua/src/*.c)
 PRE=("$BUILD/hyph.o" "$BUILD/vendor_decoders.o" "$BUILD/qrcodegen.o")
 FLAGS="-std=gnu++20 -O1 -w -MMD -MP ${SIM_FLAGS:-} -I$R/components/pokemon_core/src -I$BUILD/gen -DCROSSINK_ENABLE_POKEMON=1 -DPOKEMON_SERVICE_HOST_TEST=1 \
   -I$R/components/pokemon_store/src -I$R/components/pokemon_store/include -I$SDLROOT/usr/include/SDL2 -I$SDLROOT/usr/include/x86_64-linux-gnu \
   -I$BUILD/inc -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory -I$CT/compat -I$CT/fonts -I$CT/Epub -I$R/main \
-  -I$R/components/stb_truetype -I$DK -I$R/components/qrcodegen -I$ID/include -I$ID/src \
+  -I$R/components/stb_truetype -I$R/components/lua/src -I$DK -I$R/components/qrcodegen -I$ID/include -I$ID/src \
   -DINKDESK_CACHE_DIR=\\\"$OUT/cache\\\" -DINKDESK_NOTES_DIR=\\\"$OUT/notes\\\" -DINKDESK_DICT_DIR=\\\"$OUT/dict\\\" \
   -DINKDESK_FONT_DIR=\\\"$OUT/fonts\\\" -DMETALIO_SD_MOUNT=\\\"$SD\\\""
 MK=$CACHE/Makefile
@@ -185,7 +190,7 @@ MK=$CACHE/Makefile
   for s in "${CSRCS[@]}"; do
     o="$OBJ/$(echo "$s" | md5sum | cut -c1-8)_$(basename "$s").o"
     OBJS="$OBJS $o"
-    printf '%s: %s\n\tgcc -O1 -w -I%s -c $< -o $@\n' "$o" "$s" "$CT/uzlib"
+    printf '%s: %s\n\tgcc -O2 -w %s -I%s -c $< -o $@\n' "$o" "$s" "${SIM_FLAGS:-}" "$CT/uzlib"
   done
   printf '%s: %s %s\n\tg++ $^ %s -l:libSDL2-2.0.so.0 -lm -o $@\n' "$CACHE/sim" "$OBJS" "${PRE[*]}" "${SIM_FLAGS:-}"
 } > "$MK"

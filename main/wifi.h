@@ -33,6 +33,10 @@ public:
     bool ConnectKnown(const std::string& ssid);
     /** Stop Wi-Fi (the radio off). */
     void Stop();
+    /** The radio on as a station without joining a network (two-device play over ESP-NOW). */
+    bool StartRadio() { return Start(); }
+    /** The radio is on (joined or not). */
+    bool RadioOn() const { return started_; }
 
     bool Connected() const { return connected_; }
     const std::string& Ip() const { return ip_; }

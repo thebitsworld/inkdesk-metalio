@@ -61,6 +61,9 @@ void metalio_panel_clear(void);
 /** Set one pixel in logical portrait coordinates; gray 0 (black) .. 15 (white). */
 void metalio_panel_pixel(int x, int y, uint8_t gray);
 
+/** Gray (0..15) of one pixel in logical portrait coordinates (turned like metalio_panel_pixel); 15 outside. */
+uint8_t metalio_panel_get_pixel(int x, int y);
+
 /** Fill a rectangle in logical portrait coordinates. */
 void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);
 
