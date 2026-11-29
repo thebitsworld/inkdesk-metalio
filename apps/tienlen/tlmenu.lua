@@ -25,6 +25,9 @@ local function items()
         out[#out + 1] = { label = "vs Device: " .. name, act = i,
                           note = string.format("Won %d of %d hands", st[1], st[2]) }
     end
+    if smudge.has_link and smudge.has_link() then
+        out[#out + 1] = { label = "Two readers", act = -4, note = "Hai máy: ghép bằng mã 4 số" }
+    end
     out[#out + 1] = { label = "Reset points", act = -2, note = "Start the points table from zero" }
     out[#out + 1] = { label = "Exit", act = -1 }
     return out
@@ -34,6 +37,8 @@ local function choose(item)
     if not item then return end
     if item == "exit" or item.act == -1 then
         smudge.exit()
+    elseif item.act == -4 then
+        S.linkStart()
     elseif item.act == -2 then
         S.points, S.handsPlayed, S.leader = { 0, 0, 0, 0 }, 0, 0
         S.saveTable()

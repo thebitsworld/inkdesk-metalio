@@ -765,7 +765,8 @@
         "sprites/diamonds.raw",
         "sprites/diamonds16.raw",
         "sprites/hearts.raw",
-        "sprites/hearts16.raw"
+        "sprites/hearts16.raw",
+        "link.lua"
       ]
     },
     {
@@ -1082,6 +1083,21 @@
         "main.lua",
         "menu.lua",
         "opts.lua"
+      ]
+    },
+    {
+      "id": "pomodoro",
+      "name": "Pomodoro",
+      "version": "1.0.0",
+      "author": "inkdesk",
+      "description": "Hẹn giờ Pomodoro: tập trung 25 phút, nghỉ ngắn, nghỉ dài sau 4 phiên",
+      "files": [
+        "manifest.json",
+        "main.lua",
+        "logic.lua",
+        "icon.raw",
+        "guide.md",
+        "guide.vi.md"
       ]
     }
   ]

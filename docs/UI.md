@@ -22,6 +22,16 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
 - **Thêm** (`explore_view`, more): the apps: file manager, transferring
   files over Wi-Fi (the file manager web page) or USB, online libraries,
   KOReader sync, reading statistics, Desk; later dictionary, translator.
+- **Ứng dụng** (`apps_app`, in Thêm): the Lua apps on the card
+  (`.inkdesk/apps`, and `.crosspoint/apps` of a card shared with an Xteink),
+  seven a page with icon, name, a line of description and "?" for the
+  guide. A tap opens the app, holding a row its page (open, guide, display:
+  Phóng to / Giữa / Toàn màn). In an app: BOOT and the left touch key are
+  "back", held they leave the app; Vol+/Vol− up/down; the middle and right
+  touch keys left/right, the right one held "confirm". "Chơi hai máy"
+  (`smudge.link_pair`): Tạo phòng shows a 4-digit code, Vào phòng types it.
+  No quick panel while an app runs. A script error shows its message with
+  Mở lại / Đóng.
 - **Quản lý tệp** (`files_view`, `file_ops`): the card's folders and files;
   a tap opens a folder, a book, or a .bin in the update screen; holding an
   entry: open, rename, delete (asked twice); "+ Thư mục mới". The open

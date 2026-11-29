@@ -17,7 +17,7 @@ local THINK_MS = 1800
 local S = {
     LEVELS = { "Easy", "Normal", "Hard" },
     w = 480, h = 800, m = {}, touch = false,
-    mode = 2,          -- 1..3 against the device at that level, 4 two players
+    mode = 2,          -- 1..3 against the device at that level, 4 two players, 5 two readers (link)
     human = C.X,       -- your mark against the device
     youFirst = true,   -- against the device: you play X (X always moves first)
     game = nil,
@@ -32,6 +32,10 @@ local thinkingDrawn = false
 
 local function rand(n) return math.random(1, n) end
 function S.vsDevice() return S.mode <= #S.LEVELS end
+S.LINK = #S.LEVELS + 2
+-- Two readers (smudge.link_*): the host plays X and moves first, the guest O.
+function S.vsLink() return S.mode == S.LINK end
+S.linkNote = nil -- "the other reader left", shown on the board
 
 -- The cursor on the last move, or the centre.
 function S.cursorToLast()
@@ -42,7 +46,7 @@ end
 
 local function saveGame()
     local g = S.game
-    local keep = g and g.winner == 0 and g.n > 0
+    local keep = g and g.winner == 0 and g.n > 0 and not S.vsLink()
     smudge.save("game", keep and (S.mode .. "#" .. S.human .. "#" .. C.encode(g)) or "")
 end
 
@@ -94,8 +98,10 @@ function S.place(i)
     local game = S.game
     S.pending = nil
     if game.winner ~= 0 or S.thinking then return end
-    if S.vsDevice() and game.turn ~= S.human then return end
+    if (S.vsDevice() or S.vsLink()) and game.turn ~= S.human then return end
+    if S.vsLink() and smudge.link_state() ~= "paired" then return end
     if not C.play(game, i) then return end
+    if S.vsLink() then smudge.link_send("m" .. i) end
     finishIfOver()
     startThinking()
     smudge.request_update()
@@ -116,6 +122,70 @@ local function deviceMove()
     finishIfOver()
     S.cursorToLast()
     smudge.request_update()
+end
+
+-- Two readers ------------------------------------------------------------------
+-- Messages: "m<cell>" a move, "n" a new game. Both readers keep the same board.
+
+function S.linkStart()
+    if smudge.has_link and smudge.has_link() then smudge.link_pair() end
+end
+
+function S.linkNewGame(send)
+    S.mode = S.LINK
+    S.game = C.new()
+    S.human = smudge.link_role() == "host" and C.X or C.O
+    S.linkNote = nil
+    S.cursorToLast()
+    if send then smudge.link_send("n") end
+    S.show("board")
+end
+
+-- Leaving a game on two readers: the link closes; the board stays, for two players here.
+function S.linkLeave()
+    if not S.vsLink() then return end
+    smudge.link_close()
+    S.mode = #S.LEVELS + 1
+end
+
+function on_link(event, data)
+    if event == "paired" then
+        S.linkNewGame(false)
+    elseif event == "message" and S.vsLink() then
+        if data == "n" then
+            S.linkNewGame(false)
+        else
+            local i = tonumber(data:match("^m(%d+)$"))
+            local game = S.game
+            if i and game and game.winner == 0 and game.turn ~= S.human then
+                C.play(game, i)
+                S.cursorToLast()
+            end
+        end
+        smudge.request_update()
+    elseif (event == "lost" or event == "closed") and S.vsLink() then
+        S.linkNote = event == "lost" and "Mất kết nối với máy kia" or "Máy kia đã rời ván"
+        S.mode = #S.LEVELS + 1 -- the board stays, now for two players on this reader
+        smudge.request_update()
+    end
+end
+
+-- Test hooks for the host test (tools/host-render/test_lua_apps.cc): no key is named like this.
+local function testHook(btn)
+    if btn == "test_host" then
+        smudge.save("test_code", smudge.link_host() or "")
+    elseif btn == "test_join" then
+        smudge.link_join(smudge.load("test_code", ""))
+    elseif btn:match("^test_move_") then
+        S.place(tonumber(btn:match("(%d+)$")))
+    elseif btn == "test_state" then
+        local g = S.game
+        smudge.save("test_state_" .. tostring(smudge.link_role()),
+            (g and C.encode(g) or "") .. " winner=" .. tostring(g and g.winner))
+    else
+        return false
+    end
+    return true
 end
 
 -- Callbacks ------------------------------------------------------------------
@@ -158,6 +228,7 @@ end
 
 function on_button(btn, pressed)
     if not pressed then return end
+    if testHook(btn) then return end
     loadScreen()
     screen.button(btn)
 end

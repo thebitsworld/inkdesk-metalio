@@ -1,8 +1,9 @@
 {
   "id": "caro",
   "name": "Caro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "xteink-pokemon-game",
-  "description": "Gomoku (cờ caro) on a 15x15 board: five in a row wins. Against the device at three levels or a friend, with take-backs and saved games",
-  "entry": "main.lua"
+  "description": "Gomoku (cờ caro) on a 15x15 board: five in a row wins. Against the device at three levels or a friend, with take-backs and saved games; or on two readers (ESP-NOW)",
+  "entry": "main.lua",
+  "link": true
 }

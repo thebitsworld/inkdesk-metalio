@@ -91,9 +91,9 @@ local function statusText()
     if game.result then
         if game.result == "draw" then return "Draw: " .. game.reason end
         local how = game.reason == "stalemate" and " (no moves left)" or " by checkmate"
-        if vsDevice then
+        if vsDevice or S.vsLink() then
             return ((game.result == "red") == (S.human == C.RED)) and "You win" .. how .. "!" or
-                       "The device wins" .. how
+                       (S.vsLink() and "The other reader wins" or "The device wins") .. how
         end
         return (game.result == "red" and "Red" or "Black") .. " wins" .. how .. "!"
     end
@@ -102,6 +102,7 @@ local function statusText()
     if S.note then return S.note end
     if C.inCheck(game, game.side) then return "Check!" end
     if vsDevice then return "Your move" end
+    if S.vsLink() then return game.side == S.human and "Your move" or "Waiting for the other reader" end
     return (game.side == C.RED and "Red" or "Black") .. " to move"
 end
 
@@ -113,14 +114,14 @@ local function layout()
     B = S.B or {}
     B.x, B.y, B.cell = (S.w - 8 * cell) // 2, top + cell // 2 + (avail - 10 * cell) // 3, cell
     S.B = B
-    flip = S.vsDevice() and S.human == C.BLACK
+    flip = (S.vsDevice() or S.vsLink()) and S.human == C.BLACK
     S.flip = flip
 end
 
 function V.draw()
     local game = S.game
     layout()
-    smudge.header("Xiangqi", S.vsDevice() and S.LEVELS[S.mode].name or "2 players")
+    smudge.header("Xiangqi", S.vsDevice() and S.LEVELS[S.mode].name or (S.vsLink() and "2 readers" or "2 players"))
     local top = S.m.top_padding + S.m.header_height + 6
     local text = statusText()
     local bx = S.w - 96

@@ -224,16 +224,24 @@ Mic/speaker and the text half of the assistant can start in parallel.
 **Apps from the SD card (3-5 weeks): Lua only, with two-device play**
 (decided 29 November 2026; no vendor ELF apps; details in
 [docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md)).
-- [ ] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
-      54 apps there, sandboxed to the app's own folder): `LuaRunner` with a
-      PSRAM heap cap (~2 MB per app) and a bytecode cache; `smudge.*` drawn
-      on our kit at 684x1216 / 16 grays (apps written for 1-bit 480x800:
-      centred or scaled per app), touch, BOOT = back, volume keys.
-- [ ] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
-      `/.crosspoint/apps/` so a card shared with an Xteink works; an
-      "Ứng dụng" list in Khám phá; store from the GitHub `apps/` folder over
-      Wi-Fi; apps runnable in tools/sim.
-- [ ] Two-device play (1-2 weeks): a sandboxed link API for Lua (e.g.
+- [x] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
+      its 52 apps are in `apps/`, plus our Pomodoro): `main/lua_runner` with
+      a 2 MB PSRAM heap per app, a bytecode cache on the card, a sandbox
+      (own folders only, no io/os system calls, no bytecode, 15 s per
+      callback), run on its own 48 KB PSRAM stack (`lua_task`); an error
+      shows a message. `smudge.*` drawn by `main/lua_canvas` at 684x1216 / 16
+      grays: 480x800 scaled (default), centred, or the whole panel, per app
+      (manifest `display`, or the app's page); touch, long press, BOOT = back,
+      volume and touch keys (`apps_app.h`). *Not yet tried on the device.*
+- [x] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
+      `/.crosspoint/apps/`; "Ứng dụng" in Thêm with icon, name, guide ("?"),
+      an app's page (open, guide, display); apps run in tools/sim
+      (`app <id>` script step) and in `tools/host-render/test_lua_apps.sh`.
+- [ ] App store from the GitHub `apps/` folder over Wi-Fi (`catalog.json`).
+- [x] Two-device play (`main/peer_link`, `main/link_radio`; API and wire
+      format in `apps/README.md`): host test with two simulated peers passes,
+      caro, cờ tướng and tiến lên play whole games over it in the host test.
+      *Not yet tried between two devices.* Plan was: a sandboxed link API for Lua (e.g.
       `smudge.link_*`): pair two devices with a 4-digit code shown on screen,
       then short messages (≤ ~250 bytes) between the same app on both, on that
       app's own channel; no raw sockets. Transport: **ESP-NOW** first (direct,

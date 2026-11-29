@@ -67,6 +67,15 @@ random numbers each run), `--sd DIR`, `--book FILE`, `--shots DIR`.
 | `shot NAME` | save the screen |
 | `fxshots` | from now on, save the screen at every frame of a move effect (`fx01`, `fx02`, ...) |
 | `type TEXT` / `cancel` | finish the on-screen keyboard with TEXT, or cancel it |
+| `apps` / `app ID` | Thêm › Ứng dụng / open the Lua app ID |
+| `ukey NAME` | a key to the app: back, up, down, left, right, confirm, quit (BOOT held) |
+| `wait MS` | let MS milliseconds pass (the app's on_update runs) |
+| `apperror` | print the app's error, if any |
+
+**Lua apps**: `sim.sh` copies the repository's `apps/` to `<card>/.inkdesk/apps`
+(newer files only). In the window the arrow keys and Enter are the app's
+keys. Two simulators on one PC can play two-reader games: they talk UDP on
+127.0.0.1, ports 47820-47823. `SIM_CACHE=DIR` builds into a cache of its own.
 
 Example: `bash tools/sim/sim.sh --seed 7 --script "explore; tap 300,1040; shot choose"`
 

@@ -20,7 +20,7 @@ local S = {
         { name = "Hard", depth = 3, random = 0 },
     },
     w = 480, h = 800, m = {}, touch = false,
-    mode = 2,          -- 1..3 against the device at that level, 4 two players
+    mode = 2,          -- 1..3 against the device at that level, 4 two players, 5 two readers (link)
     human = C.RED,     -- your side in this game against the device
     side = C.RED,      -- your side in the next new game (the menu's choice)
     game = nil,
@@ -42,6 +42,9 @@ local thinkingDrawn = false
 
 local function rand(n) return math.random(1, n) end
 function S.vsDevice() return S.mode <= #S.LEVELS end
+S.LINK = #S.LEVELS + 2
+-- Two readers (smudge.link_*): the host plays Red (moves first), the guest Black.
+function S.vsLink() return S.mode == S.LINK end
 
 -- game.lua, loaded for the moment it is needed: callers keep it in a local.
 function S.rules() return smudge.dofile("game.lua")(C) end
@@ -91,9 +94,11 @@ function S.newGame(mode)
     S.mode, S.human, S.restart = mode, S.side, true
 end
 
-function S.play(mv)
+-- `remote`: the other reader's move (not sent back).
+function S.play(mv, remote)
     local game = S.game
     S.rules().play(game, mv)
+    if S.vsLink() and not remote then smudge.link_send("m" .. mv) end
     S.note, S.deviceMoved = nil, false
     if game.result and S.vsDevice() then
         local r = S.records[S.mode]
@@ -122,6 +127,84 @@ local function deviceMove()
     else
         S.refresh()
     end
+end
+
+-- Two readers ------------------------------------------------------------------
+-- Messages: "m<move>" a move (from + 256 * to), "n" a new game.
+
+function S.linkStart()
+    if smudge.has_link and smudge.has_link() then smudge.link_pair() end
+end
+
+function S.linkNewGame(send)
+    S.mode = S.LINK
+    S.human = smudge.link_role() == "host" and C.RED or C.BLACK
+    S.restart = true
+    S.note = nil
+    if send then smudge.link_send("n") end
+    S.show("board")
+end
+
+function S.linkLeave()
+    if not S.vsLink() then return end
+    smudge.link_close()
+    S.mode = #S.LEVELS + 1 -- the game goes on for two players on this reader
+end
+
+-- The game of now, the restart asked for done (a move can come before the next draw).
+local function settle()
+    if S.restart then
+        S.restart, S.game, S.legal = nil, nil, nil
+        collectgarbage("collect")
+        S.game = S.rules().new()
+        S.refresh()
+    end
+end
+
+function on_link(event, data)
+    if event == "paired" then
+        S.linkNewGame(false)
+    elseif event == "message" and S.vsLink() then
+        if data == "n" then
+            S.linkNewGame(false)
+            return
+        end
+        settle()
+        local mv = tonumber(data:match("^m(%d+)$"))
+        local game = S.game
+        if mv and game and not game.result and game.side ~= S.human then
+            for _, m in ipairs(S.legal or {}) do
+                if m == mv then
+                    S.play(mv, true)
+                    S.note = "Other reader moved"
+                    break
+                end
+            end
+        end
+        smudge.request_update()
+    elseif (event == "lost" or event == "closed") and S.vsLink() then
+        S.mode = #S.LEVELS + 1
+        S.note = event == "lost" and "Lost the other reader" or "The other reader left"
+        smudge.request_update()
+    end
+end
+
+-- Test hooks for the host test (tools/host-render/test_lua_apps.cc).
+local function testHook(btn)
+    if btn == "test_host" then
+        smudge.save("test_code", smudge.link_host() or "")
+    elseif btn == "test_join" then
+        smudge.link_join(smudge.load("test_code", ""))
+    elseif btn == "test_first" then -- the first legal move, on your turn
+        settle()
+        if S.game and S.game.side == S.human and S.legal and S.legal[1] then S.play(S.legal[1]) end
+    elseif btn == "test_state" then
+        settle()
+        smudge.save("test_state_" .. tostring(smudge.link_role()), S.game and S.game.history or "")
+    else
+        return false
+    end
+    return true
 end
 
 -- Callbacks ------------------------------------------------------------------
@@ -161,12 +244,13 @@ function on_update()
 end
 
 function on_exit()
-    local keep = S.game and not S.game.result
+    local keep = S.game and not S.game.result and not S.vsLink()
     smudge.save("game", keep and (S.mode .. "#" .. S.human .. "#" .. S.game.history) or "")
 end
 
 function on_button(btn, pressed)
     if not pressed or S.thinking then return end
+    if testHook(btn) then return end
     loadScreen(S.want == "menu" and "menu" or "input")
     screen.button(btn)
 end

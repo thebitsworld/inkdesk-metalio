@@ -16,14 +16,16 @@ end
 local function move(pass)
     local g = S.game
     if g.over or g.turn ~= 1 then return end
-    local G = S.rules()
-    local why
-    if pass then why = G.pass(g, 1) else why = G.play(g, 1, S.selected()) end
+    local why = S.humanMove(pass, S.selected())
     if why then return refused(why) end
+    if S.link == "guest" then -- the host answers with the new table (or why not)
+        S.note = "Sent to the host..."
+        smudge.request_update()
+        return
+    end
     S.sel, S.note = {}, nil
     local n = #g.hands[1]
     if S.cursor > n then S.cursor = math.max(1, n) end
-    S.afterMove(G)
 end
 
 local function toggle(k)
@@ -35,13 +37,20 @@ local function toggle(k)
 end
 
 local function nextHand()
+    if S.link == "guest" then
+        smudge.link_send("d")
+        return
+    end
     S.deal = S.level
     smudge.request_update()
 end
 
 function V.button(btn)
     local g = S.game
-    if btn == "back" then return S.show("menu") end
+    if btn == "back" then
+        S.linkLeave()
+        return S.show("menu")
+    end
     if g.over then
         if btn == "confirm" then nextHand() end
         return
@@ -66,7 +75,10 @@ end
 
 function V.tap(x, y)
     local g = S.game
-    if smudge.in_rect(x, y, S.w - 96, L.top - 2, 80, 34) then return S.show("menu") end
+    if smudge.in_rect(x, y, S.w - 96, L.top - 2, 80, 34) then
+        S.linkLeave()
+        return S.show("menu")
+    end
     if g.over then return nextHand() end
     if g.turn == 1 then
         if smudge.in_rect(x, y, L.playX, L.btnY, L.btnW, L.btnH) then return move(false) end

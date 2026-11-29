@@ -450,6 +450,45 @@ static void TestCaroTwoReaders() {
     t.b->Exit();
 }
 
+// Xiangqi and Tien Len on two readers: each reader makes its moves by a test hook
+// (`move`: the first legal move, or what the computer would play) and both must
+// end with the same game.
+static void TestTwoReaderGame(const std::string& id, const std::string& move, int turns, int steps) {
+    if (!AppById(id).link) return;
+    TwoReaders t(id);
+    CHECK(t.a->Start() && t.b->Start(), "%s starts on both", id.c_str());
+    t.a->Button("test_host");
+    t.b->Button("test_join");
+    for (int i = 0; i < 300; ++i) t.Step();
+    int hands_over = 0;
+    for (int m = 0; m < turns; ++m) {
+        if (id == "tienlen" && m == turns / 2) { // a second hand, whatever the first one did
+            t.a->Button("test_state");
+            std::string st;
+            lua_apps::ReadFile(lua_apps::DataRoot() + "/tienlen/test_state_host.dat", &st);
+            if (st.find("|1|") != std::string::npos) ++hands_over;
+            t.a->Button("test_next");
+            for (int i = 0; i < steps; ++i) t.Step();
+        }
+        t.a->Button(move.c_str());
+        t.b->Button(move.c_str());
+        for (int i = 0; i < steps; ++i) t.Step();
+    }
+    for (int i = 0; i < 200; ++i) t.Step(); // the last table on its way to the guest
+    t.a->Button("test_state");
+    t.b->Button("test_state");
+    std::string ra, rb;
+    lua_apps::ReadFile(lua_apps::DataRoot() + "/" + id + "/test_state_host.dat", &ra);
+    lua_apps::ReadFile(lua_apps::DataRoot() + "/" + id + "/test_state_guest.dat", &rb);
+    std::fprintf(stderr, "%s: host  %s\n%s: guest %s\n", id.c_str(), ra.c_str(), id.c_str(), rb.c_str());
+    CHECK(ra.size() > 8 && ra == rb, "%s: the same game on both readers", id.c_str());
+    if (id == "tienlen") std::fprintf(stderr, "tienlen: first hand over by midway: %d\n", hands_over);
+    CHECK(!t.a->HasError() && !t.b->HasError(), "%s: no errors: %s / %s", id.c_str(), t.a->Error().c_str(),
+          t.b->Error().c_str());
+    t.a->Exit();
+    t.b->Exit();
+}
+
 // ---- 5. Every app ---------------------------------------------------------------------------------
 
 static void TestAllApps(const std::string& only) {
@@ -522,6 +561,8 @@ int main(int argc, char** argv) {
         TestSandbox();
         TestLinkApps();
         TestCaroTwoReaders();
+        TestTwoReaderGame("xiangqi", "test_first", 12, 40);
+        TestTwoReaderGame("tienlen", "test_auto", 80, 120);
     }
     TestAllApps(only);
     std::fprintf(stderr, "%d checks, %d failed\n", g_checks, g_failures);

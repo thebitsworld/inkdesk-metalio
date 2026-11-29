@@ -59,6 +59,8 @@ AppsApp::~AppsApp() { Close(); }
 
 void AppsApp::Close() {
     if (runner_) Stop(false);
+    screen_ = Screen::kList;
+    metalio_panel_set_rotation(0);
     if (link_) {
         link_->Close();
         link_->Poll(host_.AppsMillis()); // the radio off
@@ -804,6 +806,7 @@ void AppsApp::Tick() {
 }
 
 void AppsApp::Suspend() {
+    metalio_panel_set_rotation(0); // the resting screen is drawn upright; Redraw turns the app back
     if (link_ && link_->state() != peer_link::PeerLink::State::kOff) {
         link_->Close();
         link_->Poll(host_.AppsMillis());

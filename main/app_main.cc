@@ -58,6 +58,9 @@
 #include "txt_book.h"
 #include "usb_view.h"
 #include "explore_view.h"
+#include "apps_app.h"
+#include "link_radio.h"
+#include "lua_task.h"
 #include "file_ops.h"
 #include "files_view.h"
 #include "gesture.h"
@@ -108,6 +111,7 @@ enum class Mode {
     Update,     // firmware update (Settings › Cập nhật phần mềm)
     Files,      // the file manager (Thêm › Quản lý tệp)
     Pokemon,    // Thêm › Pokémon: choosing the first companion, then its card
+    Apps,       // Thêm › Ứng dụng: the Lua apps on the card (apps_app.h)
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -331,6 +335,7 @@ public:
     /** A long press means something here (selecting words in the reader). */
     bool WantsLongPress() const {
         if (mode_ == Mode::Library) return true; // hold a book: its sheet
+        if (mode_ == Mode::Apps) return true;    // an app's row (its page); in an app, on_touch "long_press"
         return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
                !reader_.MenuOpen() && !edge_active_;
     }
@@ -392,6 +397,9 @@ public:
             break;
         case Mode::Pokemon:
             pokemon_app_.Touch(p.start_x, p.start_y, g);
+            break;
+        case Mode::Apps:
+            apps_app_.Touch(p.start_x, p.start_y, g);
             break;
         case Mode::Desk:
             if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
@@ -1574,7 +1582,7 @@ public:
     }
 
     /** Volume keys in a book act on release, so that holding them can step chapters. */
-    bool WantsKeyHold() const { return ReadingPage(); }
+    bool WantsKeyHold() const { return ReadingPage() || mode_ == Mode::Apps; }
 
     // The page of a book, nothing over it: the keys do what Settings › Phím gives them.
     bool ReadingPage() const {
@@ -1671,6 +1679,17 @@ public:
             return;
         }
         if (mode_ == Mode::NoteEdit || mode_ == Mode::Usb) return;
+        if (mode_ == Mode::Apps && apps_app_.Running()) { // left back (held: Hôm nay), middle left, right right (held: confirm)
+            if (key == 0) {
+                if (long_press) HoldHome();
+                else apps_app_.Back();
+            } else if (key == 1) {
+                apps_app_.Key("left");
+            } else {
+                apps_app_.Key(long_press ? "confirm" : "right");
+            }
+            return;
+        }
         // Elsewhere (the owner's layout): left back one level, held Hôm nay;
         // middle to the left (previous page), right to the right.
         if (key == 0) {
@@ -1686,6 +1705,9 @@ public:
     void HoldHome() {
         if (mode_ == Mode::Quick) mode_ = quick_under_;
         switch (mode_) {
+        case Mode::Apps:
+            apps_app_.Close(); // the app ends (on_exit), the link and its radio off
+            break;
         case Mode::Reader:
         case Mode::Toc:
         case Mode::Highlights:
@@ -1741,6 +1763,9 @@ public:
         case Mode::Pokemon:
             pokemon_app_.Back();
             break;
+        case Mode::Apps:
+            apps_app_.Back();
+            break;
         default:
             OnKey(kBoot); // each screen's own back (the reader's menu, the contents, the network screens)
             break;
@@ -1748,6 +1773,11 @@ public:
     }
 
     void OnKeyLong(int k) {
+        if (mode_ == Mode::Apps) { // BOOT held: out of the app, whatever it does; a volume key held: once more
+            if (k == kBoot) apps_app_.ForceQuit();
+            else OnKey(k);
+            return;
+        }
         if (!ReadingPage()) return;
         RunAction(KeyMap::Get().Long(InputOf(k)));
     }
@@ -1821,6 +1851,10 @@ public:
         case Mode::Pokemon:
             if (k == kBoot) pokemon_app_.Back();
             break;
+        case Mode::Apps:
+            if (k == kBoot) apps_app_.Back();
+            else apps_app_.Key(k == kVolUp ? "up" : "down");
+            break;
         case Mode::Desk:
             if (k == kBoot) GoTab(tab_);
             else desk_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight, DeskData());
@@ -1884,6 +1918,10 @@ public:
 
     // Standby after the configured idle time without touch or keys (vendor: 5 minutes).
     void MaybeStandby() {
+        if (mode_ == Mode::Apps && apps_app_.KeepAwake()) { // a running timer, a game on two readers
+            NoteActivity();
+            return;
+        }
         if (mode_ == Mode::Usb || (mode_ == Mode::Desk && metalio_battery().charging)) {
             NoteActivity(); // never while the card is on the PC, the test screen or Desk on the charger
             return;
@@ -1898,6 +1936,7 @@ public:
         TrackReading();
         CheckLightSchedule();
         PollTransfer();
+        if (mode_ == Mode::Apps) apps_app_.Tick(); // on_update, the link, a redraw the app asked for
     }
 
     // Reading time: activity while a book is on screen counts (ReadingStats);
@@ -2108,6 +2147,9 @@ private:
         case Mode::Pokemon:
             pokemon_app_.Redraw();
             break;
+        case Mode::Apps:
+            apps_app_.Redraw();
+            break;
         case Mode::Desk:
             ShowDesk();
             break;
@@ -2144,6 +2186,7 @@ private:
         server_.Stop(); // no radio in standby
         // The screen under the quick panel first: it is the one the checks below are about.
         if (mode_ == Mode::Quick) mode_ = quick_under_;
+        if (mode_ == Mode::Apps) apps_app_.Suspend(); // a link closes before Wi-Fi goes off below
         if (mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights) {
             PushQuietly(); // automatic sync: the place before sleeping
         }
@@ -2451,6 +2494,14 @@ private:
             pokemon_from_today_ = false;
             mode_ = Mode::Pokemon;
             pokemon_app_.Open();
+            break;
+        case ExploreView::Item::kApps:
+            if (!sd_ok_) {
+                DrawBanner("Cần thẻ nhớ: ứng dụng nằm trên thẻ");
+                break;
+            }
+            mode_ = Mode::Apps;
+            apps_app_.Open();
             break;
         case ExploreView::Item::kNone:
             break;
@@ -2892,6 +2943,7 @@ private:
     // ---- The quick panel ----
     bool QuickAllowed() const {
         return mode_ != Mode::NoteEdit && mode_ != Mode::Usb && mode_ != Mode::Quick &&
+               !(mode_ == Mode::Apps && apps_app_.Running()) && // an app has the whole screen (and turns it)
                !(mode_ == Mode::Desk && desk_.Rotation() != 0) && // the panel reads touches the right way up only
                !(mode_ == Mode::Reader && (reader_.Selecting() || reader_.NoteOpen()));
     }
@@ -3034,6 +3086,22 @@ private:
     };
     PokemonHost pokemon_host_{*this};
     PokemonApp pokemon_app_{pokemon_host_};
+
+    // Thêm › Ứng dụng (apps_app.h) and what it asks of the app: Lua on its own
+    // stack in PSRAM (lua_task.h), the radio for two-device play.
+    struct AppsHost : AppsApp::Host {
+        explicit AppsHost(App& a) : app(a) {}
+        void AppsExit() override { app.ShowExplore(); }
+        uint32_t AppsMillis() override { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+        peer_link::Transport* AppsRadio() override { return link_radio::DeviceTransport(); }
+        void AppsRun(const std::function<void()>& fn) override { lua_task::Run(fn); }
+        void AppsOnMain(const std::function<void()>& fn) override { lua_task::OnMain(fn); }
+        void AppsYield() override { lua_task::Yield(); }
+        int AppsBattery() override { return std::max(0, metalio_battery().level); }
+        App& app;
+    };
+    AppsHost apps_host_{*this};
+    AppsApp apps_app_{apps_host_};
     PokemonReading pokemon_reading_;
     std::function<void(bool, const std::string&)> pk_typing_done_;
     bool pokemon_from_today_ = false; // opened from the Today card: back there on leaving

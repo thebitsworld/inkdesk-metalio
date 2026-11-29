@@ -1,0 +1,9 @@
+{
+  "id": "pomodoro",
+  "name": "Pomodoro",
+  "version": "1.0.0",
+  "author": "inkdesk",
+  "description": "Hẹn giờ Pomodoro: tập trung 25 phút, nghỉ ngắn, nghỉ dài sau 4 phiên; đếm số phiên trong ngày",
+  "entry": "main.lua",
+  "prevent_sleep": true
+}

@@ -8,7 +8,8 @@ local V = {}
 
 local function humanTurn()
     local game = S.game
-    return not game.result and not S.thinking and (not S.vsDevice() or game.side == S.human)
+    if S.vsLink() and smudge.link_state() ~= "paired" then return false end
+    return not game.result and not S.thinking and ((not S.vsDevice() and not S.vsLink()) or game.side == S.human)
 end
 
 -- Confirm or a tap on a point: pick up a piece, or move the one picked up.
@@ -43,10 +44,12 @@ function V.button(btn)
             S.picked = nil
             smudge.request_update()
         else
+            S.linkLeave()
             S.show("menu")
         end
     elseif S.game.result then
         if btn == "confirm" then
+            if S.vsLink() then S.linkNewGame(true) return end
             S.newGame(S.mode)
             smudge.request_update()
         end
@@ -66,10 +69,12 @@ end
 
 function V.tap(x, y)
     if smudge.in_rect(x, y, S.w - 96, S.m.top_padding + S.m.header_height + 6, 80, 34) then
+        S.linkLeave()
         S.show("menu")
         return
     end
     if S.game.result then
+        if S.vsLink() then S.linkNewGame(true) return end
         S.newGame(S.mode)
         smudge.request_update()
         return

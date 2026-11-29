@@ -25,10 +25,15 @@ local function statusText()
     local game = S.game
     if game.winner == -1 then return "Draw: the board is full" end
     if game.winner > 0 then
-        if S.vsDevice() then return game.winner == S.human and "You win!" or "The device wins" end
+        if S.vsDevice() or S.vsLink() then
+            return game.winner == S.human and "You win!" or (S.vsLink() and "The other reader wins" or "The device wins")
+        end
         return markName(game.winner) .. " wins!"
     end
     if S.thinking then return "Device is thinking..." end
+    if S.vsLink() then
+        return game.turn == S.human and ("Your move (" .. markName(S.human) .. ")") or "Waiting for the other reader"
+    end
     if S.vsDevice() then return "Your move (" .. markName(S.human) .. ")" end
     return markName(game.turn) .. " to move"
 end
@@ -82,7 +87,7 @@ end
 
 function V.draw()
     local game = S.game
-    smudge.header("Caro", S.vsDevice() and S.LEVELS[S.mode] or "2 players")
+    smudge.header("Caro", S.vsDevice() and S.LEVELS[S.mode] or (S.vsLink() and "2 readers" or "2 players"))
     local top = contentTop()
     local text = statusText()
     local bx = menuButtonX()
@@ -103,6 +108,7 @@ function V.draw()
     elseif game.n > 0 then
         below = "Move " .. game.n
     end
+    if S.linkNote then below = S.linkNote end
     if below then smudge.centered_text(y0 + N * cell + 8, below, "ui10", "regular", true) end
     if S.touch then
         smudge.button_hints("", "", "", "")
@@ -116,9 +122,12 @@ end
 function V.button(btn)
     local game = S.game
     if btn == "back" then
+        S.linkLeave()
         S.show("menu")
     elseif game.winner ~= 0 then
-        if btn == "confirm" then S.newGame(S.mode) end
+        if btn == "confirm" then
+            if S.vsLink() then S.linkNewGame(true) else S.newGame(S.mode) end
+        end
     elseif S.thinking then
         return
     elseif btn == "confirm" then
@@ -134,16 +143,20 @@ end
 
 function V.tap(x, y)
     if smudge.in_rect(x, y, menuButtonX(), contentTop() - 2, 80, 34) then
+        S.linkLeave()
         S.show("menu")
         return
     end
     local game = S.game
     local x0, y0, cell = geometry()
     if game.winner ~= 0 then
-        if smudge.in_rect(x, y, x0, y0, N * cell, N * cell + 30) then S.newGame(S.mode) end
+        if smudge.in_rect(x, y, x0, y0, N * cell, N * cell + 30) then
+            if S.vsLink() then S.linkNewGame(true) else S.newGame(S.mode) end
+        end
         return
     end
     if S.thinking or not smudge.in_rect(x, y, x0, y0, N * cell, N * cell) then return end
+    if S.vsLink() and game.turn ~= S.human then return end
     local r, c = math.min(N - 1, (y - y0) // cell), math.min(N - 1, (x - x0) // cell)
     local i = C.idx(r, c)
     if game.b[i] ~= 0 then return end

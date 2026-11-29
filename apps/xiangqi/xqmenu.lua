@@ -16,6 +16,9 @@ local function items()
                           note = string.format("Won %d  Lost %d  Drawn %d", r[1], r[2], r[3]) }
     end
     out[#out + 1] = { label = "Two players", mode = #S.LEVELS + 1, note = "Take turns on this reader" }
+    if smudge.has_link and smudge.has_link() then
+        out[#out + 1] = { label = "Two readers", mode = -4, note = "Hai máy: ghép bằng mã 4 số" }
+    end
     out[#out + 1] = { label = "You play " .. (S.side == C.RED and "Red" or "Black"), mode = -2,
                       note = "Next game vs device; tap to swap" }
     if playing and C.moveCount(S.game) > 0 then out[#out + 1] = { label = "Take back a move", mode = -3 } end
@@ -27,6 +30,8 @@ local function choose(item)
     if not item then return end
     if item == "exit" or item.mode == -1 then
         smudge.exit()
+    elseif item.mode == -4 then
+        S.linkStart()
     elseif item.mode == -2 then
         -- Only new games take it: a game in progress keeps its sides.
         S.side = 1 - S.side

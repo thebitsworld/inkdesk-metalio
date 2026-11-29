@@ -1,5 +1,9 @@
 # Application Developer Guide
 
+> This folder comes from [xteink-pokemon-game](https://github.com/thebitsworld/xteink-pokemon-game)'s `apps/`
+> (the apps and this guide come from CrossSmudge, MIT). inkdesk's differences and two-device play are in
+> [On inkdesk](#on-inkdesk-metalio-e-ink4-plus) and [Two-device play](#two-device-play-smudgelink_) below.
+
 > Adapted from [CrossSmudge](https://github.com/Mumfee/CrossSmudge)'s developer guide (MIT licensed).
 > The app engine and the apps in this folder come from CrossSmudge; apps written for it run here
 > unchanged. Differences in this firmware: `bitter*` font names draw with LexendDeca;
@@ -598,6 +602,131 @@ end
    ```
    This clamps the host Lua heap to the exact **75 KB hardware DRAM limit** of the ESP32-C3. If your script or assets exceed 75 KB, the simulator will raise an out-of-memory error immediately, allowing you to catch and fix memory bloat before flashing to physical devices.
 4. Open **Applications** from the simulator home menu to test keyboard inputs, button mappings, touch gestures, and rendering instantly.
+
+---
+
+## On inkdesk (Metalio E-Ink4 Plus)
+
+inkdesk runs these apps from `/.inkdesk/apps/<app_id>/` on the card, and also
+from `/.crosspoint/apps/` of a card shared with an Xteink reader. What is
+different there:
+
+- **Screen**: 684 x 1216, 16 grays. An app still gets a 480 x 800 screen
+  (`get_bounds`), placed one of three ways chosen per app: scaled to 684 x 1140
+  (the default; text is drawn in inkdesk's fonts at full resolution, shapes
+  anti-aliased), pixel for pixel in the middle, or the whole panel
+  (`get_bounds` is then 684 x 1216). A manifest may ask for one with
+  `"display": "scale" | "center" | "native"`; the user can change it on the
+  app's page. `rect_dither` and sprite dithering draw real grays.
+- **Refreshes**: what changed is redrawn with a quick gray update; every 30 of
+  them, and on `smudge.full_refresh()` / `smudge.refresh(true)`, a full one.
+  inkdesk adds `smudge.refresh("fast")` (black and white only, quickest) and
+  `smudge.gray_rect(x, y, w, h, level)` (0 black .. 15 white).
+- **Keys**: BOOT and the left touch key are `"back"` (held, they leave the app
+  whatever it does), Vol+ / Vol− `"up"` / `"down"`, the middle and right touch
+  keys `"left"` / `"right"`, the right one held `"confirm"`. `has_touch()` is
+  true and `button_hints` draws nothing, as on the X4 Pro. `get_device()`
+  answers `"x4pro"`; `get_firmware()` answers `"inkdesk"`.
+- **Memory**: 2 MB of PSRAM for Lua; scripts keep their debug info (errors
+  have line numbers). Compiled scripts are cached in `/.inkdesk/cache/apps/`,
+  saved data is in `/.inkdesk/apps-data/<app_id>/`, one line a session in
+  `/.inkdesk/apps-memory.txt`.
+- **Sandbox**: `read_file`, `find_section`, `file_exists`, `list_files`,
+  `write_file` and `delete_file` reach only the app's folder and its saved-data
+  folder (a relative path is in the app's folder; `..` is refused). There is
+  no `io`, `package`, `debug`, `loadfile`, `string.dump`, and of `os` only
+  `time`, `clock`, `date`, `difftime`; `load` takes text only. A callback that
+  runs longer than 15 s is stopped. Any script error ends the app with its
+  message on screen; the reader goes on.
+- Manifest extras: `"link": true` (the app can be played on two readers, shown
+  in the list), `"name_vi"` / `"description_vi"` (shown instead).
+
+## Two-device play (`smudge.link_*`)
+
+The same app on two readers can pair and then trade short messages, on its own
+channel: an app only ever hears the same app (by id) on the reader it paired
+with. There are no addresses or sockets. On the device the messages go by
+ESP-NOW (no router needed; Wi-Fi channel 1, or the channel of the network the
+reader is on), and also by UDP broadcast when both are on one Wi-Fi network.
+The radio is on only while a link is open.
+
+### Calls
+
+- **`smudge.has_link()`**: whether this firmware has two-device play.
+- **`smudge.link_pair()`**: opens the firmware's pairing screen over the app,
+  once the current callback returns: "create a room" shows a 4-digit code,
+  "join a room" types the code shown on the other reader. Then `on_link` gets
+  `"paired"`, or `"cancelled"` if the user went back.
+- **`smudge.link_host()`** / **`smudge.link_join(code)`**: the same without the
+  firmware's screen: `link_host()` returns the code to show ("0427"),
+  `link_join(code)` looks for it (false if `code` is not 4 digits).
+- **`smudge.link_send(text)`**: queues a message of at most `smudge.link_max()`
+  (200) bytes for the other reader. False when not paired, too long, or 32 are
+  already waiting for the other reader. Messages arrive once, in order.
+- **`smudge.link_receive()`**: the next message, or nil (only for apps without
+  `on_link`).
+- **`smudge.link_state()`**: `"off"`, `"hosting"`, `"joining"`, `"paired"` or
+  `"lost"`. **`smudge.link_role()`**: `"host"`, `"guest"` or nil.
+  **`smudge.link_code()`**: the code, or nil.
+- **`smudge.link_close()`**: leaves; the other reader gets `"closed"`. Leaving
+  the app closes the link too.
+
+### `on_link(event, data)`
+
+`event` is `"paired"` (data: `"host"` or `"guest"`), `"message"` (data: the
+text), `"lost"` (nothing heard from the other reader for 8 s, or nobody came to
+a room in 2 minutes; the radio is off), `"closed"` (the other reader left) or
+`"cancelled"` (the pairing screen was left). An app with `on_link` gets its
+messages there and not through `link_receive`.
+
+```lua
+function on_link(event, data)
+    if event == "paired" then
+        me = (data == "host") and "X" or "O"   -- the host moves first
+    elseif event == "message" then
+        apply_move(tonumber(data))             -- the other reader's move
+        smudge.request_update()
+    elseif event == "lost" or event == "closed" then
+        note = "The other reader left"
+        smudge.request_update()
+    end
+end
+-- after your own move:  smudge.link_send(tostring(cell))
+```
+
+Caro, Xiangqi and Tien Len have "Two readers" in their menus: the board games
+send the moves (`"m<move>"`, `"n"` for a new game; both readers keep the
+board); Tien Len's host keeps the hand and sends the whole table after each
+change while the guest sends its plays (`link.lua`).
+
+### Wire format (for other firmwares)
+
+Frames are broadcast (`FF:FF:FF:FF:FF:FF` / 255.255.255.255:47820) until the
+two readers are paired, then sent to the other reader only. Little-endian:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 2 | `'I' 'K'` |
+| 2 | 1 | version, 1 |
+| 3 | 1 | type: 1 Hello, 2 Join, 3 Welcome, 4 Data, 5 Ack, 6 Ping, 7 Bye |
+| 4 | 4 | channel: FNV-1a (32-bit) of the app id |
+| 8 | 4 | session: chosen at random by the host |
+| 12 | 2 | seq: the message number (Data), else 0 |
+| 14 | 2 | ack: the last message received in order |
+| 16 | 1 | payload length |
+| 17 | n | payload |
+
+- The host broadcasts **Hello** (payload: the 4-digit code) every 400 ms.
+- A guest that hears a Hello of its channel and code sends **Join** (payload:
+  code + a random 32-bit nonce) to it, every 400 ms until it is welcomed; the
+  host answers **Welcome** (payload: the nonce) and is paired; the guest is
+  paired when the Welcome arrives. A Join heard again gets the Welcome again.
+- **Data** frames are numbered from 1; up to 8 unacknowledged ones are in
+  flight and all of them go again after 250 ms without an ack. A receiver
+  takes only the next number, and acknowledges (with an **Ack**, or the ack
+  field of any frame) what it has in order, repeats included.
+- Something is sent at least every second (**Ping**); a reader that hears
+  nothing for 8 s reports `"lost"`. **Bye** (sent three times) ends the link.
 
 ---
 
