@@ -51,6 +51,7 @@ static bool g_fx_shots = false; // script `fxshots`: save the screen at every ef
 static int g_fx_count = 0;
 static void SavePgm(const std::string& path);
 extern std::string g_shots;
+extern std::string g_apps_mirror;
 static void Present(metalio_refresh_t kind);
 
 extern "C" int metalio_panel_width(void) { return g_rotation % 2 ? 1216 : 684; }
@@ -205,6 +206,22 @@ public:
                                              {0x7F000001u, 47823}},
                                             0, false);
         return &udp;
+    }
+    // The store reads the repository's apps/ folder in place of GitHub (no network here).
+    bool AppsOnline(std::function<void()>, std::function<void()>) override { return true; }
+    bool AppsFetch(const std::string& url, std::string* body, std::string* error) override {
+        const size_t at = url.find("/apps/");
+        std::FILE* f = at == std::string::npos || g_apps_mirror.empty() ? nullptr
+                                                                         : std::fopen((g_apps_mirror + url.substr(at + 5)).c_str(), "rb");
+        if (!f) {
+            *error = "không có tệp " + url;
+            return false;
+        }
+        body->clear();
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) body->append(buf, n);
+        std::fclose(f);
+        return true;
     }
     void OpenApps() {
         mode_ = Mode::Apps;
@@ -426,6 +443,7 @@ private:
 
 std::string g_shots = "/tmp/inkdesk-sim";
 static unsigned g_seed = 1;
+std::string g_apps_mirror; // --apps-mirror: the repository's apps/ standing in for GitHub
 
 static bool RunStep(Sim& sim, const std::string& step) {
     std::istringstream in(step);
@@ -481,6 +499,9 @@ static bool RunStep(Sim& sim, const std::string& step) {
             sim.Tick();
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+    } else if (cmd == "store") {
+        sim.OpenApps();
+        sim.apps().OpenStore();
     } else if (cmd == "apperror") {
         std::fprintf(stderr, "sim: app error: %s\n", sim.apps().Error().empty() ? "(none)" : sim.apps().Error().c_str());
     } else if (cmd == "today") {
@@ -531,6 +552,7 @@ int main(int argc, char** argv) {
         else if (a == "--seed" && more) seed = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (a == "--sd" && more) ++i; // handled by sim.sh (the card is fixed at build time)
         else if (a == "--eink") g_eink = true;
+        else if (a == "--apps-mirror" && more) g_apps_mirror = argv[++i];
     }
     std::srand(seed);
     g_seed = seed;

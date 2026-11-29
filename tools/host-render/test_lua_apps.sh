@@ -54,10 +54,10 @@ for f in "$R"/components/lua/src/*.c "$CT/uzlib/tinflate.c" "$CT/uzlib/uzlib_che
 done
 [ -f "$BUILD/obj/fonts.o" ] || g++ -std=gnu++20 -O1 -w -I"$BUILD/inc" -I$CT/EpdFont -I$CT/fonts -c "$R/main/fonts.cc" -o "$BUILD/obj/fonts.o" &
 wait
-g++ -std=gnu++20 -O1 -g -Wall -Wno-unused-function ${SAN:-} -DMETALIO_SD_MOUNT="\"$SD\"" \
+g++ -std=gnu++20 -O1 -g -Wall -Wno-unused-function ${SAN:-} -DMETALIO_SD_MOUNT="\"$SD\"" -DAPPS_MIRROR="\"$R/apps\"" \
   -I"$BUILD/inc" -I"$R/main" -I"$R/components/lua/src" -I"$R/components/desk" \
   -I$CT/EpdFont -I$CT/Utf8 -I$CT/InflateReader -I$CT/uzlib -I$CT/Memory -I$CT/compat -I$CT/fonts -I$CT/Epub \
-  "$T/test_lua_apps.cc" "$R"/main/{lua_canvas,lua_apps,lua_runner,peer_link,ui,text_page,hyphenator,battery_icon}.cc \
+  "$T/test_lua_apps.cc" "$R"/main/{lua_canvas,lua_apps,lua_runner,peer_link,app_store,ui,text_page,hyphenator,battery_icon}.cc \
   "$R/components/desk/json_lite.cc" $CT/EpdFont/EpdFont.cpp $CT/EpdFont/FontDecompressor.cpp $CT/Utf8/Utf8.cpp \
   $CT/InflateReader/InflateReader.cpp "$BUILD"/obj/*.o "$BUILD/hyph.o" -lm -o "$BUILD/test_lua_apps" 2>&1 | grep -E "error|undefined" | head -40 || true
 "$BUILD/test_lua_apps" "$@"

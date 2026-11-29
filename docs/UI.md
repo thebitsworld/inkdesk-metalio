@@ -31,7 +31,12 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
   touch keys left/right, the right one held "confirm". "Chơi hai máy"
   (`smudge.link_pair`): Tạo phòng shows a 4-digit code, Vào phòng types it.
   No quick panel while an app runs. A script error shows its message with
-  Mở lại / Đóng.
+  Mở lại / Đóng. **Cửa hàng** (top right; a big button when no app is on the
+  card): joins Wi-Fi as the other network features do, lists
+  `apps/catalog.json` of the repository on GitHub with Cài / Đã cài /
+  Cập nhật; an app's page installs, updates, opens or removes it (removing
+  asks twice and keeps what the app saved). Wi-Fi goes off when the store is
+  left.
 - **Quản lý tệp** (`files_view`, `file_ops`): the card's folders and files;
   a tap opens a folder, a book, or a .bin in the update screen; holding an
   entry: open, rename, delete (asked twice); "+ Thư mục mới". The open

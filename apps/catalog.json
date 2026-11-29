@@ -1,5 +1,5 @@
 {
-  "repo": "thebitsworld/xteink-pokemon-game",
+  "repo": "thebitsworld/inkdesk-metalio",
   "branch": "main",
   "apps": [
     {
@@ -455,7 +455,7 @@
       "name": "Xiangqi",
       "version": "1.0.1",
       "author": "xteink-pokemon-game",
-      "description": "Chinese chess (cờ tướng) against the device at three levels or a friend, with take-backs and saved games",
+      "description": "Chinese chess (cờ tướng) against the device at three levels or a friend, with take-backs and saved games; or on two readers (ESP-NOW)",
       "files": [
         "manifest.json",
         "main.lua",
@@ -485,7 +485,8 @@
         "sprites/river2.raw",
         "guide.md",
         "guide.vi.md"
-      ]
+      ],
+      "link": true
     },
     {
       "id": "bazaar",
@@ -684,9 +685,9 @@
     {
       "id": "caro",
       "name": "Caro",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "xteink-pokemon-game",
-      "description": "Gomoku (cờ caro) on a 15x15 board: five in a row wins. Against the device at three levels or a friend, with take-backs and saved games",
+      "description": "Gomoku (cờ caro) on a 15x15 board: five in a row wins. Against the device at three levels or a friend, with take-backs and saved games; or on two readers (ESP-NOW)",
       "files": [
         "manifest.json",
         "main.lua",
@@ -698,7 +699,8 @@
         "icon.raw",
         "guide.md",
         "guide.vi.md"
-      ]
+      ],
+      "link": true
     },
     {
       "id": "reversi",
@@ -743,7 +745,7 @@
       "name": "Tien Len",
       "version": "1.0.0",
       "author": "xteink-pokemon-game",
-      "description": "Tiến lên miền Nam, the Vietnamese climbing card game, against three device players at two levels, with a running points table",
+      "description": "Tiến lên miền Nam, the Vietnamese climbing card game, against three device players at two levels, with a running points table; or with a friend on a second reader (ESP-NOW)",
       "files": [
         "manifest.json",
         "main.lua",
@@ -767,7 +769,8 @@
         "sprites/hearts.raw",
         "sprites/hearts16.raw",
         "link.lua"
-      ]
+      ],
+      "link": true
     },
     {
       "id": "coup",

@@ -89,7 +89,11 @@ void AppsApp::ShowList() {
     StatusBar();
     const int pages = std::max(1, static_cast<int>((apps_.size() + kRowsPerPage - 1) / kRowsPerPage));
     page_ = std::clamp(page_, 0, pages - 1);
-    int y = Header("Ứng dụng", true, apps_.empty() ? "" : std::to_string(apps_.size()) + " ứng dụng") + 8;
+    int y = Header("Ứng dụng", true) + 8;
+    // "Cửa hàng" at the right of the title: more apps over Wi-Fi.
+    store_btn_ = {kW - kPad - 190, kStatusH + 20, 190, 56};
+    RoundFrame(store_btn_, 28, 3, kBlack);
+    TextMiddle(UiSize::kBodyBold, "Cửa hàng", store_btn_, true);
     rows_.clear();
     guide_buttons_.clear();
     if (apps_.empty()) {
@@ -107,6 +111,9 @@ void AppsApp::ShowList() {
             TextCenter(UiSize::kBody, line, kW / 2, ty, kInk2);
             ty += LineHeight(UiSize::kBody) + 4;
         }
+        ty += 40;
+        store_btn_ = {kPad, ty, w, 96};
+        Button(store_btn_, "Tải ứng dụng qua Wi-Fi", true);
         (void)x;
         metalio_panel_refresh(METALIO_REFRESH_FULL);
         return;
@@ -600,6 +607,210 @@ void AppsApp::PollLink() {
     }
 }
 
+// ---- The store ------------------------------------------------------------------------------------
+
+void AppsApp::OpenStore() {
+    screen_ = Screen::kStore;
+    store_page_ = 0;
+    store_error_.clear();
+    catalog_ = app_store::Catalog{};
+    // Wi-Fi first: joined now, or the host's network list (and back here once joined).
+    if (!host_.AppsOnline([this] { OpenStore(); }, [this] { ShowList(); })) return;
+    metalio_panel_set_rotation(0);
+    metalio_panel_clear();
+    StatusBar();
+    Header("Cửa hàng", true);
+    TextCenter(UiSize::kBody, "Đang tải danh mục…", kW / 2, kH / 2, kInk2);
+    metalio_panel_refresh(METALIO_REFRESH_FAST);
+    const app_store::Fetch fetch = [this](const std::string& url, std::string* body, std::string* error) {
+        return host_.AppsFetch(url, body, error);
+    };
+    if (!app_store::Load(fetch, &catalog_, &store_error_)) catalog_.apps.clear();
+    ShowStore();
+}
+
+void AppsApp::LeaveStore() {
+    catalog_ = app_store::Catalog{};
+    host_.AppsOffline();
+    apps_ = lua_apps::Scan();
+    ShowList();
+}
+
+void AppsApp::ShowStore() {
+    screen_ = Screen::kStore;
+    metalio_panel_set_rotation(0);
+    metalio_panel_clear();
+    StatusBar();
+    const int n = static_cast<int>(catalog_.apps.size());
+    int y = Header("Cửa hàng", true, n ? std::to_string(n) + " ứng dụng" : "") + 8;
+    store_rows_.clear();
+    if (n == 0) {
+        TextCenter(UiSize::kLargeBold, "Không tải được danh mục", kW / 2, y + 160);
+        int ty = y + 220;
+        for (const std::string& line : Wrap(UiSize::kBody, store_error_, kW - 2 * kPad, 4)) {
+            TextCenter(UiSize::kBody, line, kW / 2, ty, kInk2);
+            ty += LineHeight(UiSize::kBody) + 4;
+        }
+        install_btn_ = {kPad, ty + 40, kW - 2 * kPad, 88};
+        Button(install_btn_, "Thử lại", true);
+        metalio_panel_refresh(METALIO_REFRESH_FULL);
+        return;
+    }
+    const int pages = (n + kRowsPerPage - 1) / kRowsPerPage;
+    store_page_ = std::clamp(store_page_, 0, pages - 1);
+    for (int i = store_page_ * kRowsPerPage; i < std::min(n, (store_page_ + 1) * kRowsPerPage); ++i) {
+        const app_store::Entry& e = catalog_.apps[i];
+        const Rect box{kPad, y, kW - 2 * kPad, kRowH};
+        const char* state = e.Update() ? "Cập nhật" : (e.shared ? "Thẻ Xteink" : (e.installed ? "Đã cài" : "Cài"));
+        const int sw = Width(UiSize::kBodyBold, state) + 36;
+        const Rect pill{box.Right() - sw, box.CenterY() - 26, sw, 52};
+        if (!e.installed || e.Update()) {
+            RoundFill(pill, 26, kBlack);
+            TextMiddle(UiSize::kBodyBold, state, pill, true, kWhite, kBlack);
+        } else {
+            TextMiddle(UiSize::kBody, state, pill, true, kInk2);
+        }
+        const int right = pill.x - 16;
+        Text(UiSize::kLargeBold, e.name, box.x, box.y + 52, kBlack, kWhite, right - box.x);
+        std::string note = e.description;
+        if (e.link) note = "2 máy · " + note;
+        Text(UiSize::kSmall, note, box.x, box.y + 92, kInk2, kWhite, right - box.x);
+        HLine(box.x, box.Bottom() - 1, box.w, 1, kRule);
+        store_rows_.push_back({box, i});
+        y += kRowH;
+    }
+    if (pages > 1) PageFooter(store_page_, pages, false);
+    else TextCenter(UiSize::kCaption, "Từ " + catalog_.source, kW / 2, kH - 40, kInk3);
+    metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+void AppsApp::ShowStoreItem() {
+    screen_ = Screen::kStoreItem;
+    const app_store::Entry& e = catalog_.apps[store_sel_];
+    metalio_panel_clear();
+    StatusBar();
+    int y = Header(e.name, true) + 30;
+    std::string by = e.author;
+    if (!e.version.empty()) by += (by.empty() ? "Phiên bản " : " · phiên bản ") + e.version;
+    Text(UiSize::kBody, by, kPad, y + Ascender(UiSize::kBody), kInk2);
+    y += 50;
+    for (const std::string& line : Wrap(UiSize::kBody, e.description, kW - 2 * kPad, 10)) {
+        Text(UiSize::kBody, line, kPad, y + Ascender(UiSize::kBody));
+        y += LineHeight(UiSize::kBody) + 4;
+    }
+    y += 20;
+    std::string state;
+    if (e.shared) state = "Có trên thẻ Xteink (.crosspoint/apps): mở từ danh sách Ứng dụng.";
+    else if (e.Update()) state = "Đã cài bản " + e.installed_version + ", có bản " + e.version + ".";
+    else if (e.installed) state = "Đã cài bản mới nhất.";
+    else state = std::to_string(e.files.size()) + " tệp, tải về .inkdesk/apps/" + e.id + ".";
+    if (e.link) state += " Chơi được trên hai máy.";
+    for (const std::string& line : Wrap(UiSize::kSmall, state, kW - 2 * kPad, 4)) {
+        Text(UiSize::kSmall, line, kPad, y + Ascender(UiSize::kSmall), kInk2);
+        y += LineHeight(UiSize::kSmall) + 2;
+    }
+    if (!store_note_.empty()) {
+        y += 10;
+        for (const std::string& line : Wrap(UiSize::kBodyBold, store_note_, kW - 2 * kPad, 4)) {
+            Text(UiSize::kBodyBold, line, kPad, y + Ascender(UiSize::kBodyBold));
+            y += LineHeight(UiSize::kBodyBold) + 2;
+        }
+    }
+    install_btn_ = remove_btn_ = {};
+    int by_ = kH - 260;
+    if (!e.shared) {
+        install_btn_ = {kPad, by_, kW - 2 * kPad, 96};
+        Button(install_btn_, e.Update() ? "Cập nhật" : (e.installed ? "Mở" : "Cài đặt"), true);
+    }
+    if (e.installed && !e.shared) {
+        remove_btn_ = {kPad, by_ + 120, kW - 2 * kPad, 88};
+        Button(remove_btn_, remove_armed_ ? "Chạm lần nữa để gỡ" : "Gỡ ứng dụng", false);
+    }
+    metalio_panel_refresh(METALIO_REFRESH_FULL);
+}
+
+void AppsApp::StoreProgress(const std::string& title, int done, int total, const std::string& file) {
+    metalio_panel_set_rotation(0);
+    metalio_panel_clear();
+    StatusBar();
+    Header(title, false);
+    const int y = kH / 2 - 80;
+    TextCenter(UiSize::kBody, done < total ? "Đang tải " + std::to_string(done + 1) + "/" + std::to_string(total) : "Đang cài…",
+               kW / 2, y, kInk2);
+    ProgressBar({kPad + 40, y + 40, kW - 2 * kPad - 80, 24}, total ? done * 1000 / total : 1000, true);
+    if (!file.empty()) TextCenter(UiSize::kSmall, file, kW / 2, y + 120, kInk3);
+    metalio_panel_refresh(METALIO_REFRESH_FAST);
+}
+
+void AppsApp::StoreTouch(int x, int y, Gesture g) {
+    if (g == Gesture::kEdgeBack || (g == Gesture::kTap && BackButton().Hit(x, y, 12))) {
+        Back();
+        return;
+    }
+    if (screen_ == Screen::kStore) {
+        const int n = static_cast<int>(catalog_.apps.size());
+        if (n == 0) {
+            if (g == Gesture::kTap && install_btn_.Hit(x, y)) OpenStore();
+            return;
+        }
+        if (g == Gesture::kSwipeLeft || g == Gesture::kSwipeRight) {
+            const int pages = (n + kRowsPerPage - 1) / kRowsPerPage;
+            const int to = std::clamp(store_page_ + (g == Gesture::kSwipeLeft ? 1 : -1), 0, pages - 1);
+            if (to != store_page_) {
+                store_page_ = to;
+                ShowStore();
+            }
+            return;
+        }
+        if (g != Gesture::kTap) return;
+        for (const auto& [r, i] : store_rows_) {
+            if (r.Hit(x, y)) {
+                store_sel_ = i;
+                remove_armed_ = false;
+                store_note_.clear();
+                ShowStoreItem();
+                return;
+            }
+        }
+        return;
+    }
+    if (g != Gesture::kTap || store_sel_ < 0) return;
+    app_store::Entry& e = catalog_.apps[store_sel_];
+    if (install_btn_.Hit(x, y)) {
+        remove_armed_ = false;
+        if (e.installed && !e.Update()) { // up to date: open it
+            apps_ = lua_apps::Scan();
+            host_.AppsOffline();
+            OpenApp(e.id);
+            return;
+        }
+        std::string error;
+        const app_store::Fetch fetch = [this](const std::string& url, std::string* body, std::string* err) {
+            return host_.AppsFetch(url, body, err);
+        };
+        const bool ok = app_store::Install(e, catalog_.base, fetch,
+                                           [&](int done, int total, const std::string& file) {
+                                               StoreProgress(e.name, done, total, file);
+                                           },
+                                           &error);
+        store_note_ = ok ? "Đã cài " + e.name + " " + e.version + "." : "Không cài được: " + error;
+        app_store::Mark(&catalog_);
+        ShowStoreItem();
+    } else if (remove_btn_.Hit(x, y)) {
+        if (!remove_armed_) {
+            remove_armed_ = true;
+            ShowStoreItem();
+            return;
+        }
+        remove_armed_ = false;
+        std::string error;
+        const bool ok = app_store::Remove(e.id, false, &error);
+        store_note_ = ok ? "Đã gỡ " + e.name + " (dữ liệu đã lưu vẫn giữ)." : "Không gỡ được: " + error;
+        app_store::Mark(&catalog_);
+        ShowStoreItem();
+    }
+}
+
 // ---- Input and time ---------------------------------------------------------------------------------
 
 void AppsApp::Redraw() {
@@ -609,6 +820,8 @@ void AppsApp::Redraw() {
     case Screen::kGuide: DrawGuidePage(); break;
     case Screen::kError: ShowError(error_); break;
     case Screen::kPair: DrawPair(false); break;
+    case Screen::kStore: ShowStore(); break;
+    case Screen::kStoreItem: ShowStoreItem(); break;
     case Screen::kRun:
         canvas_.Begin(running_.fit, canvas_.quarter());
         RunDraw(true);
@@ -634,6 +847,10 @@ void AppsApp::Touch(int x, int y, Gesture g) {
         }
         if ((g == Gesture::kTap) && BackButton().Hit(x, y, 12)) {
             host_.AppsExit();
+            return;
+        }
+        if (g == Gesture::kTap && store_btn_.Hit(x, y, 8)) {
+            OpenStore();
             return;
         }
         if (g == Gesture::kTap) {
@@ -696,6 +913,10 @@ void AppsApp::Touch(int x, int y, Gesture g) {
             else PairTouch(x, y);
         }
         return;
+    case Screen::kStore:
+    case Screen::kStoreItem:
+        StoreTouch(x, y, g);
+        return;
     case Screen::kRun: {
         if (!runner_) return;
         int ax = 0, ay = 0;
@@ -741,6 +962,10 @@ void AppsApp::Key(const char* name) {
         }
         return;
     }
+    if (screen_ == Screen::kStore) {
+        StoreTouch(0, 0, std::string(name) == "down" || std::string(name) == "right" ? Gesture::kSwipeLeft : Gesture::kSwipeRight);
+        return;
+    }
     if (screen_ != Screen::kRun || !runner_) return;
     Run([&] { runner_->Button(name); });
     Settle();
@@ -762,6 +987,8 @@ void AppsApp::Back() {
         }
         return;
     case Screen::kError: ShowList(); return;
+    case Screen::kStore: LeaveStore(); return;
+    case Screen::kStoreItem: ShowStore(); return;
     case Screen::kPair:
         if (pair_mode_ != 0) {
             if (link_) link_->Close();

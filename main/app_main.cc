@@ -3098,6 +3098,30 @@ private:
         void AppsOnMain(const std::function<void()>& fn) override { lua_task::OnMain(fn); }
         void AppsYield() override { lua_task::Yield(); }
         int AppsBattery() override { return std::max(0, metalio_battery().level); }
+        // The store: Wi-Fi as the other network features get it (a saved network, else the list).
+        bool AppsOnline(std::function<void()> retry, std::function<void()> cancel) override {
+            App& a = app;
+            return a.EnsureOnline(
+                "Cửa hàng ứng dụng",
+                [&a, retry] {
+                    a.mode_ = Mode::Apps;
+                    retry();
+                },
+                [&a, cancel] {
+                    a.mode_ = Mode::Apps;
+                    cancel();
+                });
+        }
+        bool AppsFetch(const std::string& url, std::string* body, std::string* error) override {
+            HttpResponse r = HttpRequest("GET", url, {}, {}, 2 * 1024 * 1024);
+            if (!r.Ok()) {
+                *error = r.status ? "máy chủ trả lời " + std::to_string(r.status) : r.error;
+                return false;
+            }
+            *body = std::move(r.body);
+            return true;
+        }
+        void AppsOffline() override { app.StopWifi(); }
         App& app;
     };
     AppsHost apps_host_{*this};

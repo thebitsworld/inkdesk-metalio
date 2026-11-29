@@ -237,7 +237,13 @@ Mic/speaker and the text half of the assistant can start in parallel.
       `/.crosspoint/apps/`; "Ứng dụng" in Thêm with icon, name, guide ("?"),
       an app's page (open, guide, display); apps run in tools/sim
       (`app <id>` script step) and in `tools/host-render/test_lua_apps.sh`.
-- [ ] App store from the GitHub `apps/` folder over Wi-Fi (`catalog.json`).
+- [x] App store (`main/app_store`, "Cửa hàng" in Ứng dụng): our `apps/catalog.json`
+      on GitHub (xteink-pokemon-game's if ours does not answer) over Wi-Fi;
+      install, update (saved data kept), remove; downloaded beside the app and
+      swapped in only when complete. The host test installs every catalog
+      entry from the repository's `apps/` and starts it. *Needs this branch
+      on `main` for the GitHub catalog to list Pomodoro and the two-reader
+      games; not yet tried over a real connection.*
 - [x] Two-device play (`main/peer_link`, `main/link_radio`; API and wire
       format in `apps/README.md`): host test with two simulated peers passes,
       caro, cờ tướng and tiến lên play whole games over it in the host test.

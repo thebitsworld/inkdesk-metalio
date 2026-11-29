@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "app_store.h"
 #include "lua_apps.h"
 #include "lua_canvas.h"
 #include "lua_runner.h"
@@ -489,6 +490,112 @@ static void TestTwoReaderGame(const std::string& id, const std::string& move, in
     t.b->Exit();
 }
 
+// ---- 6. The store ------------------------------------------------------------------------------------
+
+// GitHub stands in: the repository's apps/ folder, by the part of the URL after "/apps/".
+static int g_fetches = 0, g_fail_after = -1;
+static std::string g_bad_manifest_for;
+static bool MirrorFetch(const std::string& url, std::string* body, std::string* error) {
+    ++g_fetches;
+    if (g_fail_after >= 0 && g_fetches > g_fail_after) {
+        *error = "connection dropped";
+        return false;
+    }
+    const size_t at = url.find("/apps/");
+    if (at == std::string::npos || !lua_apps::ReadFile(std::string(APPS_MIRROR) + url.substr(at + 5), body, 4 << 20)) {
+        *error = "404";
+        return false;
+    }
+    if (!g_bad_manifest_for.empty() && url.find("/" + g_bad_manifest_for + "/manifest.json") != std::string::npos) {
+        *body = "{\"id\":\"someone_else\"}";
+    }
+    return true;
+}
+
+static void TestStore() {
+    CHECK(app_store::CompareVersions("1.10.0", "1.9.2") > 0 && app_store::CompareVersions("1.0", "1.0.0") == 0 &&
+              app_store::CompareVersions("0.9", "1.0.1") < 0, "versions compare");
+    CHECK(!app_store::SafeFile("../x") && !app_store::SafeFile("/etc/x") && !app_store::SafeFile("a/../b") &&
+              !app_store::SafeFile(".hidden") && app_store::SafeFile("sprites/r1.raw"), "file paths checked");
+    app_store::Catalog bad;
+    std::string err;
+    CHECK(app_store::Parse(R"({"repo":"x/y","apps":[{"id":"ok","files":["main.lua"]},
+        {"id":"evil","files":["main.lua","../../boot.bin"]},{"id":"../up","files":["main.lua"]},
+        {"id":"nomain","files":["a.lua"]}]})", &bad, &err) && bad.apps.size() == 1 && bad.apps[0].id == "ok",
+          "bad catalog entries left out: %zu", bad.apps.size());
+
+    app_store::Catalog cat;
+    g_fetches = 0;
+    CHECK(app_store::Load(MirrorFetch, &cat, &err), "catalog loads: %s", err.c_str());
+    CHECK(cat.source == "thebitsworld/inkdesk-metalio", "our catalog first: %s", cat.source.c_str());
+    // Every app of the catalog: removed, installed from it, then it must start and draw.
+    TestHost host;
+    int installed = 0;
+    for (const app_store::Entry& e : cat.apps) {
+        app_store::RemoveTree(lua_apps::InstallDir() + "/" + e.id);
+        std::string why;
+        const bool ok = app_store::Install(e, cat.base, MirrorFetch, nullptr, &why);
+        CHECK(ok, "install %s: %s", e.id.c_str(), why.c_str());
+        if (!ok) continue;
+        ++installed;
+        LuaCanvas canvas;
+        canvas.Begin(LuaCanvas::Fit::kScale, 0);
+        g_real_clock = true;
+        LuaRunner r(AppById(e.id), canvas, host, nullptr);
+        r.SetCallbackLimit(20000);
+        const bool started = r.Start();
+        if (started) r.Draw();
+        CHECK(started && !r.HasError(), "%s from the store runs: %s", e.id.c_str(), r.Error().c_str());
+        r.Exit();
+        g_real_clock = false;
+    }
+    std::fprintf(stderr, "store: %d of %zu apps installed from the catalog and started\n", installed, cat.apps.size());
+    app_store::Mark(&cat);
+    const app_store::Entry* pomo = nullptr;
+    for (const auto& e : cat.apps) {
+        if (e.id == "pomodoro") pomo = &e;
+    }
+    CHECK(pomo && pomo->installed && !pomo->Update(), "pomodoro installed, up to date");
+    if (!pomo) return;
+    // An update keeps what the app saved; an old version is offered the update.
+    lua_apps::WriteFile(lua_apps::DataRoot() + "/pomodoro/today.dat", "kept");
+    std::string manifest;
+    const std::string mpath = lua_apps::InstallDir() + "/pomodoro/manifest.json";
+    lua_apps::ReadFile(mpath, &manifest);
+    lua_apps::WriteFile(mpath, "{\"id\":\"pomodoro\",\"name\":\"Pomodoro\",\"version\":\"0.1.0\",\"entry\":\"main.lua\"}");
+    app_store::Mark(&cat);
+    CHECK(pomo->Update(), "an older version installed: update offered");
+    // A connection dropped half way: the installed app stays as it was.
+    g_fetches = 0;
+    g_fail_after = 2;
+    CHECK(!app_store::Install(*pomo, cat.base, MirrorFetch, nullptr, &err), "dropped download fails");
+    g_fail_after = -1;
+    std::string after;
+    lua_apps::ReadFile(mpath, &after);
+    CHECK(after.find("0.1.0") != std::string::npos, "old app untouched after a failed update");
+    CHECK(!lua_apps::Exists(lua_apps::InstallDir() + "/.pomodoro.new"), "no half-installed folder left");
+    // A manifest naming another app is refused.
+    g_bad_manifest_for = "pomodoro";
+    CHECK(!app_store::Install(*pomo, cat.base, MirrorFetch, nullptr, &err), "manifest of another id refused");
+    g_bad_manifest_for.clear();
+    int steps = 0;
+    CHECK(app_store::Install(*pomo, cat.base, MirrorFetch, [&](int, int, const std::string&) { ++steps; }, &err),
+          "update: %s", err.c_str());
+    CHECK(steps == static_cast<int>(pomo->files.size()) + 1, "progress for each file");
+    std::string kept;
+    lua_apps::ReadFile(lua_apps::DataRoot() + "/pomodoro/today.dat", &kept);
+    CHECK(kept == "kept", "saved data kept through the update");
+    app_store::Mark(&cat);
+    CHECK(!pomo->Update(), "up to date after the update");
+    // Removing: the folder goes, the saved data stays.
+    CHECK(app_store::Remove("pomodoro", false, &err), "remove: %s", err.c_str());
+    CHECK(!lua_apps::Exists(lua_apps::InstallDir() + "/pomodoro") && lua_apps::Exists(lua_apps::DataRoot() + "/pomodoro/today.dat"),
+          "removed, data kept");
+    CHECK(!app_store::Remove("../apps-data", false, &err), "remove refuses a path");
+    CHECK(app_store::Install(*pomo, cat.base, MirrorFetch, nullptr, &err), "installed again");
+    std::fprintf(stderr, "store: done\n");
+}
+
 // ---- 5. Every app ---------------------------------------------------------------------------------
 
 static void TestAllApps(const std::string& only) {
@@ -563,6 +670,7 @@ int main(int argc, char** argv) {
         TestCaroTwoReaders();
         TestTwoReaderGame("xiangqi", "test_first", 12, 40);
         TestTwoReaderGame("tienlen", "test_auto", 80, 120);
+        TestStore();
     }
     TestAllApps(only);
     std::fprintf(stderr, "%d checks, %d failed\n", g_checks, g_failures);

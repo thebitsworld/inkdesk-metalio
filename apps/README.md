@@ -638,6 +638,12 @@ different there:
   `time`, `clock`, `date`, `difftime`; `load` takes text only. A callback that
   runs longer than 15 s is stopped. Any script error ends the app with its
   message on screen; the reader goes on.
+- **Store**: Ứng dụng › Cửa hàng reads `apps/catalog.json` of
+  thebitsworld/inkdesk-metalio (xteink-pokemon-game's when that one does not
+  answer) and downloads each file of an entry's `files`; a catalog entry may
+  carry `"link": true`. Every entry must list all its files: the host test
+  (`tools/host-render/test_lua_apps.sh`) installs each one from this folder
+  and starts it.
 - Manifest extras: `"link": true` (the app can be played on two readers, shown
   in the list), `"name_vi"` / `"description_vi"` (shown instead).
 

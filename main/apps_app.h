@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "app_store.h"
 #include "gesture.h"
 #include "lua_apps.h"
 #include "lua_canvas.h"
@@ -42,6 +43,24 @@ public:
         /** A long callback lets the rest of the firmware run. */
         virtual void AppsYield() {}
         virtual int AppsBattery() { return 100; }
+        /**
+         * Wi-Fi for the store: true when online now. Otherwise the host shows
+         * its network list and calls `retry` once joined (or `cancel`).
+         */
+        virtual bool AppsOnline(std::function<void()> retry, std::function<void()> cancel) {
+            (void)retry;
+            (void)cancel;
+            return false;
+        }
+        /** GET `url` (the store's catalog and files). */
+        virtual bool AppsFetch(const std::string& url, std::string* body, std::string* error) {
+            (void)url;
+            (void)body;
+            *error = "không có mạng";
+            return false;
+        }
+        /** The store is left: Wi-Fi may go off. */
+        virtual void AppsOffline() {}
     };
 
     explicit AppsApp(Host& host);
@@ -67,11 +86,13 @@ public:
 
     bool Running() const { return runner_ != nullptr; }
     bool KeepAwake() const;
+    /** The store (Cửa hàng): Wi-Fi first, then the catalog. */
+    void OpenStore();
     /** For tests: open an app by id (as tapping its row). */
     bool OpenApp(const std::string& id);
     /** For tests: the running app's error, "" if none. */
     std::string Error() const { return error_; }
-    enum class Screen { kList, kInfo, kGuide, kRun, kError, kPair };
+    enum class Screen { kList, kInfo, kGuide, kRun, kError, kPair, kStore, kStoreItem };
     Screen screen() const { return screen_; }
     const std::vector<lua_apps::App>& apps() const { return apps_; }
     peer_link::PeerLink* link() { return link_.get(); }
@@ -87,6 +108,11 @@ private:
     };
 
     // Screens
+    void ShowStore();
+    void ShowStoreItem();
+    void StoreTouch(int x, int y, Gesture g);
+    void StoreProgress(const std::string& title, int done, int total, const std::string& file);
+    void LeaveStore();
     void ShowList();
     void ShowInfo();
     void ShowGuide(Screen back_to);
@@ -137,6 +163,14 @@ private:
     bool clean_pending_ = false; // the next draw ends with a clean refresh (a turn)
     bool pending_draw_ = false;  // the app asked for a redraw while drawing: at the next Tick
     bool in_draw_ = false;
+
+    // The store
+    app_store::Catalog catalog_;
+    std::string store_error_, store_note_;
+    int store_page_ = 0, store_sel_ = -1;
+    bool remove_armed_ = false;
+    std::vector<std::pair<ui::Rect, int>> store_rows_;
+    ui::Rect store_btn_, install_btn_, remove_btn_;
 
     // Two-device play
     std::unique_ptr<peer_link::PeerLink> link_;
