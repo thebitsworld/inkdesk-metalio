@@ -163,17 +163,20 @@ Plan of 29 November 2026, details (Vietnamese) in
 Mic/speaker and the text half of the assistant can start in parallel.
 
 **Mic and speaker (1-2 weeks)**
-- [ ] BSP `metalio_audio`: the Bluetooth audio chip in mode 1 (local amp +
+- [x] BSP `metalio_audio`: the Bluetooth audio chip in mode 1 (local amp +
       mic): UART1 AT (`AT+RX=2`, 700 ms, `AT+MODE=1` → `SET MODE 1`), one
       owner of UART1 shared with the VCOM read; I2S as slave (the chip clocks
       it), 16 kHz, 32-bit stereo slots, capture shifted right 12 and clipped
       to 16 bit (`docs/vendor/ble_chip-audio-protocol.md`).
-- [ ] Capture and playback queues in PSRAM; software volume until the AT
+- [x] Capture and playback queues in PSRAM; software volume until the AT
       volume command is confirmed; audio path powered down when idle and in
       standby (mode 4 is not integrated anywhere).
-- [ ] Opus codec (`78/esp-opus-encoder`, as the vendor) for xiaozhi.
-- [ ] A "Ghi âm" test (hold to record 10 s, release to play, WAV to SD) and a
+- [x] Opus codec (`78/esp-opus-encoder`, as the vendor) for xiaozhi.
+- [x] A "Ghi âm" test (hold to record 10 s, release to play, WAV to SD) and a
       mic-on mark in the status bar whenever it captures.
+      Built 29 Nov 2026 (branch claude/feat-audio-912ca1); still to check on
+      the device: the mode-1 reply, which I2S slot is the mic, sound with no
+      hum during panel refreshes, standby and the idle current.
 
 **Assistant (3-5 weeks)**
 - [ ] `AiProvider` interface: text ask (streamed when possible) and a voice

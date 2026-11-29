@@ -75,6 +75,7 @@ constexpr int kDeskWeatherMin[] = {30, 60, 120};
 constexpr const char* kDeskQuietTexts[] = {"Không", "23:00 – 6:00", "22:00 – 7:00"};
 constexpr const char* kToneTexts[] = {"−5", "−4", "−3", "−2", "−1", "0", "+1", "+2", "+3", "+4", "+5"};
 constexpr const char* kSmoothTexts[] = {"Bật", "Tắt"};
+constexpr const char* kVolumeTexts[] = {"0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -110,6 +111,7 @@ const Spec kSpecs[] = {
     SPEC("textdark", "Độ đậm chữ", 5, kToneTexts),
     SPEC("textcontr", "Tương phản chữ", 5, kToneTexts),
     SPEC("textsmooth", "Làm mịn chữ", 0, kSmoothTexts),
+    SPEC("volume", "Âm lượng loa", 7, kVolumeTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");

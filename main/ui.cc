@@ -450,6 +450,10 @@ void DrawIcon(Icon icon, int x, int y, int size, uint8_t ink, uint8_t paper) {
             s.Line(p, 2.5f, p, 6).Line(p, 18, p, 21.5f).Line(2.5f, p, 6, p).Line(18, p, 21.5f, p);
         }
         break;
+    case Icon::kMic: // a capsule on a stand
+        s.Arc(12, 6.5f, 3.5f, 180, 360).Line(8.5f, 6.5f, 8.5f, 11).Line(15.5f, 6.5f, 15.5f, 11).Arc(12, 11, 3.5f, 0, 180);
+        s.Arc(12, 11, 7, 0, 180).Line(12, 18, 12, 21.5f).Line(8, 21.5f, 16, 21.5f);
+        break;
     }
     s.Draw(ink, paper);
 }
@@ -479,7 +483,16 @@ void StatusBar() {
     DrawBattery(f, x, kBaseline);
     f.SetInk(kBlack);
     if (!g_wifi.empty()) TextRight(UiSize::kSmall, g_wifi, x - 20, kBaseline, kInk2);
+    // The microphone is on: a black mark in the middle, whatever the screen.
+    if (metalio_audio_capturing()) {
+        const Rect mark = MicMark();
+        RoundFill(mark, mark.h / 2, kBlack);
+        DrawIcon(Icon::kMic, mark.x + 12, mark.y + 4, mark.h - 8, kWhite, kBlack);
+        Text(UiSize::kSmallBold, "Mic", mark.x + mark.h + 10, kBaseline - 2, kWhite, kBlack);
+    }
 }
+
+Rect MicMark() { return {kW / 2 - 52, 6, 104, 34}; }
 
 Rect BackButton() { return {kPad, kStatusH + 14, 64, 64}; }
 
