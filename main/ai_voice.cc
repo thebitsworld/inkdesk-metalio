@@ -30,8 +30,12 @@ constexpr size_t kMaxLines = 40;
 // for ~0.7 s: playback starts only with this much queued (or the whole answer
 // in), and when the queue runs dry mid-answer it waits for kRebuffer again.
 // What is written goes into the BSP's 2 s queue, which plays on through a refresh.
-constexpr size_t kPrebuffer = 16000 * 8 / 10; // 0.8 s
-constexpr size_t kRebuffer = 16000 * 4 / 10;  // 0.4 s
+// xiaozhi sends its voice about as fast as it plays, with pauses between
+// sentences (seen on the device: 30 s of voice over ~40 s), so the margin is wide.
+constexpr size_t kPrebuffer = 16000 * 2;      // 2 s
+constexpr size_t kRebuffer = 16000 * 15 / 10; // 1.5 s
+// Mid-answer the amplifier stays on through a pause up to this long.
+constexpr int64_t kMidAnswerQuietUs = 8000 * 1000;
 constexpr const char* kGeminiLiveUrl =
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
@@ -803,7 +807,8 @@ void AiVoice::Run() {
             sh.Touch();
         } else if (amp_on) {
             if (quiet_since == 0) quiet_since = Now();
-            if (Now() - quiet_since > 400 * 1000) { // played out: the amplifier off until the next answer
+            const int64_t quiet_for = s->TurnDone() ? 400 * 1000 : kMidAnswerQuietUs;
+            if (Now() - quiet_since > quiet_for) { // played out: the amplifier off until the next answer
                 ESP_LOGI(TAG, "played %u ms of answer (volume %d%%, ran dry %d times)", static_cast<unsigned>(played / 16),
                          metalio_audio_volume(), underruns);
                 played = 0;
