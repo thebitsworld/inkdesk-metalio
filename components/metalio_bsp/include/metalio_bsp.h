@@ -47,8 +47,9 @@ metalio_bsp_status_t metalio_bsp_status(void);
 
 typedef enum {
     // Whole screen: flash the panel clear, then draw with GC16; removes ghosting (~1.5 s).
-    // With metalio_panel_refresh_area: GC16 flash of every pixel in that area
-    // only (~0.55 s), the cleaning step for METALIO_REFRESH_GAME.
+    // With metalio_panel_refresh_area: that area only, one black/white flash
+    // cycle then GC16 from white (~0.9 s), the cleaning step for
+    // METALIO_REFRESH_GAME and the pulse scan.
     METALIO_REFRESH_CLEAN,
     METALIO_REFRESH_FULL,  // full GC16 update of every pixel
     METALIO_REFRESH_GRAY,  // GL16 over every pixel (text pages; vendor "Clear" reading profile)
