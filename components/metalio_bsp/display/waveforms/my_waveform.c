@@ -4,6 +4,9 @@
 
 #include "my_waveform.h"
 
+#include "epdiy.h" // MODE_DU4
+#include "sdkconfig.h"
+
 #include "my_waveform_du.h"
 #include "my_waveform_gc.h"
 #include "my_waveform_gl.h"
@@ -119,14 +122,78 @@ static const EpdWaveformMode s_gl16_mode = {
     .range_data = &s_gl16_ranges[0],
 };
 
+// inkdesk: game mode (MODE_DU4), four levels at DU speed for the Game Boy area.
+// The source DU above is a charge ladder: reaching black from gray 5/10/15
+// takes 3/5/18 black pushes and reaching white takes 18 minus as many white
+// pushes. The game table uses the same ladder, scaled to
+// CONFIG_METALIO_GAME_SWING_FRAMES pushes for a full black<->white swing, and
+// extends it to the gray targets: a pixel moves by charge[to] - charge[from]
+// pushes, black or white. Charge is then a function of the displayed level
+// alone, so any run of game updates that returns a pixel to a level leaves
+// zero net DC, and the imbalance never exceeds one full swing. No pushes
+// beyond the ladder (no black/white saturation tails) and nothing for
+// unchanged pixels. Optical grays drift; the app cleans the area now and then.
+#ifndef CONFIG_METALIO_GAME_SWING_FRAMES
+#define CONFIG_METALIO_GAME_SWING_FRAMES 12
+#endif
+#define MY_GAME_FRAMES CONFIG_METALIO_GAME_SWING_FRAMES
+_Static_assert(MY_GAME_FRAMES >= 6 && MY_GAME_FRAMES <= MY_FULL_DU_FRAMES, "game swing out of range");
+static uint8_t s_game_data[MY_GAME_FRAMES][16][4];
+static const EpdWaveformPhases s_game_phases = {
+    .phases = MY_GAME_FRAMES,
+    .phase_times = NULL,
+    .luts = (const uint8_t*)&s_game_data[0],
+};
+static const EpdWaveformPhases* s_game_ranges[] = { &s_game_phases };
+static const EpdWaveformMode s_game_mode = {
+    .type = MODE_DU4,
+    .temp_ranges = 1,
+    .range_data = &s_game_ranges[0],
+};
+
+static int game_level(int gray) {
+    return (gray * 3 + 7) / 15; // 0-2 black, 3-7 dark gray, 8-12 light gray, 13-15 white
+}
+
+// 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
+static void game_charges(int charge[4]) {
+    charge[0] = 0;
+    charge[1] = (MY_GAME_FRAMES + 3) / 6;
+    charge[2] = (MY_GAME_FRAMES + 1) / 3;
+    charge[3] = MY_GAME_FRAMES;
+    if (charge[2] <= charge[1]) charge[2] = charge[1] + 1;
+}
+
+// inkdesk: the same ladder for the pulse scan (pulse_plan.h).
+void my_waveform_game_charges(uint8_t charge_of_gray[16]) {
+    int charge[4];
+    game_charges(charge);
+    for (int gray = 0; gray < 16; ++gray) charge_of_gray[gray] = (uint8_t)charge[game_level(gray)];
+}
+
+static void game_build(void) {
+    int charge[4];
+    game_charges(charge);
+    memset(s_game_data, 0, sizeof(s_game_data));
+    for (int to = 0; to < 16; to++) {
+        for (int from = 0; from < 16; from++) {
+            const int delta = charge[game_level(to)] - charge[game_level(from)];
+            const int action = delta > 0 ? 2 : 1; // 2 pushes white, 1 pushes black
+            const int pushes = delta > 0 ? delta : -delta;
+            for (int f = 0; f < pushes; f++) lut_or(s_game_data, f, to, from, action);
+        }
+    }
+}
+
 static const EpdWaveformMode* s_modes[] = {
     &s_du_mode,
     &s_gc16_mode,
     &s_gl16_mode,
+    &s_game_mode,
 };
 
 const EpdWaveform MY_WAVEFORM = {
-    .num_modes = 3,
+    .num_modes = 4,
     .num_temp_ranges = 1,
     .mode_data = s_modes,
     .temp_intervals = my_waveform_intervals,
@@ -143,10 +210,10 @@ static const EpdWaveformMode s_fast_gl_mode = {
     .type = 5, .temp_ranges = 1, .range_data = s_fast_gl_ranges,
 };
 static const EpdWaveformMode* s_fast_modes[] = {
-    &s_du_mode, &s_fast_gc_mode, &s_fast_gl_mode,
+    &s_du_mode, &s_fast_gc_mode, &s_fast_gl_mode, &s_game_mode,
 };
 static const EpdWaveform s_fast_waveform = {
-    .num_modes = 3, .num_temp_ranges = 1,
+    .num_modes = 4, .num_temp_ranges = 1,
     .mode_data = s_fast_modes, .temp_intervals = my_waveform_intervals,
 };
 
@@ -162,6 +229,7 @@ void my_waveform_init(void) {
     if (initialized) return;
     initialized = true;
     complete_du_build();
+    game_build();
     short_du_build();
     wipe_build();
     memcpy(s_gc16_data, my_gc_25_0_data, sizeof(s_gc16_data));

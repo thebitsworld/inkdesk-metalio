@@ -26,6 +26,48 @@ mean "read the vendor code, write our own".
    minimal, marked (`inkdesk:`) edits, so upstream driver fixes can be
    compared and carried over by hand.
 
+## Why not CrossPoint as the base (written down 29 November 2026)
+
+The base was chosen on 26-27 November 2026 at the owner's request: the
+vendor's ESP-IDF drivers, not freeink-sdk/Arduino, and an application of our
+own. The reasons, reconstructed later from this repo and the code read, so
+the question need not be reopened:
+
+1. **No Metalio support then.** CrossPoint did not run on this device
+   (crosspoint-reader#3648; pokemon-src
+   `docs/development/metalio-e-ink4-plus.md`, 21 October 2026). The Metalio
+   port of witchhunt-reader (eFlower) came later, through its own
+   freeink-sdk fork.
+2. **Different hardware model.** CrossPoint/CrossInk is Arduino with a
+   renderer and display HAL (`GfxRenderer`/`HalDisplay`) built for 1-bit SPI
+   panels with a controller, and button-driven screens. The Metalio is a
+   16-gray parallel EPDiy panel with no controller, touch first, 684x1216,
+   on an ESP32-S31 (RISC-V) that needs ESP-IDF 6.1. Their libraries were
+   taken; their renderer and screens were not ported (Phase 0 above).
+3. **Different scope.** The CrossPoint/witchhunt SCOPE.md rules out apps,
+   games, audio/media playback and typed notes. inkdesk wants a voice
+   assistant, mic/speaker, Desk, Lua apps, Pokémon and a Game Boy emulator:
+   a fork would diverge at once and could not give back upstream.
+4. **Proven drivers.** EPDiy, TPS65185, the Bluetooth audio chip and light
+   sleep were already working in the vendor's ESP-IDF code, the same
+   framework inkdesk uses.
+5. **Control.** Plain ESP-IDF gives direct control of RAM, PSRAM and tasks.
+   The witchhunt Metalio port shows the cost of the Arduino layer on the S31:
+   light sleep turned off (possible PSRAM corruption on wake) and a
+   workaround for SHA faults while deriving the Wi-Fi key (see "From its
+   source" below).
+
+The price: reader features CrossPoint already has (EPUB with CSS,
+footnotes, KOSync, OPDS, hyphenation, many languages) had to be rebuilt and
+are less mature, and upstream fixes are not inherited.
+
+Switching to witchhunt-reader now (it has a Metalio port) is not planned: it
+would drop most of inkdesk (Pokémon, audio, the assistant, Lua apps, Desk,
+the touch interface), and that port runs without light sleep, so standby
+battery may be worse. Keep the ESP-IDF base and keep taking MIT libraries
+from the CrossPoint family at library level (`components/crossink_text`,
+the progressive JPEG idea below).
+
 ## Phase 0: foundation (1-2 weeks, do first)
 
 - [x] Windows scripts for backup / restore / flash (`tools/flash/`).
@@ -345,6 +387,21 @@ what was set.
       (~30 scans a second estimated, pokemon-src
       `docs/development/metalio-e-ink4-plus.md`). Image-retention / panel
       risk: short trials, cleaning, an off switch, measured before default.
+      Written (29 November 2026, not yet tried on the device):
+      `metalio_panel_pulse_*` (display/pulse_plan.h, pulse_scan.c): a
+      scanner task feeds the LCD peripheral its own lines, scans back to
+      back up to 85 a second while anything moves, one push of the
+      METALIO_REFRESH_GAME ladder per pixel and scan (same four levels, DC
+      bounded by one swing), a new picture every emulated frame; CLEANs
+      every 45 s resynchronise it. Off by default: game menu row "Màn hình:
+      Ổn định / Nhanh (thử nghiệm)". Gives up after 3 stalled scans and
+      falls back to the waveform. Host test:
+      `components/metalio_bsp/tests/test_pulse_plan.sh`. To check on the
+      device: the "pulse scan:" log (scans a second, plan time), trails and
+      grays in motion, heat, retention after a long session; then tune
+      the ladder (CONFIG_METALIO_GAME_SWING_FRAMES) and the scan rate
+      (CONFIG_METALIO_PULSE_SCAN_HZ). Not yet: a higher pixel clock for
+      shorter scans, saturation pushes for deeper black and white.
 - Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
   ghosting after cleaning, and saves load back.
 

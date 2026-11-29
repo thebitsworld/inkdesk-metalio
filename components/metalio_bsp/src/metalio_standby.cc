@@ -112,6 +112,7 @@ void ReviveUsbSerial() {
 } // namespace
 
 std::mutex& MetalioPanelMutex(); // metalio_bsp.cc: held for every waveform
+void MetalioPanelFastEndLocked(); // metalio_bsp.cc: ends a fast session, rails off
 
 extern "C" bool metalio_standby_active(void) {
     return s_parked;
@@ -125,6 +126,9 @@ extern "C" esp_err_t metalio_standby_enter(void) {
     std::lock_guard<std::mutex> panel_lock(MetalioPanelMutex());
     if (s_parked) return ESP_OK;
     if (metalio_usb_disk_active()) return ESP_ERR_INVALID_STATE;
+    // inkdesk: a game's fast session never outlives standby; the rails go down
+    // through the normal sequence before the TPS is put to sleep.
+    MetalioPanelFastEndLocked();
     // inkdesk: no touch polling on the shared I2C bus while parked, and no taps
     // queued between slices to be replayed after wake (vendor pauses it too).
     metalio_touch_set_feed_paused(true);

@@ -146,6 +146,15 @@ enum EpdDrawError epd_hl_update_area(
 );
 
 /**
+ * inkdesk: like `epd_hl_update_area()`, but every pixel of `area` is driven
+ * through `mode` (unchanged ones too, no MODE_SKIP_UNCHANGED) and nothing
+ * outside it. With MODE_GC16 this flashes and cleans just that area.
+ */
+enum EpdDrawError epd_hl_update_area_full(
+    EpdiyHighlevelState* state, enum EpdDrawMode mode, int temperature, EpdRect area
+);
+
+/**
  * Reset the front framebuffer to a white state.
  *
  * @param state: A reference to the `EpdiyHighlevelState` object used.

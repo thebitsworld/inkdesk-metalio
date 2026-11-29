@@ -18,7 +18,10 @@ cat > "$BUILD/inc/metalio_bsp.h" <<'H'
 #include <cstdint>
 #define METALIO_LOGICAL_W 684
 #define METALIO_LOGICAL_H 1216
-typedef enum { METALIO_REFRESH_CLEAN, METALIO_REFRESH_FULL, METALIO_REFRESH_GRAY, METALIO_REFRESH_FAST } metalio_refresh_t;
+typedef enum { METALIO_REFRESH_CLEAN, METALIO_REFRESH_FULL, METALIO_REFRESH_GRAY, METALIO_REFRESH_FAST, METALIO_REFRESH_GAME } metalio_refresh_t;
+inline int metalio_panel_fast_begin(void) { return 0; }
+inline void metalio_panel_fast_end(void) {}
+inline bool metalio_panel_fast_active(void) { return false; }
 extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray);
 extern "C" uint8_t metalio_panel_get_pixel(int x, int y);
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray);

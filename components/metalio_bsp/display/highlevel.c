@@ -295,6 +295,48 @@ enum EpdDrawError epd_hl_update_area(EpdiyHighlevelState* state, enum EpdDrawMod
     return err;
 }
 
+// inkdesk: drive every pixel of one area (changed or not) through `mode`; the
+// rest of the panel is not driven. Used to clean the game area with GC16.
+enum EpdDrawError epd_hl_update_area_full(
+    EpdiyHighlevelState* state, enum EpdDrawMode mode, int temperature, EpdRect area
+) {
+    assert(state != NULL);
+    mode &= ~MODE_SKIP_UNCHANGED;
+    const int fb_w = epd_width(), fb_h = epd_height();
+    if (area.x < 0) { area.width += area.x; area.x = 0; }
+    if (area.y < 0) { area.height += area.y; area.y = 0; }
+    if (area.x + area.width > fb_w) area.width = fb_w - area.x;
+    if (area.y + area.height > fb_h) area.height = fb_h - area.y;
+    if (area.width <= 0 || area.height <= 0) return EPD_DRAW_SUCCESS;
+
+    epd_difference_image_cropped(
+        state->front_fb, state->back_fb, area, state->difference_fb, state->dirty_lines,
+        state->dirty_columns
+    );
+    for (int y = 0; y < fb_h; y++) state->dirty_lines[y] = y >= area.y && y < area.y + area.height;
+    memset(state->dirty_columns, 0, fb_w / 2);
+    for (int x = area.x; x < area.x + area.width; x++) {
+        state->dirty_columns[x / 2] |= x % 2 ? 0xF0 : 0x0F;
+    }
+
+    enum EpdDrawError err = epd_draw_base(
+        epd_full_screen(), state->difference_fb, epd_full_screen(),
+        MODE_PACKING_1PPB_DIFFERENCE | mode, temperature, state->dirty_lines,
+        state->dirty_columns, state->waveform
+    );
+    if (err != EPD_DRAW_SUCCESS) return err;
+
+    for (int y = area.y; y < area.y + area.height; y++) {
+        uint8_t* lfb = state->front_fb + fb_w / 2 * y;
+        uint8_t* lbb = state->back_fb + fb_w / 2 * y;
+        for (int x = area.x; x < area.x + area.width; x++) {
+            const uint8_t mask = x % 2 ? 0xF0 : 0x0F;
+            lbb[x / 2] = (uint8_t)((lbb[x / 2] & ~mask) | (lfb[x / 2] & mask));
+        }
+    }
+    return err;
+}
+
 void epd_hl_set_all_white(EpdiyHighlevelState* state) {
     assert(state != NULL);
     int fb_size = epd_width() / 2 * epd_height();

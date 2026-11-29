@@ -27,6 +27,7 @@ git diff vendor/v2.0.83 upstream/main -- main/boards/metalio-e-ink4-plus   # dri
 | `sleep/` | `boards/common/power_policy/s31_sleep/` | ESP32-S31 light-sleep SDK fixes (linker wraps, PMU backport) |
 | `util/settings.*` | `settings.*` | Small NVS wrapper used by the drivers |
 | `src/`, `include/`, `util/metalio_bsp_hooks.c` | new | inkdesk API: init order, panel refresh, hooks |
+| `display/pulse_plan.h`, `display/pulse_scan.*`, `tests/test_pulse_plan.*` | new | Experimental pulse scan for the game area (`metalio_panel_pulse_*`): its own LCD line source, one push per pixel and scan |
 | `src/metalio_sd.cc` | adapted from `boards/common/storage/SdCardManager.cc` | microSD mount at `/sd` (S31 internal transfer buffer, 400 to 100 kHz probe retry) |
 | `src/metalio_usb_disk.cc` | adapted from `boards/common/storage/usb_virtual_disk.cc` | The SD card as a USB drive (TinyUSB MSC on the HS UTMI port), cable switch on ANA_SW (GPIO36) |
 | `src/metalio_bt_uart.*` | from `periph/metalio_audio.cc`, `bluetooth_audio.cc` | The one owner of UART1 (AT port of the Bluetooth audio chip): a lock, the driver installed per exchange, mode 1 setup |

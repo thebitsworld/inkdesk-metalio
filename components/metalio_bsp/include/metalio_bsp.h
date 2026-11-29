@@ -46,10 +46,21 @@ metalio_bsp_status_t metalio_bsp_status(void);
 // ---- Panel -----------------------------------------------------------------
 
 typedef enum {
-    METALIO_REFRESH_CLEAN, // flash the panel clear, then draw with GC16: removes ghosting (slow)
+    // Whole screen: flash the panel clear, then draw with GC16; removes ghosting (~1.5 s).
+    // With metalio_panel_refresh_area: GC16 flash of every pixel in that area
+    // only (~0.55 s), the cleaning step for METALIO_REFRESH_GAME.
+    METALIO_REFRESH_CLEAN,
     METALIO_REFRESH_FULL,  // full GC16 update of every pixel
     METALIO_REFRESH_GRAY,  // GL16 over every pixel (text pages; vendor "Clear" reading profile)
     METALIO_REFRESH_FAST,  // DU black/white update of changed pixels (touch feedback)
+    // Game picture (Game Boy area): changed pixels only, four levels. Grays are
+    // binned 0-2 black, 3-7 dark gray (use 0x5), 8-12 light gray (use 0xA),
+    // 13-15 white. Waveform: CONFIG_METALIO_GAME_SWING_FRAMES scans (12 by
+    // default, ~141 ms at 85 Hz), DC balanced per pixel; for B/W-only output
+    // draw 0x0/0xF (e.g. dithered grays). Unchanged pictures cost nothing.
+    // Grays drift and ghosts build up: clean the area with METALIO_REFRESH_CLEAN
+    // now and then. Call inside metalio_panel_fast_begin/_end for full speed.
+    METALIO_REFRESH_GAME,
 } metalio_refresh_t;
 
 /** Front framebuffer: native landscape, 4 bits per pixel (0x0 black .. 0xF white). */
@@ -76,6 +87,55 @@ esp_err_t metalio_panel_refresh(metalio_refresh_t kind);
 
 /** Like metalio_panel_refresh, limited to a logical portrait rectangle. */
 esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+
+/**
+ * Fast session for games. Between _begin and _end the panel supply (TPS65185)
+ * is left up after each refresh instead of being switched off, which saves its
+ * ~150 ms power-up on every update (any refresh kind benefits). Safety nets:
+ * the rails still go down 0.5 s after the last refresh (paused game, menu) and
+ * come back with the next one; they are power-cycled once a minute of
+ * continuous use (one slower update); standby (metalio_standby_enter) and
+ * metalio_bsp_power_off_pulse end the session. Call _begin again after
+ * standby. _begin only marks the session; nothing is powered until a refresh.
+ * Returns ESP_ERR_INVALID_STATE in standby or without a panel.
+ * Typical use: _begin, one METALIO_REFRESH_CLEAN of the game area, then
+ * METALIO_REFRESH_GAME per displayed frame with a CLEAN of the area every
+ * ~30-60 s of play (or on a scene change), _end when the game closes.
+ */
+esp_err_t metalio_panel_fast_begin(void);
+void metalio_panel_fast_end(void);
+bool metalio_panel_fast_active(void);
+
+/**
+ * Pulse scan (experimental, ROADMAP "screen stage 2", the InkBoy/PaperBoy
+ * idea). Instead of one waveform per picture (12 scans before the next may
+ * start), a scanner task runs panel scans back to back (up to
+ * CONFIG_METALIO_PULSE_SCAN_HZ, 85 a second) while anything moves, and each
+ * scan gives every pixel of the area that is away from its newest picture
+ * ONE push toward it (the METALIO_REFRESH_GAME ladder, so the same four
+ * levels and the same per-pixel DC bound). A new picture may arrive at any
+ * time: pixels turn toward it from the next scan. Motion shows at once;
+ * a full black/white swing still takes 12 scans to settle (~141 ms), grays
+ * in a moving picture are only approximate, and ghosts build up as with
+ * METALIO_REFRESH_GAME: keep cleaning the area (METALIO_REFRESH_CLEAN, which
+ * also resynchronises the scanner) every ~30-60 s.
+ *
+ * _begin(x, y, w, h): logical portrait rectangle; needs a fast session
+ * (metalio_panel_fast_begin) and a panel that shows the framebuffer there
+ * (right after a full or CLEAN refresh of it). Allocates ~0.75 MB PSRAM and
+ * ~185 KB for two drive frames. ESP_ERR_INVALID_STATE without a session or
+ * with the canvas turned, ESP_ERR_NO_MEM.
+ * _frame(x, y, w, h): the framebuffer pixels in this rectangle are the new
+ * picture; returns at once (the scanner drives them). Draw the next picture
+ * only after this returns. Also keeps EPDiy's back buffer in step, so other
+ * refreshes leave the area alone.
+ * _end(): waits up to ~0.6 s for the area to settle, then frees everything.
+ * The fast session's end (standby, power off) ends it too.
+ */
+esp_err_t metalio_panel_pulse_begin(int x, int y, int w, int h);
+esp_err_t metalio_panel_pulse_frame(int x, int y, int w, int h);
+void metalio_panel_pulse_end(void);
+bool metalio_panel_pulse_active(void);
 
 /**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:
