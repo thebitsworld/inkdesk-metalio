@@ -235,6 +235,39 @@ wire formats). Not yet tried on the device or against the live servers
 - [ ] Later: typed questions on the Trợ lý screen; tools for Claude's voice
       (Messages API tool use); keep the conversation across a reconnect.
 
+**Next voice ideas (owner, 29 November 2026).** Each is a device tool the
+assistant calls (as `add_note` and `pomodoro` are now: xiaozhi MCP, Gemini
+and ChatGPT function calls, Claude tool use once its voice has tools), so the
+model hears the request and the device does the work; the screen always shows
+what was set.
+- [ ] Reminders and alarms by voice ("đặt báo thức 6 giờ sáng", "nhắc tôi
+      gọi mẹ lúc 8 giờ tối mai"): tools `set_alarm` / `add_reminder` /
+      `list_reminders` / `cancel_reminder` taking an ISO time the model works
+      out from the device clock (given in the tool description or the
+      session's first message). Stored on the device (NVS or SD), shown on
+      the Desk (`desk_view`, beside the calendar) and in standby; a timer
+      wake from standby at the time (`s31_sleep.cc`), the speaker rings and
+      the frontlight blinks, any key stops it. Needs a valid clock (NTP or
+      RTC); repeats (daily, weekdays) later.
+- [ ] Voice notes: "ghi chú: ..." becomes a note. In a book, the existing
+      `add_note` (the selection or the page); elsewhere, a notes list of its
+      own (SD, Markdown, one file per day) with the words the server heard
+      and, optionally, the WAV beside them. Overlaps "voice notes transcribed
+      into book notes" above.
+- [ ] To-do by voice: `add_todo` / `list_todos` / `complete_todo` /
+      `remove_todo` on a list on SD (a Markdown checklist, editable on a
+      computer through the Wi-Fi page), shown on the Desk and ticked by
+      touch. Removing asks for a spoken or tapped yes; it is the only delete
+      a tool may do, and only of to-dos.
+- [ ] Live interpreting: a mode of the Trợ lý screen ("Phiên dịch", two
+      languages picked, e.g. Việt ⇄ Anh): each turn heard is spoken back in
+      the other language, both lines on screen. Gemini Live and ChatGPT
+      Realtime with a system prompt ("translate only, never answer");
+      xiaozhi only if its agent is set up for it on xiaozhi.me. Push to talk
+      per turn first; hands-free (server voice detection, xiaozhi `listen`
+      auto) later, the mic mark on all the while it listens. Watch battery
+      and internal RAM over a long session.
+
 ## Phase 4: English learning (4-6 weeks)
 
 - [ ] Spaced-repetition review (FSRS) fed by the reading word list plus topic
