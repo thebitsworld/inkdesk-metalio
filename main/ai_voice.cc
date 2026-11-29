@@ -247,8 +247,12 @@ public:
         for (int i = 0; i < 16 && link_.ws.Pop(&m, 0); ++i) {
             sh_->Touch();
             if (m.binary) {
+                ++rx_frames_;
                 pcm_.clear();
-                if (!decoder_->Decode(std::vector<uint8_t>(m.data.begin(), m.data.end()), pcm_)) continue;
+                if (!decoder_->Decode(std::vector<uint8_t>(m.data.begin(), m.data.end()), pcm_)) {
+                    ++bad_frames_;
+                    continue;
+                }
                 pcm16_.clear();
                 down_->Process(pcm_.data(), pcm_.size(), &pcm16_);
                 PushVoice(pcm16_.data(), pcm16_.size());
@@ -257,15 +261,22 @@ public:
             XzMessage x;
             if (!XzParse(m.data, &x)) continue;
             if (x.type == "stt") {
+                ESP_LOGI(TAG, "xiaozhi heard %u bytes of words", static_cast<unsigned>(x.text.size()));
                 sh_->User(x.text);
             } else if (x.type == "tts") {
                 if (x.state == "start") {
                     turn_done_ = false;
+                    rx_frames_ = bad_frames_ = sentences_ = 0;
                 } else if (x.state == "sentence_start") {
+                    ++sentences_;
                     sh_->Answer(x.text + " ");
                 } else if (x.state == "stop") {
                     turn_done_ = true;
+                    ESP_LOGI(TAG, "xiaozhi answered: %d sentences, %d Opus frames (%d undecodable)", sentences_,
+                             rx_frames_, bad_frames_);
                 }
+            } else if (x.type != "llm") {
+                ESP_LOGI(TAG, "xiaozhi message \"%s\" (%s)", x.type.c_str(), x.state.c_str());
             } else if (x.type == "mcp") {
                 const aijson::Node* payload = aijson::At(&x.root, "payload");
                 if (payload == nullptr) continue;
@@ -301,6 +312,7 @@ private:
     std::unique_ptr<OpusDecoderWrapper> decoder_;
     std::unique_ptr<Resampler> down_;
     std::vector<int16_t> pcm_, pcm16_;
+    int rx_frames_ = 0, bad_frames_ = 0, sentences_ = 0;
 };
 
 // ---- Gemini Live -----------------------------------------------------------------------
@@ -685,6 +697,10 @@ void AiVoice::Run() {
     sh.Touch();
     bool talking = false, amp_on = false;
     int talked = 0, fill = 0;
+    // What a turn looked like, for the log: frames sent, the longest pause of this loop and of one send.
+    int frames_sent = 0;
+    int64_t talk_at = 0, last_iter = 0, worst_gap = 0, worst_send = 0;
+    size_t played = 0;
     std::vector<int16_t> frame(kFrame);
     int16_t out[480];
     size_t out_n = 0, out_at = 0; // popped from the ring, not yet written
@@ -701,6 +717,9 @@ void AiVoice::Run() {
                 s->BeginTalk();
                 talking = true;
                 talked = fill = 0;
+                frames_sent = 0;
+                talk_at = last_iter = Now();
+                worst_gap = worst_send = 0;
                 sh.SetState(State::kListening);
             }
         }
@@ -712,18 +731,26 @@ void AiVoice::Run() {
             }
             s->EndTalk();
             talking = false;
+            ESP_LOGI(TAG, "talked %d ms: %d frames sent, loop paused at most %d ms, a send took at most %d ms",
+                     static_cast<int>((Now() - talk_at) / 1000), frames_sent, static_cast<int>(worst_gap / 1000),
+                     static_cast<int>(worst_send / 1000));
             sh.SetState(s->TurnDone() ? State::kReady : State::kThinking);
             sh.Touch();
             if (want) sh.talk = false; // held too long: let go for the user
         }
         if (talking) {
+            worst_gap = std::max(worst_gap, Now() - last_iter);
+            last_iter = Now();
             while (true) {
                 const size_t n = metalio_audio_read(frame.data() + fill, kFrame - fill, 0);
                 if (n == 0) break;
                 fill += static_cast<int>(n);
                 talked += static_cast<int>(n);
                 if (fill == kFrame) {
+                    const int64_t t = Now();
                     s->Uplink(frame.data(), kFrame);
+                    worst_send = std::max(worst_send, Now() - t);
+                    ++frames_sent;
                     fill = 0;
                 }
             }
@@ -742,6 +769,7 @@ void AiVoice::Run() {
             const size_t k = metalio_audio_write(out + out_at, out_n - out_at, 0);
             if (k == 0) break;
             out_at += k;
+            played += k;
             wrote = true;
             amp_on = true;
         }
@@ -758,6 +786,9 @@ void AiVoice::Run() {
         } else if (amp_on) {
             if (quiet_since == 0) quiet_since = Now();
             if (Now() - quiet_since > 400 * 1000) { // played out: the amplifier off until the next answer
+                ESP_LOGI(TAG, "played %u ms of answer (volume %d%%)", static_cast<unsigned>(played / 16),
+                         metalio_audio_volume());
+                played = 0;
                 metalio_audio_play_finish(100);
                 amp_on = false;
             }

@@ -1740,9 +1740,8 @@ public:
         hooks.wifi_on = [] {
             Wifi& w = Wifi::Get();
             if (w.Connected()) return true;
-            const bool ok = w.ConnectSaved();
-            if (ok && !MetalioRtc_TimeValid()) w.SyncTime();
-            return ok;
+            // No clock sync here: it waited 10 s where NTP is blocked, and TLS works without it.
+            return w.ConnectSaved();
         };
         hooks.wifi_off = [this, was_online] {
             if (!was_online && Wifi::Get().Connected()) Wifi::Get().Stop();
