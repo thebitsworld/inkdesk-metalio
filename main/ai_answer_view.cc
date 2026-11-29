@@ -74,6 +74,7 @@ void AiAnswerView::Run(const std::string& title, const std::string& quote, const
             DrawFooter();
             Refresh(done_);
         }
+        AiConfig::Get().Flush(); // xiaozhi bound by the answer task, written on this task
         const aiui::Touch t = touch.Poll();
         int turn = 0;
         switch (t.kind) {

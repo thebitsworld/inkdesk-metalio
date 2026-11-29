@@ -139,6 +139,7 @@ void AssistantView::Run(const Hooks& hooks) {
             mic_shown = !mic_shown;
             RefreshMic();
         }
+        AiConfig::Get().Flush(); // what the session changed (xiaozhi bound), written on this task
         // Tools the assistant asked for, run here on the app's task.
         AiVoice::ToolCall call;
         while (voice_.PopTool(&call)) {

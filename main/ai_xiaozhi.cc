@@ -3,7 +3,6 @@
 #include <cstdio>
 
 #include <esp_app_desc.h>
-#include <esp_flash.h>
 #include <esp_heap_caps.h>
 #include <esp_idf_version.h>
 #include <esp_log.h>
@@ -44,8 +43,9 @@ XzDevice Device() {
         sha += buf;
     }
     d.elf_sha256 = sha;
-    uint32_t size = 0;
-    if (esp_flash_get_size(nullptr, &size) == ESP_OK) d.flash_size = size;
+    // The size the image was built for (sdkconfig): asking the chip would turn
+    // the cache off, which a task with its stack in PSRAM must not do.
+    d.flash_size = 16u * 1024 * 1024; // CONFIG_ESPTOOLPY_FLASHSIZE_16MB
     d.free_heap = static_cast<uint32_t>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     wifi_ap_record_t ap = {};
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {

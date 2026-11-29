@@ -8,6 +8,7 @@
 
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "ai_proto.h"
 
@@ -53,12 +54,23 @@ public:
 
     /** Something changed (keys arriving from the web page), counted up. */
     int Version() const;
+    /** Write what a background task changed (call on a task with its stack in internal RAM). */
+    void Flush();
 
 private:
     AiConfig() = default;
     std::string GetStr(const char* key) const; // under mu_
     void PutStr(const char* key, const std::string& value);
     void PutU8(const char* key, int value);
+    static bool OnPsramStack();
+    static void WriteStr(const char* key, const std::string& value);
+    static void WriteU8(const char* key, int value);
+    struct Pending {
+        std::string key, text;
+        int u8;
+        bool is_u8;
+    };
+    std::vector<Pending> pending_; // under mu_
 
     mutable std::mutex mu_;
     bool loaded_ = false;

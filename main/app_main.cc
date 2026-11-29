@@ -2323,6 +2323,7 @@ public:
         CheckLightSchedule();
         PollTransfer();
         PollAiPaste();
+        AiConfig::Get().Flush();
         if (mode_ == Mode::Apps) apps_app_.Tick(); // on_update, the link, a redraw the app asked for
     }
 

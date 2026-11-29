@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include <esp_log.h>
+#include <esp_memory_utils.h>
 #include <esp_random.h>
 #include <nvs.h>
 
@@ -40,7 +41,45 @@ std::string AiConfig::GetStr(const char* key) const {
     return out;
 }
 
+// Writing flash turns the cache off, and a task whose stack is in PSRAM
+// cannot run then (it asserts in spi_flash). The assistant's tasks have
+// PSRAM stacks: what they change is kept here and written by Flush() on
+// the app's task.
+bool AiConfig::OnPsramStack() {
+    int here = 0;
+    return esp_ptr_external_ram(&here);
+}
+
+void AiConfig::Flush() {
+    if (OnPsramStack()) return;
+    std::vector<Pending> todo;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        todo.swap(pending_);
+    }
+    for (const Pending& p : todo) {
+        if (p.is_u8) WriteU8(p.key.c_str(), p.u8);
+        else WriteStr(p.key.c_str(), p.text);
+    }
+}
+
 void AiConfig::PutStr(const char* key, const std::string& value) {
+    if (OnPsramStack()) {
+        pending_.push_back({key, value, 0, false});
+        return;
+    }
+    WriteStr(key, value);
+}
+
+void AiConfig::PutU8(const char* key, int value) {
+    if (OnPsramStack()) {
+        pending_.push_back({key, {}, value, true});
+        return;
+    }
+    WriteU8(key, value);
+}
+
+void AiConfig::WriteStr(const char* key, const std::string& value) {
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) return;
     if (value.empty()) nvs_erase_key(h, key);
@@ -49,7 +88,7 @@ void AiConfig::PutStr(const char* key, const std::string& value) {
     nvs_close(h);
 }
 
-void AiConfig::PutU8(const char* key, int value) {
+void AiConfig::WriteU8(const char* key, int value) {
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_u8(h, key, static_cast<uint8_t>(value));
@@ -77,6 +116,11 @@ void AiConfig::Load() {
     server_ = GetStr("xzsrv");
     uuid_ = GetStr("xzuuid");
     loaded_ = true;
+    if (uuid_.empty()) {
+        mu_.unlock();
+        XiaozhiUuid(); // made now, on the app's task, so a session never has to write it
+        mu_.lock();
+    }
     // Which keys are set, never what they are.
     ESP_LOGI(TAG, "provider %s; keys: gemini %d, openai %d, claude %d", AiVendorId(static_cast<AiVendor>(provider_)),
              !keys_[1].empty(), !keys_[2].empty(), !keys_[3].empty());
