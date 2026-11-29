@@ -37,7 +37,12 @@ Wifi& Wifi::Get() {
 
 void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
     Wifi* self = static_cast<Wifi*>(arg);
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED && data != nullptr) {
+        const auto* c = static_cast<wifi_event_sta_connected_t*>(data);
+        self->last_ssid_.assign(reinterpret_cast<const char*>(c->ssid), std::min<size_t>(c->ssid_len, sizeof(c->ssid)));
+        memcpy(self->last_bssid_, c->bssid, sizeof(self->last_bssid_));
+        self->last_channel_ = c->channel;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const auto* d = static_cast<wifi_event_sta_disconnected_t*>(data);
         ESP_LOGW(TAG, "disconnected, reason %d rssi %d", d ? d->reason : -1, d ? d->rssi : 0);
         self->connected_ = false;
@@ -173,7 +178,7 @@ bool Wifi::Connect(const std::string& ssid, const std::string& pass) {
     return false;
 }
 
-bool Wifi::Join(const std::string& ssid, const std::string& pass) {
+bool Wifi::Join(const std::string& ssid, const std::string& pass, bool fast) {
     error_.clear();
     if (!Start()) {
         error_ = "Không bật được Wi-Fi.";
@@ -194,6 +199,12 @@ bool Wifi::Join(const std::string& ssid, const std::string& pass) {
     cfg.sta.pmf_cfg.capable = true;
     cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    if (fast) {
+        cfg.sta.scan_method = WIFI_FAST_SCAN;
+        cfg.sta.channel = static_cast<uint8_t>(last_channel_);
+        cfg.sta.bssid_set = true;
+        memcpy(cfg.sta.bssid, last_bssid_, sizeof(cfg.sta.bssid));
+    }
     keep_ = false;
     esp_wifi_disconnect();
     connected_ = false;
@@ -207,8 +218,9 @@ bool Wifi::Join(const std::string& ssid, const std::string& pass) {
         error_ = std::string("Wi-Fi báo lỗi ") + esp_err_to_name(err) + ".";
         return false;
     }
-    ESP_LOGI(TAG, "\"%s\": joining (password %u characters)", ssid.c_str(), static_cast<unsigned>(pass.size()));
-    for (int i = 0; i < 150 && !connected_; ++i) { // 15 s
+    ESP_LOGI(TAG, "\"%s\": joining%s (password %u characters)", ssid.c_str(), fast ? " the last access point" : "",
+             static_cast<unsigned>(pass.size()));
+    for (int i = 0; i < (fast ? 50 : 150) && !connected_; ++i) { // 5 s fast, else 15 s
         vTaskDelay(pdMS_TO_TICKS(100));
         if (failed_ && i > 40) break; // refused (wrong password): give up after 4 s of tries
         if (failed_) {
@@ -329,6 +341,16 @@ bool Wifi::ConnectSaved() {
     if (saved.empty()) {
         error_ = "Chưa lưu mạng Wi-Fi nào.";
         return false;
+    }
+    // The access point joined last this boot, straight away: no scan (seen: the
+    // scan and the driver's own scan before joining took ~6 s of ~8).
+    if (last_channel_ > 0) {
+        for (const Saved& s : saved) {
+            if (s.ssid != last_ssid_) continue;
+            if (Join(s.ssid, s.pass, true)) return true;
+            ESP_LOGI(TAG, "\"%s\": not at its last access point, scanning", s.ssid.c_str());
+            break;
+        }
     }
     // The saved networks in reach, in the saved order (the last used first).
     const bool was_on = started_ && !hotspot_; // else off again if none joins (Connect)

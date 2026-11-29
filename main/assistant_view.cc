@@ -119,7 +119,7 @@ void AssistantView::Run(const Hooks& hooks) {
             view_ = v;
             if (closed) {
                 voice_.Stop();
-                if (hooks_.wifi_off) hooks_.wifi_off();
+                if (hooks_.wifi_off) hooks_.wifi_off(false);
                 note_ = "Phiên đã đóng để tiết kiệm pin. Giữ nút để nói tiếp.";
             }
             if (state_changed || closed) {
@@ -228,7 +228,7 @@ void AssistantView::Run(const Hooks& hooks) {
     DrawState();
     RefreshState();
     voice_.Stop();
-    if (hooks_.wifi_off) hooks_.wifi_off();
+    if (hooks_.wifi_off) hooks_.wifi_off(true);
     ESP_LOGI(TAG, "closed (internal heap %u, min %u)", static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
              static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
 }

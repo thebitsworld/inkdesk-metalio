@@ -23,8 +23,10 @@ struct Status {
     XzConfig config;           // kReady: where to connect
 };
 
-/** The OTA call (Wi-Fi joined). Blocking, a few seconds. */
+/** The OTA call (Wi-Fi joined). Blocking, a few seconds; a ready answer is kept 30 min. */
 Status CheckConfig();
+/** Forget the kept answer (the server moved, a session could not open). */
+void ForgetConfig();
 /**
  * One activation poll after the code was shown: true once the owner has
  * bound the device at xiaozhi.me (then CheckConfig again for the address).

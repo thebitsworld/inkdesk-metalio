@@ -25,8 +25,8 @@ public:
     struct Hooks {
         /** Join Wi-Fi (a saved network); false if none answered. Blocking. */
         std::function<bool()> wifi_on;
-        /** Wi-Fi off again (the session closed). */
-        std::function<void()> wifi_off;
+        /** Wi-Fi off again: `leaving` the screen (it may stay on a little, for coming back), else the session closed. */
+        std::function<void(bool leaving)> wifi_off;
         /** Run a device tool on the app's task; `error` set when it failed. */
         std::function<std::string(const AiTool& tool, const AiToolArgs& args, bool* error)> tool;
     };

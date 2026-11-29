@@ -1783,7 +1783,8 @@ public:
     // Thêm › Trợ lý AI (or the settings' xiaozhi row): the voice screen owns the loop until left.
     void OpenAssistant(bool from_settings) {
         WaitDeskFetch();
-        const bool was_online = Wifi::Get().Connected();
+        // On only because the last visit left it on: still ours to turn off.
+        const bool was_online = Wifi::Get().Connected() && ai_wifi_off_at_ == 0;
         AssistantView::Hooks hooks;
         hooks.wifi_on = [] {
             Wifi& w = Wifi::Get();
@@ -1791,8 +1792,13 @@ public:
             // No clock sync here: it waited 10 s where NTP is blocked, and TLS works without it.
             return w.ConnectSaved();
         };
-        hooks.wifi_off = [this, was_online] {
-            if (!was_online && Wifi::Get().Connected()) Wifi::Get().Stop();
+        ai_wifi_off_at_ = 0; // ours again (left on from the last visit, or joined now)
+        hooks.wifi_off = [this, was_online](bool leaving) {
+            if (!was_online && Wifi::Get().Connected()) {
+                // Left: on for two more minutes, so coming back skips joining (~3-8 s).
+                if (leaving) ai_wifi_off_at_ = esp_timer_get_time() + kAiWifiLingerUs;
+                else Wifi::Get().Stop();
+            }
             UpdateStatusLine();
         };
         hooks.tool = [this](const AiTool& t, const AiToolArgs& args, bool* error) { return RunAiTool(t, args, error); };
@@ -2373,6 +2379,20 @@ public:
         PollTransfer();
         PollAiPaste();
         AiConfig::Get().Flush();
+        // Wi-Fi left on after Trợ lý AI: off when its time is up, unless a screen of the network uses it.
+        if (ai_wifi_off_at_ != 0 && esp_timer_get_time() >= ai_wifi_off_at_) {
+            ai_wifi_off_at_ = 0;
+            const bool in_use = server_.Running() || mode_ == Mode::Wifi || mode_ == Mode::Transfer ||
+                                mode_ == Mode::Kosync || mode_ == Mode::Opds || mode_ == Mode::OpdsBook ||
+                                mode_ == Mode::Update || mode_ == Mode::AiPaste;
+            if (in_use) {
+                ai_wifi_off_at_ = esp_timer_get_time() + kAiWifiLingerUs; // asked again later
+            } else if (Wifi::Get().Connected()) {
+                ESP_LOGI(TAG, "Wi-Fi off (left on after Trợ lý AI)");
+                Wifi::Get().Stop();
+                UpdateStatusLine();
+            }
+        }
         if (mode_ == Mode::Apps) apps_app_.Tick(); // on_update, the link, a redraw the app asked for
     }
 
@@ -3556,6 +3576,8 @@ private:
     size_t ai_paste_shown_ = 0;
     ui::Sheet ai_sheet_;
     bool ai_sheet_open_ = false, ai_on_selection_ = false;
+    static constexpr int64_t kAiWifiLingerUs = 120LL * 1000 * 1000;
+    int64_t ai_wifi_off_at_ = 0; // Wi-Fi left on after Trợ lý AI goes off then (0: nothing pending)
     std::vector<AiAsk> ai_rows_;
     std::string ai_selection_; // the text last asked about (also the assistant's "selection" tool)
     size_t ai_selection_at_ = 0, ai_selection_end_ = 0;

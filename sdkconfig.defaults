@@ -79,3 +79,8 @@ CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 CONFIG_BT_LE_EXT_ADV=n
 CONFIG_BT_LE_ENABLE_PERIODIC_ADV=n
 CONFIG_BT_LE_MAX_PERIODIC_SYNCS=0
+# A faster rejoin (measured: the address took ~1.9 s of the ~8 s to join):
+# ask the DHCP server for the last address straight away, and take it without
+# the ARP probe for a clash.
+CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+# CONFIG_LWIP_DHCP_DOES_ARP_CHECK is not set

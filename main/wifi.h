@@ -73,7 +73,9 @@ public:
 
 private:
     bool Start();
-    bool Join(const std::string& ssid, const std::string& pass); // Connect, the radio left on
+    // Connect, the radio left on. `fast`: straight to the access point last
+    // joined (its BSSID and channel, no scan), given up after 5 s.
+    bool Join(const std::string& ssid, const std::string& pass, bool fast = false);
     struct Saved {
         std::string ssid, pass;
     };
@@ -92,4 +94,8 @@ private:
     std::string ip_; // under ip_mu_: written by the event task, read by the UI
     std::string error_;
     volatile int reason_ = 0; // last disconnect reason (wifi_err_reason_t)
+    // The access point joined last (this boot), for a fast rejoin: written by the event task.
+    std::string last_ssid_;
+    uint8_t last_bssid_[6] = {};
+    volatile int last_channel_ = 0;
 };

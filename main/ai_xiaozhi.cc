@@ -1,6 +1,7 @@
 #include "ai_xiaozhi.h"
 
 #include <cstdio>
+#include <mutex>
 
 #include <esp_app_desc.h>
 #include <esp_heap_caps.h>
@@ -59,8 +60,33 @@ XzDevice Device() {
 
 } // namespace
 
+namespace {
+// The last ready answer of the OTA call (where to talk, the token): reused for
+// a while, a second saved on each session. Dropped when a session cannot open.
+std::mutex g_cache_mu;
+XzConfig g_cache;
+std::string g_cache_url;
+int64_t g_cache_at = 0;
+constexpr int64_t kCacheUs = 30LL * 60 * 1000 * 1000;
+} // namespace
+
+void ForgetConfig() {
+    std::lock_guard<std::mutex> lock(g_cache_mu);
+    g_cache_at = 0;
+}
+
 Status CheckConfig() {
     Status st;
+    {
+        std::lock_guard<std::mutex> lock(g_cache_mu);
+        if (g_cache_at > 0 && esp_timer_get_time() - g_cache_at < kCacheUs && g_cache_url == OtaUrl()) {
+            st.check = Check::kReady;
+            st.config = g_cache;
+            ESP_LOGI(TAG, "ready (kept from %d s ago): %s", static_cast<int>((esp_timer_get_time() - g_cache_at) / 1000000),
+                     AiLogUrl(g_cache.ws_url).c_str());
+            return st;
+        }
+    }
     const AiRequest req = XzBuildOta(OtaUrl(), Device());
     const AiHttpResult r = AiHttp(req, nullptr, nullptr, 15000, 64 * 1024);
     if (r.status <= 0) {
@@ -92,6 +118,12 @@ Status CheckConfig() {
     st.check = Check::kReady;
     st.config = c;
     ESP_LOGI(TAG, "ready: %s", AiLogUrl(c.ws_url).c_str());
+    {
+        std::lock_guard<std::mutex> lock(g_cache_mu);
+        g_cache = c;
+        g_cache_url = OtaUrl();
+        g_cache_at = esp_timer_get_time();
+    }
     return st;
 }
 
@@ -113,7 +145,10 @@ bool Open(const XzConfig& config, Link* link, std::string* error) {
     const XzDevice d = Device();
     AiHeaders headers = {{"Protocol-Version", "1"}, {"Device-Id", d.mac}, {"Client-Id", d.uuid}};
     if (!token.empty()) headers.push_back({"Authorization", token});
-    if (!link->ws.Connect(config.ws_url, headers, 15000, error)) return false;
+    if (!link->ws.Connect(config.ws_url, headers, 15000, error)) {
+        ForgetConfig(); // the next try asks the OTA server again
+        return false;
+    }
     if (!link->ws.SendText(XzHello())) {
         *error = "Không gửi được lời chào";
         return false;
