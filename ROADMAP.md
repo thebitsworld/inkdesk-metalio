@@ -156,18 +156,55 @@ mean "read the vendor code, write our own".
 - [ ] Calendar (ICS), local to-do list, frontlight schedule.
 - [ ] Word of the day and current book on the standby face.
 
-## Phase 3: voice assistant (3-5 weeks)
+## Phase 3: mic, speaker and AI assistant (4-7 weeks)
 
-- [ ] Keep the vendor's Bluetooth-audio-chip speaker/mic path (UART AT mode
-      1 + I2S 16 kHz; see `docs/ble_chip-audio-protocol.md`).
-- [ ] Gemini key entry (settings, NVS) and a text assistant over the Gemini
-      REST API first (no audio needed): explain / translate / summarise a
-      selected passage, the page or the chapter, from the selection bar and
-      the reader menu.
-- [ ] Push-to-talk with Gemini Live (WebSocket), as esp32-pet: hold a key or
-      the screen to talk, release to send; state machine idle / connecting /
-      listening / speaking / error; session kept ~60 s after the last turn;
-      device tools by function calling (never OTA, reset or key changes).
+Plan of 29 November 2026, details (Vietnamese) in
+[docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md).
+Mic/speaker and the text half of the assistant can start in parallel.
+
+**Mic and speaker (1-2 weeks)**
+- [ ] BSP `metalio_audio`: the Bluetooth audio chip in mode 1 (local amp +
+      mic): UART1 AT (`AT+RX=2`, 700 ms, `AT+MODE=1` → `SET MODE 1`), one
+      owner of UART1 shared with the VCOM read; I2S as slave (the chip clocks
+      it), 16 kHz, 32-bit stereo slots, capture shifted right 12 and clipped
+      to 16 bit (`docs/vendor/ble_chip-audio-protocol.md`).
+- [ ] Capture and playback queues in PSRAM; software volume until the AT
+      volume command is confirmed; audio path powered down when idle and in
+      standby (mode 4 is not integrated anywhere).
+- [ ] Opus codec (`78/esp-opus-encoder`, as the vendor) for xiaozhi.
+- [ ] A "Ghi âm" test (hold to record 10 s, release to play, WAV to SD) and a
+      mic-on mark in the status bar whenever it captures.
+
+**Assistant (3-5 weeks)**
+- [ ] `AiProvider` interface: text ask (streamed when possible) and a voice
+      session (start / mic audio / stop; transcript, answer text, answer
+      audio; idle / connecting / listening / speaking / error). Device tools
+      (current page, selection, add a note, dictionary, Pomodoro, open a
+      book); never OTA, reset, key changes or deleting data.
+- [ ] **xiaozhi by default**, public server xiaozhi.me: OTA call
+      (`https://api.tenclass.net/xiaozhi/ota/`), first-run 6-digit activation
+      code shown on screen and entered at xiaozhi.me; WebSocket `hello`
+      (Opus, 16 kHz, mono, 60 ms frames), push-to-talk `listen start/stop`,
+      `stt` / `llm` / `tts` messages, Opus answer audio, device tools over
+      MCP. Model and voice are chosen on xiaozhi.me. A server-address field
+      stays in advanced settings; no own server. The vendor firmware's
+      `websocket_protocol.cc` / `mcp/` are the reference.
+- [ ] Owner keys for **Gemini** (REST text, Gemini Live voice: PCM 16 kHz up,
+      24 kHz down), **ChatGPT** (REST text, Realtime voice) and **Claude**
+      (Messages API text, streamed). Claude has no native voice: it borrows
+      speech-to-text and text-to-speech from Gemini or ChatGPT ("Giọng cho
+      Claude"), reading each sentence as it streams; text only without one of
+      those keys.
+- [ ] Keys pasted from a phone through the Wi-Fi transfer page
+      (`book_server.cc`) or typed on the device; NVS, not encrypted (that needs
+      eFuses), never in the log, URLs or SD files; only the last 4 characters
+      shown; "Xóa key". TLS with the certificate bundle checked.
+- [ ] Reader: "Giải thích / Dịch / Tóm tắt" on the selection bar and the
+      reading menu (text ask, current provider) — needs no audio, do first.
+- [ ] Assistant screen: hold BOOT or "Giữ để nói" (~500 ms) to talk, release
+      to send; the conversation paged (no scrolling); session closed ~60 s
+      after the last turn, radio and audio off.
+- [ ] Measure internal RAM (Wi-Fi + TLS + audio) and battery per session type.
 - [ ] Read-aloud with cloud TTS; voice notes transcribed into book notes.
 
 ## Phase 4: English learning (4-6 weeks)
@@ -184,11 +221,54 @@ mean "read the vendor code, write our own".
 
 ## Phase 5: apps, games, ecosystem (ongoing)
 
-- [ ] Small apps through the vendor's ELF app ABI (`tools/elf_app/`) or an
-      embedded Lua VM: Pomodoro, calculator, caro.
+**Apps from the SD card (4-6 weeks): Lua first, then the vendor's ELF apps**
+(decided 29 November 2026; details in
+[docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md)).
+- [ ] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
+      54 apps there, sandboxed to the app's own folder): `LuaRunner` with a
+      PSRAM heap cap (~2 MB per app) and a bytecode cache; `smudge.*` drawn
+      on our kit at 684x1216 / 16 grays (apps written for 1-bit 480x800:
+      centred or scaled per app), touch, BOOT = back, volume keys.
+- [ ] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
+      `/.crosspoint/apps/` so a card shared with an Xteink works; an
+      "Ứng dụng" list in Khám phá; store from the GitHub `apps/` folder over
+      Wi-Fi; apps runnable in tools/sim.
+- [ ] Then the vendor's ELF apps (`tools/elf_app/`, ABI
+      `XZ_APP_ABI_VERSION == 1`): Espressif's `elf_loader` (Apache-2.0, as
+      the vendor uses it) with manifest/size/SHA256/target checks; the
+      `xz_app_api_t` table (`main/business/app_store/app_api.h` there)
+      re-implemented on our kit instead of LVGL (labels, buttons, inputs and
+      keyboard, drawing, timers, private storage, notices, keep-awake,
+      accelerometer, vibration; audio after the mic/speaker work), unbuilt
+      parts left out of the capability bits.
+- [ ] ELF apps are native code with **no sandbox**: confirm on first open,
+      trusted sources only, and an app that crashed the device is not
+      reopened at the next boot. Try the vendor's 11 apps; at least
+      calculator, calendar and Pomodoro must run.
+- Done when 2048, caro, sudoku, solitaire and Pomodoro (Lua) run on the
+  device and a failing Lua app only shows a message.
+
+**Game Boy emulator (3-6 weeks): Game Boy and Game Boy Color only**
+(decided 29 November 2026; no NES or other systems).
+- [ ] Peanut-GB (DMG, MIT) and Walnut-CGB (CGB, MIT) from
+      xteink-pokemon-game; ROMs supplied by the owner in `/sd/games` (never
+      bundled); a game library (recent, favourites).
+- [ ] Picture 160x144 x4 = 640x576 centred, touch D-pad and A/B/Start/Select
+      under it, volume keys; BLE gamepad later. GBC colours dithered to 16
+      grays.
+- [ ] Screen stage 1: fast EPDiy waveform (DU/A2) on the game area only,
+      4-6 pictures a second, periodic cleaning.
+- [ ] Battery saves (`.sav`) and quick saves (`.state`) on SD, saved on
+      standby; sound through the speaker (after the mic/speaker work);
+      emulator on one core, drawing on the other; Wi-Fi off while playing.
+- [ ] Screen stage 2, research: per-pixel pulse scan as InkBoy/PaperBoy
+      (~30 scans a second estimated, pokemon-src
+      `docs/development/metalio-e-ink4-plus.md`). Image-retention / panel
+      risk: short trials, cleaning, an off switch, measured before default.
+- Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
+  ghosting after cleaning, and saves load back.
+
 - [ ] Pokémon companion rewarded by reading and learning time.
-- [ ] Game Boy screen last: per-pixel EPDiy waveforms, research first
-      (image-retention risk).
 - [ ] Send books/articles to the device (Telegram bot or small web page);
       progress sync with the owner's Xteink X4.
 
@@ -218,18 +298,22 @@ mean "read the vendor code, write our own".
    2026: drivers only, vendor code as reference.
 2. ~~Default UI language~~ Decided 28 November 2026: Vietnamese and
    English (a language setting; Vietnamese stays the default).
-3. ~~AI backend~~ Decided 28 November 2026: Google Gemini called straight
-   from the device, as in the owner's esp32-pet (Mochi, docs/AI_PLAN.md
-   there, decision D35): Gemini Live over a WebSocket for voice (mic PCM
-   16 kHz up, 24 kHz speech down, function calling for device tools) and
-   the REST API for text answers. The owner enters their own Gemini key on
-   the device (kept in NVS, never in the firmware, URLs or the log); TLS
-   with Google's root certificate checked. No backend, no xiaozhi.
+3. ~~AI backend~~ Changed 29 November 2026 (replaces the 28 November
+   "Gemini only, no backend, no xiaozhi"): **xiaozhi by default** on the
+   public xiaozhi.me server (activation code, model and voice chosen there),
+   plus the owner's own keys for Gemini, ChatGPT and Claude called straight
+   from the device (keys in NVS, never in the firmware, URLs or the log; TLS
+   checked). Claude borrows speech-to-text and text-to-speech from Gemini or
+   ChatGPT. See Phase 3.
 
 4. ~~Interface~~ Decided 28 November 2026: design A+ with touch gestures
    (tabs Hôm nay / Thư viện / Khám phá / Cài đặt, pull-down quick panel,
    controls by number of choices), our own drawing kit. See
    [docs/UI.md](docs/UI.md).
+5. ~~SD-card apps~~ Decided 29 November 2026: Lua first, then the vendor's
+   ELF apps too (Phase 5).
+6. ~~Emulator scope~~ Decided 29 November 2026: Game Boy and Game Boy Color
+   only (Phase 5).
 
 ## Handover notes (state on 27 November 2026, end of session)
 
