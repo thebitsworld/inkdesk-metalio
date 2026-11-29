@@ -45,7 +45,27 @@ mean "read the vendor code, write our own".
       (needs Wi-Fi/NTP or a manual set).
 - [ ] BSP: VCOM from the Bluetooth chip, SD card, standby/light sleep,
       Bluetooth-chip audio (order and notes in
-      `components/metalio_bsp/README.md`).
+      `components/metalio_bsp/README.md`). VCOM and standby are done
+      (handover notes 2-3 below) and the card is mounted at `/sd`;
+      Bluetooth-chip audio is what is left.
+- Screen darkness (review of 29 November 2026). In place: VCOM read from the
+  Bluetooth chip at boot (the owner's unit has no record and keeps 1200 mV),
+  a "black depth" setting Vừa / Đậm / Rất đậm = 1200 / 1600 / 2000 mV (locked
+  when the unit has its own VCOM), and for book text "Độ đậm chữ" and
+  "Tương phản chữ" −5..+5 with "Làm mịn chữ" (`TextPage::SetTone`, docs/UI.md).
+  Still to do:
+  - [ ] Temperature for the waveforms: every refresh passes a fixed 25 °C
+        (`kTemperatureC` in `metalio_bsp.cc`, `epd_board_ambient_temperature()`
+        returns 25, as the vendor does). In the cold the page comes out
+        lighter and ghosts more; read the TPS65185 thermistor instead.
+        Most worth doing.
+  - [ ] Darkness/contrast reach book text only: the interface (menus,
+        Pokémon, Hôm nay) keeps the fonts' own tone, and EPUB pictures are
+        dithered to 16 grays once at conversion with no brightness/contrast
+        control. Extend if the owner finds them too light.
+  - [ ] Check on the device: black depth Đậm and Rất đậm (gray background or
+        ghosting at a high VCOM?) and text tone −5..+5. Only 1200 mV with the
+        default tone has been seen so far.
 - [x] UI stack decided (27 November 2026): **LVGL 9.5** for system UI
       (home, settings, menus, dialogs, Desk); **reading pages and games draw
       straight into the BSP framebuffer** with libraries from
