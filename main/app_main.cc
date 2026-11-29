@@ -13,7 +13,9 @@
 // Contents: touch a chapter to jump there, the header or BOOT to go back;
 //   "Tô sáng" (top right) lists the book's highlights; Vol+/Vol- page the list.
 // Highlights: touch one to go to it; the header or BOOT goes back.
-// Everywhere: short power press toggles the frontlight; long press (3 s)
+// Everywhere: short power press does what "Phím và cử chỉ" sets for it (the
+//   frontlight by default; sleep and the quick panel outside a book too, a
+//   book-only action switches the light there); long press (3 s)
 //   sends the vendor power-off pulse. Status is logged every 10 s.
 // Standby: after 5 minutes without touch or keys (not in USB mode) a band "Đang nghỉ" covers the bottom of the screen and the
 //   device light-sleeps in 60 s slices; the power key wakes it (without
@@ -298,6 +300,9 @@ public:
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
         Apply(Setting::kTextDarkness);
+        // The frontlight as it was before the power went off.
+        light_on_ = Settings::Get().LightWasOn();
+        if (light_on_) ApplyLight();
         reader_.SetLayout(Settings::Get().Layout()); // the reader was built before the settings were read
         sd_ok_ = MountSd();
         if (sd_ok_) {
@@ -1483,6 +1488,7 @@ public:
             Settings& cfg = Settings::Get();
             if (edge_ == 2) cfg.SetLightWarmth(edge_value_);
             else if (edge_value_ > 0) cfg.SetLightLevel(edge_value_);
+            cfg.SetLightWasOn(light_on_); // the swipe may have switched it on
             ESP_LOGI(TAG, "light from the edge: %s %d%%", edge_ == 2 ? "warmth" : "brightness", edge_value_);
         }
         edge_checked_ = edge_active_ = false;
@@ -2038,19 +2044,37 @@ public:
     // A finger touched the screen.
     void TouchTick() { Tick(KeyMap::Get().TouchHaptic()); }
 
+    // The same short tick for every tap: only its length follows the chosen
+    // strength. It ends here, before the tap's work (drawing, saving) starts,
+    // so a heavy screen no longer stretches it.
     static void Tick(int level) {
-        if (level <= 0) {
-            MetalioVibe_SetIntensity(static_cast<uint8_t>(std::max(1, KeyMap::Get().Haptic()))); // the long-press buzz
-            return;
-        }
-        MetalioVibe_SetIntensity(static_cast<uint8_t>(level));
-        MetalioVibe_PulseFor(30);
+        MetalioVibe_SetIntensity(static_cast<uint8_t>(std::max(1, KeyMap::Get().Haptic()))); // the long-press buzz
+        static constexpr int kTapMs[] = {0, 12, 18, 25}; // Nhẹ, Vừa, Mạnh
+        if (level > 0) MetalioVibe_Tap(kTapMs[std::min(level, 3)]);
     }
 
     // The power key's short press.
+    // In a book: the action chosen for it. Elsewhere the chosen action too when it
+    // means something outside a book (sleep, the light, the quick panel); a book
+    // action (a page, a chapter, the menu…) switches the light there instead.
     void OnPowerClick() {
-        if (ReadingPage()) RunAction(KeyMap::Get().Short(KeyMap::kPower));
-        else ToggleLight();
+        const KeyMap::Action a = KeyMap::Get().Short(KeyMap::kPower);
+        if (ReadingPage()) {
+            RunAction(a);
+            return;
+        }
+        switch (a) {
+        case KeyMap::kSleep:
+            if (mode_ != Mode::Usb) Standby(); // not while the PC has the card (as MaybeStandby)
+            break;
+        case KeyMap::kQuickPanel:
+            if (mode_ == Mode::Quick) CloseQuick();
+            else if (mode_ != Mode::Game && QuickAllowed()) OpenQuick();
+            else ToggleLight(); // the game (its own loop) or a screen without the panel
+            break;
+        case KeyMap::kNone: break;
+        default: ToggleLight(); break;
+        }
     }
 
     // The three touch keys under the screen (0 left, 1 middle, 2 right).
@@ -2581,6 +2605,7 @@ private:
             fl.SetCct(FrontlightCct::kOff);
         }
         fl.SetBrightness(light_on_ ? cfg.LightLevel() : 0);
+        Settings::Get().SetLightWasOn(light_on_); // kept for the next start (written only on a change)
     }
 
     // A band over the bottom of whatever is on screen (the page stays visible).
@@ -2701,7 +2726,9 @@ private:
         if (sd_ok_) pokemon_reading_.Suspend(static_cast<uint32_t>(esp_timer_get_time() / 1000)); // save the credited minutes
         was_reading_ = false;
         const bool in_book = mode_ == Mode::Reader || mode_ == Mode::Toc || mode_ == Mode::Highlights;
-        const bool desk_face = DeskOnRest(); // decided before the accelerometer is parked
+        // Decided before the accelerometer is parked. Desk on screen when the idle
+        // time ran out stays as the resting face too, whatever "Hiện Desk khi nghỉ" says.
+        const bool desk_face = DeskOnRest() || (mode_ == Mode::Desk && MetalioRtc_TimeValid());
         if (desk_face) {
             // Desk while resting: the main page, a new minute after each slice.
             desk_.SetPage(DeskView::Page::kMain);
@@ -2755,7 +2782,12 @@ private:
                 if (metalio_standby_enter() != ESP_OK) break;
                 if (metalio_battery().charging) continue; // on the charger it never powers off
             }
-            if (slept >= Settings::Get().PowerOffAfterUs() && !power_off_tried) {
+            // Desk's resting face is a clock: it never powers off on time, only
+            // when the battery is nearly empty (the charger's own cut-off follows).
+            const metalio_battery_t bat = metalio_battery();
+            const bool power_off_due = desk_face ? (!bat.charging && bat.level >= 0 && bat.level <= 5)
+                                                 : slept >= Settings::Get().PowerOffAfterUs();
+            if (power_off_due && !power_off_tried) {
                 power_off_tried = true;
                 ESP_LOGW(TAG, "standby for %lld min: power off", static_cast<long long>(slept / 60000000));
                 metalio_standby_exit();
@@ -3120,6 +3152,10 @@ private:
     void OnExploreTouch(const metalio_touch_point_t& p, Gesture g) {
         if (g != Gesture::kTap) return;
         switch (explore_.Hit(p.start_x, p.start_y)) {
+        case ExploreView::Item::kSwitchView:
+            explore_.SwitchView();
+            ShowExplore();
+            break;
         case ExploreView::Item::kFiles:
             ShowFiles();
             break;

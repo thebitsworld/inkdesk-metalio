@@ -153,6 +153,7 @@ void Settings::Load() {
     uint8_t v = 0;
     if (nvs_get_u8(h, "lightpct", &v) == ESP_OK && v <= 100) light_level_ = v;
     if (nvs_get_u8(h, "warmth", &v) == ESP_OK && v <= 100) light_warmth_ = v;
+    if (nvs_get_u8(h, "lightwas", &v) == ESP_OK) light_was_on_ = v != 0;
     size_t len = 0;
     if (nvs_get_str(h, "fontname", nullptr, &len) == ESP_OK && len > 0) {
         std::string name(len, '\0');
@@ -203,6 +204,12 @@ int Settings::LightWarmth() const {
 void Settings::SetLightWarmth(int percent) {
     light_warmth_ = std::min(100, std::max(0, percent));
     SaveU8("warmth", light_warmth_);
+}
+
+void Settings::SetLightWasOn(bool on) {
+    if (on == light_was_on_) return; // a write only when it changes
+    light_was_on_ = on;
+    SaveU8("lightwas", on ? 1 : 0);
 }
 
 void Settings::SetFontName(const std::string& name) {

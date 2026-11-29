@@ -121,6 +121,9 @@ public:
     void SetLightLevel(int percent);
     int LightWarmth() const;
     void SetLightWarmth(int percent);
+    // The frontlight was on when last switched: it comes back so after a restart.
+    bool LightWasOn() const { return light_was_on_; }
+    void SetLightWasOn(bool on);
     int CleanEvery() const; // 0: never
     ReaderLayout Layout() const;
     int DailyGoalSeconds() const; // 0: none
@@ -154,6 +157,7 @@ private:
     int index_[static_cast<int>(Setting::kCount)];
     int light_level_ = -1;  // -1: from the kLightLevel choice
     int light_warmth_ = -1; // -1: from the kLightColor choice
+    bool light_was_on_ = false;
     std::string font_name_;
     std::string sleep_image_;
     std::string sleep_dir_ = "/sleep";
