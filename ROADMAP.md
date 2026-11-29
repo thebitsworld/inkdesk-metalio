@@ -277,6 +277,40 @@ Mic/speaker and the text half of the assistant can start in parallel.
 - [ ] Send books/articles to the device (Telegram bot or small web page);
       progress sync with the owner's Xteink X4.
 
+## Ideas to consider (from eFlower, 29 November 2026)
+
+eFlower 1.0.1 is another firmware for this device
+(trungtypo.com/blog/eflower-metalio-4-plus; based on Witch(hunt) Reader and
+CrossPoint Reader; licence not stated on that page, so take ideas, not code).
+Not planned yet; weigh these while improving the reader:
+
+1. Read a chapter aloud (TTS), once mic/speaker is in: volume by a right-edge
+   swipe or the volume keys, BOOT to start/stop. Prefer the voices of the AI
+   provider the owner has a key for (or xiaozhi). eFlower also uses Edge-TTS
+   (free Vietnamese voices Hoài My, Nam Minh), but that is the Edge browser's
+   unofficial service and may be blocked at any time: an extra at most.
+2. API keys through a QR code: eFlower shows a device code and the key is
+   pasted on a web page (needs their server). Ours without a server: a QR
+   code pointing at the device's own Wi-Fi page (`book_server.cc`) to paste
+   the key; `qrcodegen` is already used in `wifi_view.cc`. Fold into the
+   assistant work (Phase 3).
+3. Reader gestures (none of these exist yet): pinch to change the font size,
+   a long edge swipe to jump 10 pages, hold the bottom edge for a bookmark,
+   hold mid-page for the dictionary, top-edge / left-edge swipes for the
+   frontlight; all remappable in Cài đặt › Điều khiển.
+4. Auto page turn every 5-120 s, or off. Auto turns must not credit the
+   Pokémon reading time (the X4 game excludes them as anti-cheat).
+5. Reading stats: pages per minute, time left to finish the book, a 30-day
+   chart (on top of `reading_stats`).
+6. Library as a 3x3 cover grid as well as a list, tabs Thư mục / Tất cả sách,
+   tested up to ~2,000 books.
+
+Already in inkdesk: firmware update from the SD card (`updater.cc`,
+`inkdesk-update.bin`), the browser flasher (`tools/web-installer`), and the
+pixel-clock drop on a display-bus error (EPDiy). Not worth taking: drawing
+EPUBs with their own CSS (inkdesk converts to text and lays out itself, which
+is steadier and faster on e-ink) and rewriting the partition table on flash.
+
 ## Cross-cutting
 
 - Resource budget after every feature: flash, internal RAM, PSRAM (Wi-Fi +
