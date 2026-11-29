@@ -75,6 +75,13 @@ public:
     std::string TextAsk(const std::string& system, const std::vector<AiMessage>& messages, const TextFn& on_text,
                         const std::atomic<bool>* cancel, PcmRing* audio) override {
         (void)system; // chosen on xiaozhi.me, not sent from here
+        // The public server turns typed questions down ("Detect is only for wake
+        // words, do not send long texts", seen on the device); a server of one's
+        // own (xiaozhi-esp32-server) answers them, so only that one is tried.
+        if (AiConfig::Get().XiaozhiServer().empty()) {
+            return "Xiaozhi công cộng chỉ trả lời bằng giọng nói (Thêm › Trợ lý AI). Để Hỏi AI trong sách, thêm "
+                   "key Gemini, ChatGPT hoặc Claude trong Cài đặt › Trợ lý AI.";
+        }
         const xiaozhi::Status st = xiaozhi::CheckConfig();
         if (st.check == xiaozhi::Check::kNeedsCode) {
             return "Xiaozhi chưa kích hoạt: mở Thêm › Trợ lý AI để lấy mã, nhập ở xiaozhi.me.";

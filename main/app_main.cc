@@ -1592,8 +1592,10 @@ public:
         }
         reader_.Show(METALIO_REFRESH_GRAY, false); // the page under the sheet
         const AiVendor v = AiConfig::Get().TextProvider();
-        ai_sheet_.Draw(selection ? "Hỏi AI về đoạn chọn" : "Hỏi AI về trang này",
-                       std::string("Trả lời bởi ") + AiVendorName(v) + " · cần Wi-Fi · đổi trong Cài đặt › Trợ lý AI", rows,
+        const std::string by = TypedAiUnavailable() ? "Cần key Gemini, ChatGPT hoặc Claude · Cài đặt › Trợ lý AI"
+                                                    : std::string("Trả lời bởi ") + AiVendorName(v) +
+                                                          " · cần Wi-Fi · đổi trong Cài đặt › Trợ lý AI";
+        ai_sheet_.Draw(selection ? "Hỏi AI về đoạn chọn" : "Hỏi AI về trang này", by, rows,
                        -1, false);
         metalio_panel_refresh(METALIO_REFRESH_GRAY);
     }
@@ -1626,9 +1628,22 @@ public:
         AskAi(task, text, quote);
     }
 
+    // Typed questions with nobody to answer them: the public xiaozhi server only talks.
+    static bool TypedAiUnavailable() {
+        const AiConfig& ai = AiConfig::Get();
+        return ai.TextProvider() == AiVendor::kXiaozhi && ai.XiaozhiServer().empty();
+    }
+
     // The answer screen (it owns the loop until left); Wi-Fi joined for it and left again.
     void AskAi(AiTask task, const std::string& text, const std::string& quote) {
         const bool was_online = Wifi::Get().Connected();
+        if (TypedAiUnavailable()) { // says why at once, no Wi-Fi needed
+            ai_answer_.Run(AiTaskName(task), quote, {{true, AiTaskPrompt(task, text, book_.Title())}});
+            g_presses.Clear();
+            NoteActivity();
+            reader_.Show(METALIO_REFRESH_GRAY);
+            return;
+        }
         auto back = [this] {
             mode_ = Mode::Reader;
             reader_.Show(METALIO_REFRESH_GRAY);
