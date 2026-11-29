@@ -21,6 +21,7 @@ void ExploreView::Show(const std::string& sync_note, const std::string& stats_no
         {Item::kDesk, Icon::kCalendar, "Desk", "Đồng hồ, lịch âm, thời tiết, máy tính"},
         {Item::kPokemon, Icon::kApps, "Pokémon", pokemon_note},
         {Item::kGameBoy, Icon::kPlay, "Game Boy", "Trò chơi Game Boy, Game Boy Color của bạn"},
+        {Item::kAssistant, Icon::kMic, "Trợ lý AI", "Hỏi bằng giọng nói: giữ để nói, thả để gửi"},
         {Item::kRecorder, Icon::kMic, "Ghi âm", "Thử mic và loa: giữ để ghi, thả để nghe"},
         {Item::kApps, Icon::kChip, "Ứng dụng", "Trò chơi và tiện ích Lua trên thẻ nhớ"},
     };

@@ -30,7 +30,7 @@ public:
     // and the layout settings; the page above shows each change at once.
     void OpenMenu();
     bool MenuOpen() const { return menu_open_; }
-    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks, Search, Sync };
+    enum class MenuResult { Stay, Closed, OpenToc, OpenBookmarks, Search, Sync, Ai };
     /** Show the KOReader sync button in the menu (an EPUB and a KOSync account). */
     void SetSyncEnabled(bool on) { sync_enabled_ = on; }
     /** A touch while the menu is open: acts and redraws. */
@@ -60,6 +60,8 @@ public:
     void JumpTo(size_t offset);
     /** Start a new page at the paragraph holding `offset` (a search result). */
     void JumpToParagraphOf(size_t offset) { JumpTo(ParagraphStart(offset)); }
+    /** First byte after the page on screen. */
+    size_t PageEnd() const { return page_end_; }
     /** Byte offset of the page on screen. */
     size_t Position() const;
     /** Last TOC entry at or before the page on screen, or nullptr. */
@@ -113,7 +115,7 @@ public:
     bool Selecting() const { return selecting_; }
     size_t SelectionBegin() const { return sel_begin_; }
     size_t SelectionEnd() const { return sel_end_; }
-    enum class SelectionAction { None, Lookup, Highlight, Note, Remove, Cancel };
+    enum class SelectionAction { None, Lookup, Highlight, Note, Ai, Remove, Cancel };
     /** Button of the action bar under a touch; None for the page itself. */
     SelectionAction SelectionHit(int x, int y) const;
     /** Leave selection mode; redraws the page unless another screen follows. */

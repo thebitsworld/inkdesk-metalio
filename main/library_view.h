@@ -54,6 +54,14 @@ public:
     void Remove(const std::string& path);
     /** Title of a book in the list ("" if unknown). */
     std::string TitleOf(const std::string& path) const;
+    /** Every book on the card as (path, title), in the library's order. */
+    std::vector<std::pair<std::string, std::string>> Books() const {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (const Entry& e : entries_) {
+            if (!e.path.empty()) out.push_back({e.path, e.title});
+        }
+        return out;
+    }
     /** Progress of a book (per mille, -1 never opened). */
     int ProgressOf(const std::string& path) const;
     /** Draw a book's cover (or its title in a frame) in w x h at x, y. */

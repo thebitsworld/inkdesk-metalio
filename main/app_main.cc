@@ -62,6 +62,14 @@
 #include "link_radio.h"
 #include "lua_task.h"
 #include "recorder_view.h"
+#include "ai_answer_view.h"
+#include "ai_picker.h"
+#include "ai_provider.h"
+#include "ai_settings_view.h"
+#include "assistant_view.h"
+#include <esp_random.h>
+#include "ai_config.h"
+#include "ai_proto.h"
 #include "gb_app.h"
 #include "file_ops.h"
 #include "files_view.h"
@@ -114,6 +122,8 @@ enum class Mode {
     Files,      // the file manager (Thêm › Quản lý tệp)
     Pokemon,    // Thêm › Pokémon: choosing the first companion, then its card
     Apps,       // Thêm › Ứng dụng: the Lua apps on the card (apps_app.h)
+    AiSettings, // Cài đặt › Trợ lý AI
+    AiPaste,    // its Wi-Fi page for pasting keys from a phone (QR code)
     Game,       // Thêm › Game Boy (gb_app.h; owns the loop while open, standby through GbHost)
 };
 
@@ -269,9 +279,10 @@ namespace {
 class App {
 public:
     // What the keyboard is typing for a network screen (FinishTyping).
-    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid, FileRename, NewFolder, PokemonText };
+    enum class Typing { None, KoServer, KoUser, KoPass, OpdsUrl, OpdsSearch, LibrarySearch, DeskCity, DeskAgent, UpdateUrl, WifiSsid, FileRename, NewFolder, PokemonText, AiKey, AiModel, AiServer };
     void Start() {
         Settings::Get().Load();
+        AiConfig::Get().Load();
         // The keys; their defaults follow the old "Phím âm lượng" settings.
         KeyMap::Get().Load(Settings::Get().Index(Setting::kKeyDirection) == 0, Settings::Get().Index(Setting::kKeyHold) == 0);
         if (KeyMap::Get().Haptic() > 0) MetalioVibe_SetIntensity(static_cast<uint8_t>(KeyMap::Get().Haptic()));
@@ -340,7 +351,7 @@ public:
     bool WantsLongPress() const {
         if (mode_ == Mode::Library) return true; // hold a book: its sheet
         if (mode_ == Mode::Apps) return true;    // an app's row (its page); in an app, on_touch "long_press"
-        return mode_ == Mode::Reader && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
+        return mode_ == Mode::Reader && !ai_sheet_open_ && highlights_.Enabled() && !reader_.Selecting() && !reader_.NoteOpen() &&
                !reader_.MenuOpen() && !edge_active_;
     }
 
@@ -452,6 +463,10 @@ public:
                 StartTyping(Typing::DeskAgent, "Máy tính (desk-agent)", "Địa chỉ máy tính, ví dụ 192.168.1.20",
                             DeskService::Get().Agent(), "Lưu ›", true);
                 break;
+            case SettingsView::Event::kAi:
+                ai_settings_.SetStatus("");
+                ShowAiSettings();
+                break;
             case SettingsView::Event::kNone:
                 break;
             }
@@ -464,6 +479,12 @@ public:
             break;
         case Mode::Transfer:
             OnTransferTouch(p, g);
+            break;
+        case Mode::AiSettings:
+            OnAiSettingsTouch(p, g);
+            break;
+        case Mode::AiPaste:
+            OnAiPasteTouch(p, g);
             break;
         case Mode::Kosync:
             OnKosyncTouch(p);
@@ -837,6 +858,24 @@ public:
             mode_ = Mode::Files;
             if (save && !text.empty()) files_.MakeFolder(text);
             else files_.Show();
+            break;
+        case Typing::AiKey:
+            if (save && !text.empty()) {
+                AiConfig& ai = AiConfig::Get();
+                const bool ok = ai.SetKey(ai_typing_vendor_, text);
+                ai_settings_.SetStatus(ok ? "Đã lưu key " + std::string(AiVendorName(ai_typing_vendor_)) + " " +
+                                                ai.KeyTail(ai_typing_vendor_)
+                                          : std::string("Key không hợp lệ (quá ngắn hoặc có dấu cách)"));
+            }
+            ShowAiSettings();
+            break;
+        case Typing::AiModel:
+            if (save) AiConfig::Get().SetModel(ai_typing_vendor_, text);
+            ShowAiSettings();
+            break;
+        case Typing::AiServer:
+            if (save) AiConfig::Get().SetXiaozhiServer(text);
+            ShowAiSettings();
             break;
         case Typing::PokemonText: {
             auto done = std::move(pk_typing_done_);
@@ -1457,7 +1496,9 @@ public:
         const int dx = p.x - p.start_x, dy = p.y - p.start_y;
         const bool swipe_x = std::abs(dx) >= kSwipeX && std::abs(dx) > std::abs(dy);
         const bool swipe_y = std::abs(dy) >= kSwipeY && std::abs(dy) > std::abs(dx);
-        if (reader_.NoteOpen()) {
+        if (ai_sheet_open_) {
+            OnAiSheetTouch(p);
+        } else if (reader_.NoteOpen()) {
             if (reader_.HitSaveWord(p.start_x, p.start_y)) {
                 SaveWord();
             } else {
@@ -1472,6 +1513,7 @@ public:
                 if (r == ReaderView::MenuResult::OpenBookmarks) OpenToc(true);
                 if (r == ReaderView::MenuResult::Search) OpenSearch();
                 if (r == ReaderView::MenuResult::Sync) SyncBook();
+                if (r == ReaderView::MenuResult::Ai) OpenAiSheet(false);
             }
         } else if (swipe_x) {
             reader_.Turn(dx < 0 ? 1 : -1);
@@ -1500,6 +1542,13 @@ public:
         case ReaderView::SelectionAction::Highlight:
             if (!highlights_.Add(begin, end)) ESP_LOGW(TAG, "highlight not saved");
             break;
+        case ReaderView::SelectionAction::Ai:
+            ai_selection_ = reader_.PlainText(begin, end);
+            ai_selection_at_ = begin;
+            ai_selection_end_ = end;
+            reader_.EndSelection(false);
+            OpenAiSheet(true);
+            return;
         case ReaderView::SelectionAction::Remove:
             highlights_.RemoveOverlapping(begin, end);
             break;
@@ -1524,6 +1573,329 @@ public:
             break;
         }
         reader_.EndSelection();
+    }
+
+    // ---- "Giải thích / Dịch / Tóm tắt" (the selection bar's "Hỏi AI", the menu's "AI") ----
+    enum class AiAsk { kExplain, kTranslate, kSummarize, kSummarizeChapter, kPick };
+
+    void OpenAiSheet(bool selection) {
+        ai_on_selection_ = selection;
+        ai_sheet_open_ = true;
+        ai_rows_.clear();
+        std::vector<ui::Sheet::Row> rows;
+        auto add = [&](AiAsk a, const char* label, const char* note) {
+            ai_rows_.push_back(a);
+            rows.push_back({label, note});
+        };
+        if (selection) {
+            add(AiAsk::kExplain, "Giải thích", "Ý nghĩa, từ khó, bối cảnh");
+            add(AiAsk::kTranslate, "Dịch", "Sang tiếng Việt (tiếng Việt: sang tiếng Anh)");
+            add(AiAsk::kSummarize, "Tóm tắt", "Ý chính trong vài câu");
+        } else {
+            add(AiAsk::kExplain, "Giải thích trang này", "");
+            add(AiAsk::kTranslate, "Dịch trang này", "");
+            add(AiAsk::kSummarize, "Tóm tắt trang này", "");
+            if (reader_.CurrentChapter() != nullptr) add(AiAsk::kSummarizeChapter, "Tóm tắt chương đến trang này", "");
+        }
+        const std::string pick = aiui::PickSummary(aiui::PickFor::kText);
+        ai_rows_.push_back(AiAsk::kPick);
+        rows.push_back({"Đổi AI ›", pick});
+        reader_.Show(METALIO_REFRESH_GRAY, false); // the page under the sheet
+        const AiVendor v = AiConfig::Get().TextProvider();
+        const std::string by = TypedAiUnavailable() ? "Cần key Gemini, ChatGPT hoặc Claude · Cài đặt › Trợ lý AI"
+                                                    : std::string("Trả lời bởi ") + AiVendorName(v) +
+                                                          " · cần Wi-Fi · đổi trong Cài đặt › Trợ lý AI";
+        ai_sheet_.Draw(selection ? "Hỏi AI về đoạn chọn" : "Hỏi AI về trang này", by, rows,
+                       -1, false);
+        metalio_panel_refresh(METALIO_REFRESH_GRAY);
+    }
+
+    void OnAiSheetTouch(const metalio_touch_point_t& p) {
+        const int i = ai_sheet_.Hit(p.start_x, p.start_y);
+        ai_sheet_open_ = false;
+        if (i < 0 || i >= static_cast<int>(ai_rows_.size())) {
+            reader_.Show(METALIO_REFRESH_GRAY);
+            return;
+        }
+        const AiAsk a = ai_rows_[i];
+        if (a == AiAsk::kPick) { // who answers, the model, the effort; then the sheet again
+            const bool was_online = Wifi::Get().Connected();
+            bool joined = false;
+            aiui::PickAi(aiui::PickFor::kText, [&joined] {
+                if (Wifi::Get().Connected()) return true;
+                joined = Wifi::Get().ConnectSaved();
+                return joined;
+            });
+            if (joined && !was_online) Wifi::Get().Stop();
+            g_presses.Clear();
+            NoteActivity();
+            OpenAiSheet(ai_on_selection_);
+            return;
+        }
+        std::string text, quote;
+        if (ai_on_selection_) {
+            text = quote = ai_selection_;
+        } else {
+            size_t from = reader_.Position();
+            if (a == AiAsk::kSummarizeChapter && reader_.CurrentChapter() != nullptr) from = reader_.CurrentChapter()->offset;
+            text = reader_.PlainText(from, reader_.PageEnd());
+            if (text.empty() && from != reader_.Position()) text = reader_.PlainText(reader_.Position(), reader_.PageEnd());
+            const TocEntry* chapter = reader_.CurrentChapter();
+            quote = (chapter ? chapter->label : book_.Title()) + (a == AiAsk::kSummarizeChapter ? " · đến trang này" : " · trang này");
+        }
+        if (text.empty()) {
+            reader_.Show(METALIO_REFRESH_GRAY);
+            return;
+        }
+        const AiTask task = a == AiAsk::kExplain ? AiTask::kExplain : a == AiAsk::kTranslate ? AiTask::kTranslate
+                                                                                             : AiTask::kSummarize;
+        AskAi(task, text, quote);
+    }
+
+    // Typed questions with nobody to answer them: the public xiaozhi server only talks.
+    static bool TypedAiUnavailable() {
+        const AiConfig& ai = AiConfig::Get();
+        return ai.TextProvider() == AiVendor::kXiaozhi && ai.XiaozhiServer().empty();
+    }
+
+    // The answer screen (it owns the loop until left); Wi-Fi joined for it and left again.
+    void AskAi(AiTask task, const std::string& text, const std::string& quote) {
+        const bool was_online = Wifi::Get().Connected();
+        if (TypedAiUnavailable()) { // says why at once, no Wi-Fi needed
+            ai_answer_.Run(AiTaskName(task), quote, {{true, AiTaskPrompt(task, text, book_.Title())}});
+            g_presses.Clear();
+            NoteActivity();
+            reader_.Show(METALIO_REFRESH_GRAY);
+            return;
+        }
+        auto back = [this] {
+            mode_ = Mode::Reader;
+            reader_.Show(METALIO_REFRESH_GRAY);
+        };
+        if (!EnsureOnline("Trợ lý AI", [this, task, text, quote] { AskAi(task, text, quote); }, back)) return;
+        mode_ = Mode::Reader;
+        ai_answer_.Run(AiTaskName(task), quote, {{true, AiTaskPrompt(task, text, book_.Title())}});
+        if (!was_online) Wifi::Get().Stop();
+        g_presses.Clear();
+        NoteActivity();
+        reader_.Show(METALIO_REFRESH_GRAY);
+    }
+
+    // ---- Trợ lý AI: settings, pasting keys from a phone, the voice screen, device tools ----
+    void ShowAiSettings() {
+        mode_ = Mode::AiSettings;
+        ai_settings_.Show();
+    }
+
+    void OnAiSettingsTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g == Gesture::kEdgeBack) {
+            if (!ai_settings_.CloseSheet()) ShowSettings();
+            return;
+        }
+        if (g != Gesture::kTap) return;
+        const AiSettingsView::Action a = ai_settings_.Touch(p.start_x, p.start_y);
+        const std::string name = AiVendorName(a.vendor);
+        switch (a.event) {
+        case AiSettingsView::Event::kBack:
+            ai_settings_.SetStatus("");
+            ShowSettings();
+            break;
+        case AiSettingsView::Event::kTypeKey:
+            ai_typing_vendor_ = a.vendor;
+            StartTyping(Typing::AiKey, ("Key " + name).c_str(), "Dán hoặc gõ key (sau khi lưu chỉ hiện 4 ký tự cuối)", "",
+                        "Lưu ›", true);
+            break;
+        case AiSettingsView::Event::kTypeModel:
+            ai_typing_vendor_ = a.vendor;
+            StartTyping(Typing::AiModel, ("Mô hình " + name).c_str(),
+                        "Tên mô hình, ví dụ " + std::string(AiDefaultModel(a.vendor)), AiConfig::Get().Model(a.vendor),
+                        "Lưu ›", true);
+            break;
+        case AiSettingsView::Event::kTypeServer:
+            StartTyping(Typing::AiServer, "Server xiaozhi", "Địa chỉ OTA; để trống: xiaozhi.me công cộng",
+                        AiConfig::Get().XiaozhiServer(), "Lưu ›", true);
+            break;
+        case AiSettingsView::Event::kPaste:
+            StartAiPaste();
+            break;
+        case AiSettingsView::Event::kAssistant:
+            OpenAssistant(true);
+            break;
+        default:
+            break;
+        }
+    }
+
+    // The device's Wi-Fi page with a pairing code; a QR code takes the phone there.
+    void StartAiPaste() {
+        if (!EnsureOnline("Dán key", [this] { StartAiPaste(); }, [this] { ShowAiSettings(); })) return;
+        if (!server_.Start()) {
+            ai_settings_.SetStatus("Không mở được trang web của máy");
+            ShowAiSettings();
+            return;
+        }
+        char code[8];
+        snprintf(code, sizeof(code), "%06u", static_cast<unsigned>(esp_random() % 1000000));
+        server_.SetAiPairing(code);
+        server_.SetProtected(book_.Path());
+        ai_paste_url_ = "http://" + Wifi::Get().Ip() + "/ai?c=" + code;
+        ai_paste_shown_ = 0;
+        mode_ = Mode::AiPaste;
+        UpdateStatusLine();
+        ai_settings_.ShowPaste(Wifi::Get().SavedSsid(), ai_paste_url_, {});
+    }
+
+    void PollAiPaste() {
+        if (mode_ != Mode::AiPaste || !server_.Running()) return;
+        NoteActivity();
+        const std::vector<std::string> got = server_.AiReceived();
+        if (got.size() != ai_paste_shown_) {
+            ai_paste_shown_ = got.size();
+            ai_settings_.ShowPaste(Wifi::Get().SavedSsid(), ai_paste_url_, got);
+        }
+    }
+
+    void EndAiPaste() {
+        server_.SetAiPairing("");
+        server_.Stop();
+        Wifi::Get().Stop();
+        UpdateStatusLine();
+    }
+
+    void OnAiPasteTouch(const metalio_touch_point_t& p, Gesture g) {
+        if (g == Gesture::kEdgeBack || (g == Gesture::kTap && ai_settings_.HitPasteDone(p.start_x, p.start_y))) {
+            const size_t got = server_.AiReceived().size();
+            if (got > 0) { // Wi-Fi is on: ask each keyed vendor which models its key may use
+                panel_.ShowBusy("Trợ lý AI", "Đang lấy danh sách mô hình theo key…");
+                for (const AiVendor v : {AiVendor::kGemini, AiVendor::kChatGpt, AiVendor::kClaude}) {
+                    if (AiConfig::Get().HasKey(v)) {
+                        const std::string err = AiRefreshModels(v);
+                        if (!err.empty()) ESP_LOGW(TAG, "%s models: %s", AiVendorId(v), err.c_str());
+                    }
+                }
+            }
+            EndAiPaste();
+            ai_settings_.SetStatus(got ? "Đã nhận key" : "");
+            ShowAiSettings();
+        }
+    }
+
+    // Thêm › Trợ lý AI (or the settings' xiaozhi row): the voice screen owns the loop until left.
+    void OpenAssistant(bool from_settings) {
+        WaitDeskFetch();
+        // On only because the last visit left it on: still ours to turn off.
+        const bool was_online = Wifi::Get().Connected() && ai_wifi_off_at_ == 0;
+        AssistantView::Hooks hooks;
+        hooks.wifi_on = [] {
+            Wifi& w = Wifi::Get();
+            if (w.Connected()) return true;
+            // No clock sync here: it waited 10 s where NTP is blocked, and TLS works without it.
+            return w.ConnectSaved();
+        };
+        ai_wifi_off_at_ = 0; // ours again (left on from the last visit, or joined now)
+        hooks.wifi_off = [this, was_online](bool leaving) {
+            if (!was_online && Wifi::Get().Connected()) {
+                // Left: on for two more minutes, so coming back skips joining (~3-8 s).
+                if (leaving) ai_wifi_off_at_ = esp_timer_get_time() + kAiWifiLingerUs;
+                else Wifi::Get().Stop();
+            }
+            UpdateStatusLine();
+        };
+        hooks.tool = [this](const AiTool& t, const AiToolArgs& args, bool* error) { return RunAiTool(t, args, error); };
+        ai_pending_book_.clear();
+        assistant_.Run(hooks);
+        g_presses.Clear();
+        NoteActivity();
+        UpdateStatusLine();
+        if (!ai_pending_book_.empty()) {
+            const std::string path = std::move(ai_pending_book_);
+            ai_pending_book_.clear();
+            if (OpenBook(path)) return;
+        }
+        if (from_settings) ShowAiSettings();
+        else ShowExplore();
+    }
+
+    // A device tool the assistant asked for. Only these: never OTA, reset, keys or deleting.
+    std::string RunAiTool(const AiTool& tool, const AiToolArgs& args, bool* error) {
+        const std::string name = tool.name;
+        auto arg = [&args](const char* k) {
+            const auto it = args.find(k);
+            return it == args.end() ? std::string() : it->second;
+        };
+        auto fail = [error](const std::string& why) {
+            *error = true;
+            return why;
+        };
+        const bool book_open = !book_.Path().empty();
+        if (name == "get_current_page") {
+            if (!book_open) return fail("Chưa mở cuốn sách nào.");
+            const TocEntry* chapter = reader_.CurrentChapter();
+            std::string page = reader_.PlainText(reader_.Position(), reader_.PageEnd());
+            if (page.size() > 4000) page.resize(4000);
+            return "Sách: " + book_.Title() + (chapter ? "\nChương: " + chapter->label : std::string()) + "\nĐã đọc " +
+                   std::to_string(reader_.ProgressPercent()) + "%\nChữ trên trang:\n" + page;
+        }
+        if (name == "get_selection") {
+            if (ai_selection_.empty()) return fail("Người dùng chưa chọn đoạn nào (giữ ngón tay trên chữ để chọn).");
+            return ai_selection_;
+        }
+        if (name == "add_note") {
+            if (!book_open) return fail("Chưa mở cuốn sách nào.");
+            if (ai_selection_.empty() || ai_selection_end_ <= ai_selection_at_) {
+                return fail("Hãy chọn một đoạn chữ trong sách trước (giữ ngón tay trên chữ), rồi nhờ thêm ghi chú.");
+            }
+            if (!highlights_.Overlaps(ai_selection_at_, ai_selection_end_) &&
+                !highlights_.Add(ai_selection_at_, ai_selection_end_)) {
+                return fail("Không lưu được ghi chú.");
+            }
+            const Highlight* h = highlights_.Find(ai_selection_at_, ai_selection_end_);
+            if (h == nullptr || !highlights_.SetNote(h->begin, arg("text"))) return fail("Không lưu được ghi chú.");
+            return "Đã thêm ghi chú vào đoạn đã chọn.";
+        }
+        if (name == "lookup_word") {
+            if (!dict_.Available()) dict_.Scan();
+            if (!dict_.Available()) return fail("Máy chưa có từ điển (thư mục /dict trên thẻ nhớ).");
+            Dictionary::Result r;
+            if (!dict_.Lookup(arg("word"), &r)) return fail("Không thấy từ này trong từ điển.");
+            std::string text = r.headword + " (" + r.dictionary + "): " + r.text;
+            if (text.size() > 2000) text.resize(2000);
+            return text;
+        }
+        if (name == "pomodoro") {
+            desk::Pomodoro& pomo = DeskService::Get().Pomodoro();
+            const std::string action = arg("action");
+            if (action == "toggle") {
+                pomo.toggle(DeskService::Seconds());
+            } else if (action == "stop") {
+                pomo.reset();
+            } else if (action != "status") {
+                return fail("action phải là toggle, stop hoặc status.");
+            }
+            if (pomo.running()) {
+                return "Pomodoro đang chạy, vòng " + std::to_string(pomo.round()) + "/" + std::to_string(pomo.rounds()) + ".";
+            }
+            if (pomo.paused()) return "Pomodoro đang tạm dừng.";
+            return "Pomodoro đang tắt.";
+        }
+        if (name == "list_books" || name == "open_book") {
+            const std::string q = FoldForSearch(arg(name == "open_book" ? "title" : "query"));
+            std::string list, found_path, found_title;
+            int n = 0;
+            for (const auto& [path, title] : library_.Books()) {
+                if (!q.empty() && FoldForSearch(title).find(q) == std::string::npos) continue;
+                if (found_path.empty()) {
+                    found_path = path;
+                    found_title = title;
+                }
+                if (n++ < 40) list += title + "\n";
+            }
+            if (name == "list_books") return n == 0 ? fail("Không có sách nào khớp.") : list;
+            if (found_path.empty()) return fail("Không thấy sách nào có tên như vậy.");
+            ai_pending_book_ = found_path;
+            return "Sẽ mở \"" + found_title + "\" khi người dùng đóng màn trợ lý.";
+        }
+        return fail("Công cụ này không có trên máy.");
     }
 
     // Dictionary (StarDict files in /sd/dict): the entry in a box over the page.
@@ -1592,7 +1964,7 @@ public:
 
     // The page of a book, nothing over it: the keys do what Settings › Phím gives them.
     bool ReadingPage() const {
-        return mode_ == Mode::Reader && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen();
+        return mode_ == Mode::Reader && !ai_sheet_open_ && !reader_.Selecting() && !reader_.NoteOpen() && !reader_.MenuOpen();
     }
 
     static KeyMap::Input InputOf(int k) {
@@ -1732,6 +2104,9 @@ public:
             net_after_ = nullptr;
             net_cancel_ = nullptr;
             StopWifi();
+            break;
+        case Mode::AiPaste:
+            EndAiPaste();
             break;
         case Mode::Kosync:
         case Mode::Opds:
@@ -1921,6 +2296,15 @@ public:
         case Mode::Transfer:
             if (k == kBoot) StopTransfer();
             break;
+        case Mode::AiSettings:
+            if (k == kBoot && !ai_settings_.CloseSheet()) ShowSettings();
+            break;
+        case Mode::AiPaste:
+            if (k == kBoot) {
+                EndAiPaste();
+                ShowAiSettings();
+            }
+            break;
         case Mode::Kosync:
             if (k == kBoot) LeaveNetScreen();
             break;
@@ -1993,6 +2377,22 @@ public:
         TrackReading();
         CheckLightSchedule();
         PollTransfer();
+        PollAiPaste();
+        AiConfig::Get().Flush();
+        // Wi-Fi left on after Trợ lý AI: off when its time is up, unless a screen of the network uses it.
+        if (ai_wifi_off_at_ != 0 && esp_timer_get_time() >= ai_wifi_off_at_) {
+            ai_wifi_off_at_ = 0;
+            const bool in_use = server_.Running() || mode_ == Mode::Wifi || mode_ == Mode::Transfer ||
+                                mode_ == Mode::Kosync || mode_ == Mode::Opds || mode_ == Mode::OpdsBook ||
+                                mode_ == Mode::Update || mode_ == Mode::AiPaste;
+            if (in_use) {
+                ai_wifi_off_at_ = esp_timer_get_time() + kAiWifiLingerUs; // asked again later
+            } else if (Wifi::Get().Connected()) {
+                ESP_LOGI(TAG, "Wi-Fi off (left on after Trợ lý AI)");
+                Wifi::Get().Stop();
+                UpdateStatusLine();
+            }
+        }
         if (mode_ == Mode::Apps) apps_app_.Tick(); // on_update, the link, a redraw the app asked for
     }
 
@@ -2040,6 +2440,13 @@ private:
         st.desk_city = !ds.City().empty() ? ds.City() : (ds.Place().empty() ? "Theo mạng" : ds.Place() + " (theo mạng)");
         st.desk_agent = ds.Agent().empty() ? "Chưa nhập" : ds.Agent();
         st.version = updater::RunningVersion();
+        {
+            const AiConfig& ai = AiConfig::Get();
+            const AiVendor v = ai.Provider();
+            st.ai = AiVendorName(v);
+            if (v != AiVendor::kXiaozhi && !ai.HasKey(v)) st.ai += " (chưa có key)";
+            if (v == AiVendor::kXiaozhi && !ai.XiaozhiActivated()) st.ai += " (chưa kích hoạt)";
+        }
         settings_.SetStatus(st);
         settings_.Show();
     }
@@ -2195,6 +2602,12 @@ private:
             break;
         case Mode::Transfer:
             ShowTransferScreen();
+            break;
+        case Mode::AiSettings:
+            ai_settings_.Show();
+            break;
+        case Mode::AiPaste:
+            ai_settings_.ShowPaste(Wifi::Get().SavedSsid(), ai_paste_url_, server_.AiReceived());
             break;
         case Mode::Kosync:
             ShowKosync();
@@ -2571,6 +2984,9 @@ private:
             }
             mode_ = Mode::Apps;
             apps_app_.Open();
+            break;
+        case ExploreView::Item::kAssistant:
+            OpenAssistant(false);
             break;
         case ExploreView::Item::kGameBoy: {
             if (!sd_ok_) {
@@ -3152,6 +3568,19 @@ private:
     ui::Tab tab_ = ui::Tab::kLibrary;  // the last tab shown
     ExploreView explore_;
     RecorderView recorder_; // Thêm › Ghi âm (owns the loop while open)
+    AiAnswerView ai_answer_; // "Giải thích / Dịch / Tóm tắt" (owns the loop while open)
+    AiSettingsView ai_settings_; // Cài đặt › Trợ lý AI and its page for pasting keys
+    AssistantView assistant_;    // Thêm › Trợ lý AI (owns the loop while open)
+    AiVendor ai_typing_vendor_ = AiVendor::kGemini;
+    std::string ai_paste_url_, ai_pending_book_;
+    size_t ai_paste_shown_ = 0;
+    ui::Sheet ai_sheet_;
+    bool ai_sheet_open_ = false, ai_on_selection_ = false;
+    static constexpr int64_t kAiWifiLingerUs = 120LL * 1000 * 1000;
+    int64_t ai_wifi_off_at_ = 0; // Wi-Fi left on after Trợ lý AI goes off then (0: nothing pending)
+    std::vector<AiAsk> ai_rows_;
+    std::string ai_selection_; // the text last asked about (also the assistant's "selection" tool)
+    size_t ai_selection_at_ = 0, ai_selection_end_ = 0;
     HomeView home_;
     QuickPanel quick_;
     DeskView desk_;

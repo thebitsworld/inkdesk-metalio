@@ -49,6 +49,12 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 # Updates without the cable: a new image stays only once it ran properly (main/updater.h).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
+# The assistant's TLS (two connections at once: an answer and its voice)
+# allocates in PSRAM, as the vendor firmware does; internal RAM stays for Wi-Fi.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Google (Gemini) sends GTS Root R4 cross-signed by GlobalSign Root CA, which
+# the 6.1 bundle no longer carries: verify such chains against GTS Root R4.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 # Bluetooth gamepad for the Game Boy (main/gamepad.cc): the S31's own
 # controller, BLE only, NimBLE host as a central with one connection, HID
 # host over GATT (esp_hid), bonds kept in NVS. Started only on demand.
@@ -73,3 +79,8 @@ CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 CONFIG_BT_LE_EXT_ADV=n
 CONFIG_BT_LE_ENABLE_PERIODIC_ADV=n
 CONFIG_BT_LE_MAX_PERIODIC_SYNCS=0
+# A faster rejoin (measured: the address took ~1.9 s of the ~8 s to join):
+# ask the DHCP server for the last address straight away, and take it without
+# the ARP probe for a clash.
+CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
+# CONFIG_LWIP_DHCP_DOES_ARP_CHECK is not set
