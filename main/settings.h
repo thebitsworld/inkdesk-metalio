@@ -46,6 +46,7 @@ enum class Setting : int {
     kTextContrast,
     kTextSmooth,
     kVolume, // speaker volume in tens of percent (the "Ghi âm" screen; software volume)
+    kGameScreen, // Game Boy picture: 0 the game waveform (steady), 1 the pulse scan (fast, experimental); its menu
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };

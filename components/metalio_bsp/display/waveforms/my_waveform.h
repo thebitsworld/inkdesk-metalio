@@ -33,6 +33,13 @@ const EpdWaveform* my_waveform_wipe_reveal_short(void);
  */
 const EpdWaveform* my_waveform_wipe_gl(int profile);
 
+/**
+ * inkdesk: charge ladder of the game mode (MODE_DU4) for each framebuffer
+ * gray: 0 black .. CONFIG_METALIO_GAME_SWING_FRAMES white, the two grays in
+ * between. Used by the pulse scan (pulse_plan.h).
+ */
+void my_waveform_game_charges(uint8_t charge_of_gray[16]);
+
 #ifdef __cplusplus
 }
 #endif

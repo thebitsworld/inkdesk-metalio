@@ -21,6 +21,18 @@ config METALIO_GAME_SWING_FRAMES
         game update. Fewer frames: faster, grayer blacks and more ghosting.
         More frames: deeper black and white, slower.
 
+config METALIO_PULSE_SCAN_HZ
+    int "Fast game scan (experimental): scans per second"
+    range 30 85
+    default 85
+    help
+        Pace of metalio_panel_pulse_* (ROADMAP "screen stage 2"): one panel
+        scan pushes every game pixel away from its newest picture one step
+        of the METALIO_REFRESH_GAME ladder. A whole-panel scan takes about
+        11.6 ms, so 85 is the most the current pixel clock allows. Lower
+        values give the panel more rest between pushes (fainter motion,
+        less heat and DC stress).
+
 # Name used by the vendor touch-upgrade source.
 config METALIO_TOUCH_UPGRADE_ON_BOOT
     bool

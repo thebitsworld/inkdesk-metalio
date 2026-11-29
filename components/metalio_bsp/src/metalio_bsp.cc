@@ -22,14 +22,18 @@ extern "C" {
 #include "metalio_touch.h"
 #include "metalio_vibe.h"
 #include "my_waveform.h"
+#include "pulse_scan.h"
 #if CONFIG_METALIO_TOUCH_UPGRADE_ON_BOOT
 #include "metalio_touch_upgrade.h"
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <cstring>
 #include <mutex>
 
 #include <esp_log.h>
+#include <esp_rom_sys.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -178,6 +182,230 @@ bool ClipLogical(int& x, int& y, int& w, int& h) {
     return true;
 }
 
+// ---- inkdesk: pulse scan (metalio_panel_pulse_*, display/pulse_scan.c) ----------
+//
+// A scanner task drives the game area scan by scan while any pixel is away
+// from its newest picture. It holds the panel mutex for a burst of at most
+// kPulseBurstScans scans, and ends a burst early when another caller waits
+// for the panel (s_panel_waiters), so a status bar, a battery notice or a
+// CLEAN gets in within one scan.
+
+#ifndef CONFIG_METALIO_PULSE_SCAN_HZ
+#define CONFIG_METALIO_PULSE_SCAN_HZ 85
+#endif
+constexpr int64_t kPulsePeriodUs = 1000000 / CONFIG_METALIO_PULSE_SCAN_HZ;
+constexpr int kPulseBurstScans = 32;  // ~0.4 s, then the mutex is let go once
+constexpr int kPulseMaxStalls = 3;    // stalled scans before the scanner gives up
+constexpr int64_t kPulseStatsUs = 10LL * 1000 * 1000;
+
+std::atomic<int> s_panel_waiters{0};
+std::atomic<bool> s_pulse_on{false};
+TaskHandle_t s_pulse_task = nullptr;
+int64_t s_pulse_last_scan = 0;
+int s_pulse_stalls = 0;
+// Statistics, logged every kPulseStatsUs of scanning.
+int64_t s_pulse_stats_since = 0;
+int s_pulse_scans = 0;
+int64_t s_pulse_plan_us = 0;
+int64_t s_pulse_rows = 0;
+
+// EPDiy's back buffer (what the panel shows) must follow the pictures the
+// scanner drives, else a later differential or GL16 refresh starts from the
+// wrong levels. The drawer marks; the copy runs under the panel mutex.
+std::mutex s_back_mu;
+bool s_back_pending = false;
+EpdRect s_back_rect = {};
+
+// The panel mutex for callers other than the scanner (it lets them in).
+std::unique_lock<std::mutex> LockPanel() {
+    s_panel_waiters.fetch_add(1);
+    std::unique_lock<std::mutex> lock(s_panel_mutex);
+    s_panel_waiters.fetch_sub(1);
+    return lock;
+}
+
+bool Overlap(const EpdRect& a, const EpdRect& b, EpdRect* out) {
+    const int x0 = std::max(a.x, b.x), y0 = std::max(a.y, b.y);
+    const int x1 = std::min(a.x + a.width, b.x + b.width), y1 = std::min(a.y + a.height, b.y + b.height);
+    if (x1 <= x0 || y1 <= y0) return false;
+    if (out) *out = EpdRect{.x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0};
+    return true;
+}
+
+int FbStride() {
+    return epd_width() / 2;
+}
+
+// Native rectangle of the front framebuffer to the back one, nibble exact.
+void CopyFrontToBack(const EpdRect& r) {
+    EpdiyHighlevelState* hl = MetalioEpd_Hl();
+    const int stride = FbStride();
+    for (int y = r.y; y < r.y + r.height; ++y) {
+        const uint8_t* f = hl->front_fb + y * stride;
+        uint8_t* b = hl->back_fb + y * stride;
+        int x = r.x, x1 = r.x + r.width;
+        if (x & 1) { // odd pixel: high nibble
+            b[x / 2] = static_cast<uint8_t>((b[x / 2] & 0x0F) | (f[x / 2] & 0xF0));
+            ++x;
+        }
+        if (x1 > x && (x1 & 1)) { // last pixel even: low nibble
+            --x1;
+            b[x1 / 2] = static_cast<uint8_t>((b[x1 / 2] & 0xF0) | (f[x1 / 2] & 0x0F));
+        }
+        if (x1 > x) memcpy(b + x / 2, f + x / 2, (x1 - x) / 2);
+    }
+}
+
+void MarkBack(const EpdRect& r) {
+    std::lock_guard<std::mutex> lock(s_back_mu);
+    if (!s_back_pending) {
+        s_back_rect = r;
+        s_back_pending = true;
+        return;
+    }
+    const int x0 = std::min(s_back_rect.x, r.x), y0 = std::min(s_back_rect.y, r.y);
+    const int x1 = std::max(s_back_rect.x + s_back_rect.width, r.x + r.width);
+    const int y1 = std::max(s_back_rect.y + s_back_rect.height, r.y + r.height);
+    s_back_rect = EpdRect{.x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0};
+}
+
+void FlushBackLocked() {
+    EpdRect r;
+    {
+        std::lock_guard<std::mutex> lock(s_back_mu);
+        if (!s_back_pending) return;
+        r = s_back_rect;
+        s_back_pending = false;
+    }
+    CopyFrontToBack(r);
+}
+
+void PulseStatsLocked(bool force) {
+    const int64_t now = esp_timer_get_time();
+    if (!s_pulse_stats_since) s_pulse_stats_since = now;
+    if (!s_pulse_scans || (!force && now - s_pulse_stats_since < kPulseStatsUs)) return;
+    const int64_t span = std::max<int64_t>(1, now - s_pulse_stats_since);
+    ESP_LOGI(TAG, "pulse scan: %d scans in %lld ms (%lld/s while busy), plan avg %lld us, rows avg %lld, stalls %d",
+             s_pulse_scans, static_cast<long long>(span / 1000),
+             static_cast<long long>(s_pulse_scans * 1000000LL / span),
+             static_cast<long long>(s_pulse_plan_us / s_pulse_scans),
+             static_cast<long long>(s_pulse_rows / s_pulse_scans), s_pulse_stalls);
+    s_pulse_stats_since = now;
+    s_pulse_scans = 0;
+    s_pulse_plan_us = 0;
+    s_pulse_rows = 0;
+}
+
+// Ends the pulse scan (panel mutex held): back buffer flushed, state freed.
+void PulseStopLocked() {
+    if (!s_pulse_on.exchange(false) && !pulse_scan_is_open()) return;
+    FlushBackLocked();
+    PulseStatsLocked(true);
+    pulse_scan_close();
+}
+
+// Waits until `due` (holding the panel mutex is fine: a scan is ~12 ms).
+void PaceUntil(int64_t due) {
+    int64_t now = esp_timer_get_time();
+    if (due - now > 2000) {
+        const TickType_t ticks = pdMS_TO_TICKS((due - now) / 1000 - 1);
+        if (ticks > 0) vTaskDelay(ticks);
+        now = esp_timer_get_time();
+    }
+    if (due > now) esp_rom_delay_us(static_cast<uint32_t>(due - now));
+}
+
+int64_t PlanTimed(int buf, int* rows) {
+    const int64_t t0 = esp_timer_get_time();
+    *rows = pulse_scan_plan(buf);
+    return esp_timer_get_time() - t0;
+}
+
+// One burst of scans (panel mutex held). True when it stopped early with
+// pixels still moving (someone waits for the panel, or the burst is full).
+bool PulseBurstLocked() {
+    if (!s_pulse_on.load() || !s_fast_session || metalio_standby_active()) return false;
+    FlushBackLocked();
+    if (!pulse_scan_moving()) return false;
+
+    EpdFlashGuard flash_guard;
+    PanelPowerHold power_hold;
+    const int64_t start = esp_timer_get_time();
+    if (s_rails_on && (start - s_rails_on_since >= kFastRailsMaxUs || !epd_board_metalio_eink4_plus_tps_ok())) {
+        RailsOffLocked(); // the session's once-a-minute power cycle
+    }
+    if (!s_rails_on) {
+        metalio_touch_set_feed_paused(true); // TPS power-up shares the I2C bus with touch
+        epd_poweron();
+        metalio_touch_set_feed_paused(false);
+        if (!epd_board_metalio_eink4_plus_tps_ok()) {
+            epd_poweroff();
+            ESP_LOGW(TAG, "pulse scan: panel supply not up");
+            return false;
+        }
+        RailsHold(true);
+        s_rails_on = true;
+        s_rails_on_since = start;
+    }
+
+    int buf = 0;
+    int rows = 0;
+    s_pulse_plan_us += PlanTimed(buf, &rows);
+    bool more = false;
+    if (rows > 0) {
+        epd_set_mode(1);
+        int scans = 0;
+        while (rows > 0) {
+            PaceUntil(s_pulse_last_scan + kPulsePeriodUs);
+            s_pulse_last_scan = esp_timer_get_time();
+            pulse_scan_start(buf);
+            ++scans;
+            // Plan the next scan while this one runs (the other drive frame).
+            const bool go_on = scans < kPulseBurstScans && s_panel_waiters.load() == 0 && s_pulse_on.load();
+            int next = 0;
+            if (go_on) s_pulse_plan_us += PlanTimed(buf ^ 1, &next);
+            if (!pulse_scan_wait()) {
+                // The pixels of that scan got part of their push: grays drift
+                // until the next CLEAN resynchronises. Give up if it repeats.
+                if (++s_pulse_stalls >= kPulseMaxStalls) {
+                    ESP_LOGE(TAG, "pulse scan stalled %d times; back to the game waveform", s_pulse_stalls);
+                    s_pulse_on = false;
+                }
+                break;
+            }
+            ++s_pulse_scans;
+            s_pulse_rows += rows;
+            if (!go_on) {
+                more = s_pulse_on.load() && pulse_scan_moving();
+                break;
+            }
+            buf ^= 1;
+            rows = next;
+        }
+        epd_set_mode(0);
+    }
+    s_last_refresh_us = esp_timer_get_time();
+    ArmFastIdleTimer(); // rails down 0.5 s after the last push
+    PulseStatsLocked(false);
+    return more;
+}
+
+void PulseTask(void*) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (s_pulse_on.load()) {
+            bool more;
+            {
+                std::lock_guard<std::mutex> lock(s_panel_mutex);
+                more = PulseBurstLocked();
+            }
+            if (!more) break;
+            // Let a waiting refresh take the mutex before the next burst.
+            for (int i = 0; i < 50 && s_panel_waiters.load() > 0; ++i) vTaskDelay(1);
+        }
+    }
+}
+
 EpdDrawMode ModeFor(metalio_refresh_t kind) {
     switch (kind) {
     case METALIO_REFRESH_GRAY: return MODE_GL16;
@@ -189,12 +417,14 @@ EpdDrawMode ModeFor(metalio_refresh_t kind) {
 
 esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
     if (!s_status.epd) return ESP_ERR_INVALID_STATE;
-    std::lock_guard<std::mutex> panel_lock(s_panel_mutex);
+    const std::unique_lock<std::mutex> panel_lock = LockPanel();
     // inkdesk: standby parks the panel under this lock; a refresh from another
     // task (battery notice) would power the TPS and re-init the bus mid-park.
     if (metalio_standby_active()) return ESP_ERR_INVALID_STATE;
     EpdiyHighlevelState* hl = MetalioEpd_Hl();
     const EpdDrawMode mode = ModeFor(kind);
+    FlushBackLocked(); // the pulse scan's pictures count as shown
+    const bool first_frame = s_first_frame;
 
     // Flash writes stall the cache and starve the LCD bounce buffers: hold
     // off NVS (wrapped in epd_nvs_guard.cc) for the whole waveform.
@@ -251,6 +481,17 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
         epd_lcd_prime_white_border(false);
         if (result == EPD_DRAW_SUCCESS) s_first_frame = false;
     }
+    // Pulse scan: a refresh that drew every pixel of (part of) its area from
+    // the framebuffer leaves those pixels settled on it.
+    if (result == EPD_DRAW_SUCCESS && pulse_scan_is_open() &&
+        (first_frame || kind == METALIO_REFRESH_CLEAN || kind == METALIO_REFRESH_FULL ||
+         kind == METALIO_REFRESH_GRAY)) {
+        const EpdRect pulse_area = pulse_scan_area();
+        EpdRect drawn = pulse_area;
+        if (first_frame || area == nullptr || Overlap(*area, pulse_area, &drawn)) {
+            pulse_scan_take(hl->front_fb, FbStride(), drawn, true);
+        }
+    }
     const int64_t end = esp_timer_get_time();
     s_last_refresh_us = end;
     if (s_fast_session && result == EPD_DRAW_SUCCESS && epd_board_metalio_eink4_plus_tps_ok()) {
@@ -299,6 +540,7 @@ std::mutex& MetalioPanelMutex() {
 
 // inkdesk: standby ends a fast session before it parks the TPS (panel mutex held).
 void MetalioPanelFastEndLocked() {
+    PulseStopLocked();
     s_fast_session = false;
     if (s_fast_idle_timer) esp_timer_stop(s_fast_idle_timer);
     RailsOffLocked();
@@ -306,7 +548,7 @@ void MetalioPanelFastEndLocked() {
 
 extern "C" esp_err_t metalio_panel_fast_begin(void) {
     if (!s_status.epd) return ESP_ERR_INVALID_STATE;
-    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    const std::unique_lock<std::mutex> lock = LockPanel();
     if (metalio_standby_active()) return ESP_ERR_INVALID_STATE;
     if (!s_fast_idle_timer) return ESP_ERR_NO_MEM; // no idle guard, no session
     s_fast_session = true; // rails come up with the next refresh
@@ -314,13 +556,60 @@ extern "C" esp_err_t metalio_panel_fast_begin(void) {
 }
 
 extern "C" void metalio_panel_fast_end(void) {
-    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    const std::unique_lock<std::mutex> lock = LockPanel();
     MetalioPanelFastEndLocked();
 }
 
 extern "C" bool metalio_panel_fast_active(void) {
-    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    const std::unique_lock<std::mutex> lock = LockPanel();
     return s_fast_session;
+}
+
+extern "C" esp_err_t metalio_panel_pulse_begin(int x, int y, int w, int h) {
+    if (!s_status.epd || s_rotation != 0) return ESP_ERR_INVALID_STATE;
+    if (!ClipLogical(x, y, w, h)) return ESP_ERR_INVALID_ARG;
+    const EpdRect area = LogicalToPhysical(x, y, w, h);
+    const std::unique_lock<std::mutex> lock = LockPanel();
+    if (!s_fast_session || metalio_standby_active()) return ESP_ERR_INVALID_STATE;
+    if (!s_pulse_task &&
+        xTaskCreatePinnedToCore(&PulseTask, "panel_pulse", 4096, nullptr, 5, &s_pulse_task, 0) != pdPASS) {
+        s_pulse_task = nullptr;
+        return ESP_ERR_NO_MEM;
+    }
+    PulseStopLocked();
+    uint8_t charge[16];
+    my_waveform_game_charges(charge);
+    if (!pulse_scan_open(area, charge)) return ESP_ERR_NO_MEM;
+    // The panel shows the framebuffer here (the caller's promise).
+    const EpdRect engine = pulse_scan_area();
+    pulse_scan_take(MetalioEpd_Hl()->front_fb, FbStride(), engine, true);
+    CopyFrontToBack(engine);
+    s_pulse_stalls = 0;
+    s_pulse_stats_since = 0;
+    s_pulse_on = true;
+    return ESP_OK;
+}
+
+extern "C" esp_err_t metalio_panel_pulse_frame(int x, int y, int w, int h) {
+    if (!s_pulse_on.load() || s_rotation != 0) return ESP_ERR_INVALID_STATE;
+    if (!ClipLogical(x, y, w, h)) return ESP_ERR_INVALID_ARG;
+    EpdRect r = LogicalToPhysical(x, y, w, h);
+    if (!Overlap(r, pulse_scan_area(), &r)) return ESP_ERR_INVALID_ARG;
+    pulse_scan_take(MetalioEpd_Hl()->front_fb, FbStride(), r, false);
+    MarkBack(r);
+    xTaskNotifyGive(s_pulse_task);
+    return ESP_OK;
+}
+
+extern "C" void metalio_panel_pulse_end(void) {
+    // Let the last picture settle (a full swing is 12 scans, ~0.15 s).
+    for (int i = 0; i < 60 && s_pulse_on.load() && pulse_scan_moving(); ++i) vTaskDelay(pdMS_TO_TICKS(10));
+    const std::unique_lock<std::mutex> lock = LockPanel();
+    PulseStopLocked();
+}
+
+extern "C" bool metalio_panel_pulse_active(void) {
+    return s_pulse_on.load();
 }
 
 extern "C" esp_err_t metalio_bsp_init(void) {
@@ -458,7 +747,7 @@ extern "C" esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, i
 }
 
 extern "C" void metalio_panel_set_vcom(int mv) {
-    std::lock_guard<std::mutex> lock(s_panel_mutex); // never during a waveform (called from the VCOM task)
+    const std::unique_lock<std::mutex> lock = LockPanel(); // never during a waveform (called from the VCOM task)
     s_vcom_mv = std::clamp(mv, EPD_VCOM_MIN_MV, EPD_VCOM_MAX_MV);
     if (s_status.epd) epd_set_vcom(static_cast<uint16_t>(s_vcom_mv));
 }
@@ -469,7 +758,7 @@ extern "C" int metalio_panel_vcom(void) {
 
 extern "C" void metalio_bsp_power_off_pulse(void) {
     if (s_status.epd) { // rails down through the TPS sequence, not by losing power
-        std::lock_guard<std::mutex> lock(s_panel_mutex);
+        const std::unique_lock<std::mutex> lock = LockPanel();
         MetalioPanelFastEndLocked();
     }
     epd_board_metalio_eink4_plus_pwr_key_pulse_train();

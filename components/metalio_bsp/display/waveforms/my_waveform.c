@@ -155,10 +155,25 @@ static int game_level(int gray) {
     return (gray * 3 + 7) / 15; // 0-2 black, 3-7 dark gray, 8-12 light gray, 13-15 white
 }
 
-static void game_build(void) {
-    // 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
-    int charge[4] = { 0, (MY_GAME_FRAMES + 3) / 6, (MY_GAME_FRAMES + 1) / 3, MY_GAME_FRAMES };
+// 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
+static void game_charges(int charge[4]) {
+    charge[0] = 0;
+    charge[1] = (MY_GAME_FRAMES + 3) / 6;
+    charge[2] = (MY_GAME_FRAMES + 1) / 3;
+    charge[3] = MY_GAME_FRAMES;
     if (charge[2] <= charge[1]) charge[2] = charge[1] + 1;
+}
+
+// inkdesk: the same ladder for the pulse scan (pulse_plan.h).
+void my_waveform_game_charges(uint8_t charge_of_gray[16]) {
+    int charge[4];
+    game_charges(charge);
+    for (int gray = 0; gray < 16; ++gray) charge_of_gray[gray] = (uint8_t)charge[game_level(gray)];
+}
+
+static void game_build(void) {
+    int charge[4];
+    game_charges(charge);
     memset(s_game_data, 0, sizeof(s_game_data));
     for (int to = 0; to < 16; to++) {
         for (int from = 0; from < 16; from++) {

@@ -15,6 +15,7 @@
 #include "metalio_bsp.h"
 #include "metalio_rtc.h"
 #include "safe_file.h"
+#include "settings.h"
 #include "ui.h"
 
 #define TAG "GameBoy"
@@ -331,6 +332,7 @@ void GbGame::Pause() {
     g_touch_on = false;
     g_touch_buttons = 0;
     if (was) {
+        metalio_panel_pulse_end(); // lets the last picture settle
         metalio_panel_fast_end();
         ESP_LOGI(TAG, "paused: %u frames emulated, %u pictures shown", static_cast<unsigned>(frames_.load()),
                  static_cast<unsigned>(pictures_.load()));
@@ -468,11 +470,13 @@ void GbGame::DrawLoop() {
     int64_t last_picture = 0;
     int64_t last_clean = esp_timer_get_time();
     bool was_running = false;
+    bool pulse = false; // the pulse scan drives the picture (Settings: Màn hình game, Nhanh)
     while (!quit_) {
         draw_idle_ = false;
         if (!run_) {
             draw_idle_ = true;
             was_running = false;
+            pulse = false; // Pause() ends the scan
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
             continue;
         }
@@ -480,14 +484,24 @@ void GbGame::DrawLoop() {
         if (!was_running) { // just resumed: the screen was drawn whole (DrawScreen), clean
             was_running = true;
             last_clean = now;
+            if (Settings::Get().Index(Setting::kGameScreen) == 1) {
+                const esp_err_t err = metalio_panel_pulse_begin(kGameX, kGameY, kGameW, kGameH);
+                pulse = err == ESP_OK;
+                if (!pulse) ESP_LOGW(TAG, "fast screen unavailable (%s); game waveform", esp_err_to_name(err));
+            }
+        }
+        if (pulse && !metalio_panel_pulse_active()) {
+            pulse = false; // the scanner gave up (stalled scans): back to the waveform
+            clean_due_ = true;
         }
         if (clean_due_.exchange(false) || now - last_clean >= kCleanEveryUs) {
             metalio_panel_refresh_area(METALIO_REFRESH_CLEAN, kGameX, kGameY, kGameW, kGameH);
             last_clean = esp_timer_get_time();
             continue;
         }
-        if (now - last_picture < kMinDisplayUs) {
-            vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS((kMinDisplayUs - (now - last_picture)) / 1000)));
+        const int64_t min_gap = pulse ? kMinPulseUs : kMinDisplayUs;
+        if (now - last_picture < min_gap) {
+            vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS((min_gap - (now - last_picture)) / 1000)));
             continue;
         }
         want_frame_ = true;
@@ -508,8 +522,11 @@ void GbGame::DrawLoop() {
         if (!ChangedBox(frame, shown_, &x0, &y0, &x1, &y1)) continue; // a still picture costs nothing
         Blit(frame, x0, y0, x1, y1);
         for (int y = y0; y < y1; ++y) memcpy(shown_ + y * GB_EMU_W + x0, frame + y * GB_EMU_W + x0, x1 - x0);
-        metalio_panel_refresh_area(METALIO_REFRESH_GAME, kGameX + x0 * kScale, kGameY + y0 * kScale,
-                                   (x1 - x0) * kScale, (y1 - y0) * kScale);
+        const int px = kGameX + x0 * kScale, py = kGameY + y0 * kScale;
+        const int pw = (x1 - x0) * kScale, ph = (y1 - y0) * kScale;
+        if (!pulse || metalio_panel_pulse_frame(px, py, pw, ph) != ESP_OK) {
+            metalio_panel_refresh_area(METALIO_REFRESH_GAME, px, py, pw, ph);
+        }
         pictures_.fetch_add(1, std::memory_order_relaxed);
     }
     draw_idle_ = true;

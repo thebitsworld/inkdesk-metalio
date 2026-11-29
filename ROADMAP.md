@@ -330,6 +330,21 @@ Mic/speaker and the text half of the assistant can start in parallel.
       (~30 scans a second estimated, pokemon-src
       `docs/development/metalio-e-ink4-plus.md`). Image-retention / panel
       risk: short trials, cleaning, an off switch, measured before default.
+      Written (29 November 2026, not yet tried on the device):
+      `metalio_panel_pulse_*` (display/pulse_plan.h, pulse_scan.c): a
+      scanner task feeds the LCD peripheral its own lines, scans back to
+      back up to 85 a second while anything moves, one push of the
+      METALIO_REFRESH_GAME ladder per pixel and scan (same four levels, DC
+      bounded by one swing), a new picture every emulated frame; CLEANs
+      every 45 s resynchronise it. Off by default: game menu row "Màn hình:
+      Ổn định / Nhanh (thử nghiệm)". Gives up after 3 stalled scans and
+      falls back to the waveform. Host test:
+      `components/metalio_bsp/tests/test_pulse_plan.sh`. To check on the
+      device: the "pulse scan:" log (scans a second, plan time), trails and
+      grays in motion, heat, retention after a long session; then tune
+      the ladder (CONFIG_METALIO_GAME_SWING_FRAMES) and the scan rate
+      (CONFIG_METALIO_PULSE_SCAN_HZ). Not yet: a higher pixel clock for
+      shorter scans, saturation pushes for deeper black and white.
 - Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
   ghosting after cleaning, and saves load back.
 

@@ -364,7 +364,7 @@ bool GbApp::Play(const std::string& rom_path) {
 }
 
 GbApp::MenuChoice GbApp::Menu() {
-    enum Row { kResumeRow, kSaveRow, kLoadRow, kCleanRow, kPadRow, kQuitRow, kRows };
+    enum Row { kResumeRow, kSaveRow, kLoadRow, kCleanRow, kScreenRow, kPadRow, kQuitRow, kRows };
     std::string note;
     Rect rows[kRows];
     auto draw = [&]() {
@@ -381,6 +381,10 @@ GbApp::MenuChoice GbApp::Menu() {
             {"Lưu nhanh", saved.empty() ? "Lưu cả trò chơi lúc này" : "Thay bản lưu nhanh " + saved},
             {"Tải bản lưu nhanh", saved.empty() ? "Chưa có bản lưu nhanh" : "Về lúc đã lưu (" + saved + ")"},
             {"Làm sạch màn hình", "Xoá bóng mờ trên hình game"},
+            {Settings::Get().Index(Setting::kGameScreen) == 1 ? "Màn hình: Nhanh (thử nghiệm)" : "Màn hình: Ổn định",
+             Settings::Get().Index(Setting::kGameScreen) == 1
+                 ? "Quét liên tục, đến 85 lần/giây"
+                 : "Khoảng 6 hình/giây; chạm để thử Nhanh"},
             {"Tay cầm Bluetooth", GamepadNote()},
             {"Thoát trò chơi", "Bản lưu pin (.sav) được ghi trước khi thoát"},
         };
@@ -435,6 +439,13 @@ GbApp::MenuChoice GbApp::Menu() {
             case kCleanRow:
                 game_.RequestClean();
                 return MenuChoice::kResume;
+            case kScreenRow: // the drawer reads it when play resumes
+                Settings::Get().Cycle(Setting::kGameScreen);
+                note = Settings::Get().Index(Setting::kGameScreen) == 1
+                           ? "Nhanh: mượt hơn, có vệt mờ."
+                           : "Ổn định: hình rõ, ~6 hình/giây.";
+                draw();
+                break;
             case kPadRow:
                 GamepadScreen();
                 pad.Start(); // the screen may have stopped the radio

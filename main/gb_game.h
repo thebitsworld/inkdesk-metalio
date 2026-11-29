@@ -16,7 +16,11 @@
 //   pixel, gray levels from gb_layout.h) and refreshes that area with
 //   METALIO_REFRESH_GAME inside a fast-refresh session; every kCleanEveryUs of
 //   play (or when asked) a METALIO_REFRESH_CLEAN of the game area removes the
-//   ghosts.
+//   ghosts. With Settings "Màn hình game: Nhanh (thử nghiệm)" it hands each
+//   picture to the pulse scan instead (metalio_panel_pulse_frame, up to
+//   every emulated frame): the BSP's scanner pushes the pixels toward it scan
+//   by scan; the CLEANs stay. If the scan cannot start or gives up, the
+//   waveform takes over.
 // - The UI task (GbApp) polls input, opens the menu, saves. Anything that
 //   touches the core's state or the panel outside the drawer first calls
 //   Pause(), which waits for both tasks to stand still.
@@ -43,6 +47,7 @@ public:
     static constexpr int kEmuCore = 1;
     static constexpr int64_t kCleanEveryUs = 45LL * 1000 * 1000; // a CLEAN of the game area this often
     static constexpr int64_t kMinDisplayUs = 150 * 1000;         // at most ~6.5 pictures a second
+    static constexpr int64_t kMinPulseUs = 16 * 1000;            // pulse scan: every emulated frame (~60 a second)
     static constexpr size_t kMaxRomBytes = 8u * 1024 * 1024;     // the largest the cores know (header code 8)
 
     ~GbGame() { Close(); }

@@ -107,6 +107,37 @@ void metalio_panel_fast_end(void);
 bool metalio_panel_fast_active(void);
 
 /**
+ * Pulse scan (experimental, ROADMAP "screen stage 2", the InkBoy/PaperBoy
+ * idea). Instead of one waveform per picture (12 scans before the next may
+ * start), a scanner task runs panel scans back to back (up to
+ * CONFIG_METALIO_PULSE_SCAN_HZ, 85 a second) while anything moves, and each
+ * scan gives every pixel of the area that is away from its newest picture
+ * ONE push toward it (the METALIO_REFRESH_GAME ladder, so the same four
+ * levels and the same per-pixel DC bound). A new picture may arrive at any
+ * time: pixels turn toward it from the next scan. Motion shows at once;
+ * a full black/white swing still takes 12 scans to settle (~141 ms), grays
+ * in a moving picture are only approximate, and ghosts build up as with
+ * METALIO_REFRESH_GAME: keep cleaning the area (METALIO_REFRESH_CLEAN, which
+ * also resynchronises the scanner) every ~30-60 s.
+ *
+ * _begin(x, y, w, h): logical portrait rectangle; needs a fast session
+ * (metalio_panel_fast_begin) and a panel that shows the framebuffer there
+ * (right after a full or CLEAN refresh of it). Allocates ~0.75 MB PSRAM and
+ * ~185 KB for two drive frames. ESP_ERR_INVALID_STATE without a session or
+ * with the canvas turned, ESP_ERR_NO_MEM.
+ * _frame(x, y, w, h): the framebuffer pixels in this rectangle are the new
+ * picture; returns at once (the scanner drives them). Draw the next picture
+ * only after this returns. Also keeps EPDiy's back buffer in step, so other
+ * refreshes leave the area alone.
+ * _end(): waits up to ~0.6 s for the area to settle, then frees everything.
+ * The fast session's end (standby, power off) ends it too.
+ */
+esp_err_t metalio_panel_pulse_begin(int x, int y, int w, int h);
+esp_err_t metalio_panel_pulse_frame(int x, int y, int w, int h);
+void metalio_panel_pulse_end(void);
+bool metalio_panel_pulse_active(void);
+
+/**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:
  * 0 portrait (684 x 1216, the default), 1 landscape turned clockwise, 2
  * portrait upside down, 3 landscape counter-clockwise (1216 x 684). For Desk's landscape face; set 0 again
