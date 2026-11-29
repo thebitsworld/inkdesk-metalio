@@ -180,36 +180,60 @@ Mic/speaker and the text half of the assistant can start in parallel.
       standby entered after closing. Not measured: the idle current.
 
 **Assistant (3-5 weeks)**
-- [ ] `AiProvider` interface: text ask (streamed when possible) and a voice
-      session (start / mic audio / stop; transcript, answer text, answer
-      audio; idle / connecting / listening / speaking / error). Device tools
-      (current page, selection, add a note, dictionary, Pomodoro, open a
-      book); never OTA, reset, key changes or deleting data.
-- [ ] **xiaozhi by default**, public server xiaozhi.me: OTA call
-      (`https://api.tenclass.net/xiaozhi/ota/`), first-run 6-digit activation
-      code shown on screen and entered at xiaozhi.me; WebSocket `hello`
-      (Opus, 16 kHz, mono, 60 ms frames), push-to-talk `listen start/stop`,
-      `stt` / `llm` / `tts` messages, Opus answer audio, device tools over
-      MCP. Model and voice are chosen on xiaozhi.me. A server-address field
-      stays in advanced settings; no own server. The vendor firmware's
-      `websocket_protocol.cc` / `mcp/` are the reference.
-- [ ] Owner keys for **Gemini** (REST text, Gemini Live voice: PCM 16 kHz up,
-      24 kHz down), **ChatGPT** (REST text, Realtime voice) and **Claude**
-      (Messages API text, streamed). Claude has no native voice: it borrows
-      speech-to-text and text-to-speech from Gemini or ChatGPT ("Giọng cho
-      Claude"), reading each sentence as it streams; text only without one of
-      those keys.
-- [ ] Keys pasted from a phone through the Wi-Fi transfer page
-      (`book_server.cc`) or typed on the device; NVS, not encrypted (that needs
-      eFuses), never in the log, URLs or SD files; only the last 4 characters
-      shown; "Xóa key". TLS with the certificate bundle checked.
-- [ ] Reader: "Giải thích / Dịch / Tóm tắt" on the selection bar and the
-      reading menu (text ask, current provider) — needs no audio, do first.
-- [ ] Assistant screen: hold BOOT or "Giữ để nói" (~500 ms) to talk, release
-      to send; the conversation paged (no scrolling); session closed ~60 s
-      after the last turn, radio and audio off.
-- [ ] Measure internal RAM (Wi-Fi + TLS + audio) and battery per session type.
+
+Built 29 November 2026 on branch `claude/feat-ai-8b7455`: the firmware builds
+and the host tests pass (`tools/host-render/test_ai.sh`, 150 checks of the
+wire formats). Not yet tried on the device or against the live servers
+(no keys, no flash yet): the boxes below say "built", not "works".
+- [x] (built) `AiProvider` (`main/ai_provider.*`): streamed text ask;
+      `AiVoice` (`main/ai_voice.*`): push-to-talk sessions with the states
+      idle / connecting / activation / ready / listening / thinking /
+      speaking / error, the transcript, the answer's voice. One task owns
+      mic, speaker and connection. Device tools (`AiDeviceTools`): current
+      page, selection, add a note (to the selection), dictionary, Pomodoro,
+      list and open books; nothing for OTA, reset, keys or deleting, and
+      xiaozhi's `system` commands are ignored.
+- [x] (built) **xiaozhi by default** (`main/ai_xiaozhi.*`): OTA call, the
+      6-digit code shown with a QR code to xiaozhi.me and polled every 5 s,
+      WebSocket `hello` (Opus 16 kHz mono 60 ms), `listen start/stop`
+      (manual), `stt` / `tts` sentences, Opus answer decoded at the server's
+      rate, MCP `initialize` / `tools/list` / `tools/call`. The server's
+      firmware offer is ignored. Server address: Cài đặt › Trợ lý AI ›
+      Xiaozhi › Địa chỉ server.
+- [x] (built) **Gemini** (`streamGenerateContent` SSE; Live with activity
+      start/end, 16 kHz up, 24 kHz down), **ChatGPT** (Chat Completions SSE;
+      Realtime GA events, 24 kHz both ways) and **Claude** (Messages API SSE,
+      `anthropic-version: 2026-10-21`, effort low, server-side fallbacks for
+      Opus/Sonnet 5.5). Default models are the fast, cheap ones
+      (gemini-2.5-flash, gpt-5-mini, claude-haiku-5-5), changeable per vendor.
+      Claude's voice: the lender's speech to text (REST), Claude's stream cut
+      into sentences, each read by the lender's text to speech while the
+      next streams; text only without a Gemini or ChatGPT key.
+- [x] (built) Keys: typed on the device or pasted on the device's page
+      `/ai` (a 6-digit pairing code in the QR code's URL; the key only in the
+      POST body), NVS namespace `ai`, sent only in headers (`x-goog-api-key`,
+      `Authorization`, `x-api-key`), never logged; the screen shows "…ab12";
+      "Xóa key". TLS checked against the certificate bundle; mbedTLS now
+      allocates in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`, as the vendor).
+- [x] (built) Reader: "Hỏi AI" on the selection bar (Giải thích / Dịch /
+      Tóm tắt) and "AI" in the reading menu (the page, or the chapter up to
+      the page); the answer streams into pages, read aloud when "Đọc trả
+      lời bằng giọng" is on.
+- [x] (built) Thêm › Trợ lý AI: hold "Giữ để nói" or BOOT ~0.45 s to talk,
+      let go to send; a short BOOT press goes back; conversation in pages
+      (latest first, swipe for older); closes 60 s after the last turn with
+      Wi-Fi and audio off.
+- [ ] On the device: xiaozhi activation and a conversation; each vendor's
+      text answer with the owner's keys; pulling the network mid-answer (the
+      code gives up after 25 s without data, the WebSocket after 25 s
+      without a pong); no key in the log.
+- [ ] Measure internal RAM (Wi-Fi + TLS + audio; the voice task logs the
+      free and minimum internal heap when a session is ready and when it
+      ends) and battery per session type. If joining Wi-Fi fails or hangs,
+      check the WPA key SHA fault first (see "From its source" below).
 - [ ] Read-aloud with cloud TTS; voice notes transcribed into book notes.
+- [ ] Later: typed questions on the Trợ lý screen; tools for Claude's voice
+      (Messages API tool use); keep the conversation across a reconnect.
 
 ## Phase 4: English learning (4-6 weeks)
 

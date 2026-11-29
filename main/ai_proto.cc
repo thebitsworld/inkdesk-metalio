@@ -251,7 +251,7 @@ AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::stri
         }
         body += "]";
         // Reasoning models answer sooner with little reasoning; others reject the field.
-        if (StartsWith(m, "gpt-5") || StartsWith(m, "o")) body += ",\"reasoning_effort\":\"minimal\"";
+        if (StartsWith(m, "gpt-5")) body += ",\"reasoning_effort\":\"minimal\"";
         body += "}";
         break;
     }
