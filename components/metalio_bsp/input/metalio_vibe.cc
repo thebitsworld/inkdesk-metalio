@@ -9,6 +9,7 @@
 #include "epd_board_metalio_eink4_plus.h"
 
 #include <esp_log.h>
+#include <esp_rom_sys.h>
 #include <esp_timer.h>
 
 #define TAG "MetalioVibe"
@@ -76,6 +77,20 @@ public:
             StopOutput();
             ESP_LOGW(TAG, "pulse timer: %s", esp_err_to_name(err));
         }
+    }
+
+    // A touch tick: full drive for duration_ms, then off, before returning.
+    // Done in the caller's task so its end does not wait on a timer task that
+    // the I2C bus (held by NVS / flash work right after a tap) can stall.
+    void Tap(int duration_ms) {
+        if (!initialized_ || continuous_ || duration_ms <= 0) return;
+        if (pulse_timer_ != nullptr) esp_timer_stop(pulse_timer_);
+        pulse_active_ = false;
+        if (pwm_timer_ != nullptr) esp_timer_stop(pwm_timer_);
+        pwm_phase_on_ = false;
+        epd_board_metalio_eink4_plus_motor_set(true);
+        esp_rom_delay_us(static_cast<uint32_t>(duration_ms) * 1000U);
+        epd_board_metalio_eink4_plus_motor_set(false);
     }
 
     void Set(bool on) {
@@ -201,6 +216,10 @@ extern "C" void MetalioVibe_Pulse(void) {
 
 extern "C" void MetalioVibe_PulseFor(int duration_ms) {
     VibeEngine::Instance().Pulse(duration_ms);
+}
+
+extern "C" void MetalioVibe_Tap(int duration_ms) {
+    VibeEngine::Instance().Tap(duration_ms);
 }
 
 extern "C" void MetalioVibe_Set(bool on) {

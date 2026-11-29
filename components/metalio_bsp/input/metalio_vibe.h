@@ -18,6 +18,8 @@ void MetalioVibe_Init(void);
 void MetalioVibe_Pulse(void);
 /** 指定短震毫秒数，非正数忽略；复用现有定时器。 */
 void MetalioVibe_PulseFor(int duration_ms);
+/** 同步短震：全驱动 duration_ms 后关闭再返回（触摸/按键的反馈），不依赖定时器任务。 */
+void MetalioVibe_Tap(int duration_ms);
 
 /**
  * @brief 连续震动开关（老化等）
