@@ -46,10 +46,21 @@ metalio_bsp_status_t metalio_bsp_status(void);
 // ---- Panel -----------------------------------------------------------------
 
 typedef enum {
-    METALIO_REFRESH_CLEAN, // flash the panel clear, then draw with GC16: removes ghosting (slow)
+    // Whole screen: flash the panel clear, then draw with GC16; removes ghosting (~1.5 s).
+    // With metalio_panel_refresh_area: GC16 flash of every pixel in that area
+    // only (~0.55 s), the cleaning step for METALIO_REFRESH_GAME.
+    METALIO_REFRESH_CLEAN,
     METALIO_REFRESH_FULL,  // full GC16 update of every pixel
     METALIO_REFRESH_GRAY,  // GL16 over every pixel (text pages; vendor "Clear" reading profile)
     METALIO_REFRESH_FAST,  // DU black/white update of changed pixels (touch feedback)
+    // Game picture (Game Boy area): changed pixels only, four levels. Grays are
+    // binned 0-2 black, 3-7 dark gray (use 0x5), 8-12 light gray (use 0xA),
+    // 13-15 white. Waveform: CONFIG_METALIO_GAME_SWING_FRAMES scans (12 by
+    // default, ~141 ms at 85 Hz), DC balanced per pixel; for B/W-only output
+    // draw 0x0/0xF (e.g. dithered grays). Unchanged pictures cost nothing.
+    // Grays drift and ghosts build up: clean the area with METALIO_REFRESH_CLEAN
+    // now and then. Call inside metalio_panel_fast_begin/_end for full speed.
+    METALIO_REFRESH_GAME,
 } metalio_refresh_t;
 
 /** Front framebuffer: native landscape, 4 bits per pixel (0x0 black .. 0xF white). */
@@ -76,6 +87,24 @@ esp_err_t metalio_panel_refresh(metalio_refresh_t kind);
 
 /** Like metalio_panel_refresh, limited to a logical portrait rectangle. */
 esp_err_t metalio_panel_refresh_area(metalio_refresh_t kind, int x, int y, int w, int h);
+
+/**
+ * Fast session for games. Between _begin and _end the panel supply (TPS65185)
+ * is left up after each refresh instead of being switched off, which saves its
+ * ~150 ms power-up on every update (any refresh kind benefits). Safety nets:
+ * the rails still go down 0.5 s after the last refresh (paused game, menu) and
+ * come back with the next one; they are power-cycled once a minute of
+ * continuous use (one slower update); standby (metalio_standby_enter) and
+ * metalio_bsp_power_off_pulse end the session. Call _begin again after
+ * standby. _begin only marks the session; nothing is powered until a refresh.
+ * Returns ESP_ERR_INVALID_STATE in standby or without a panel.
+ * Typical use: _begin, one METALIO_REFRESH_CLEAN of the game area, then
+ * METALIO_REFRESH_GAME per displayed frame with a CLEAN of the area every
+ * ~30-60 s of play (or on a scene change), _end when the game closes.
+ */
+esp_err_t metalio_panel_fast_begin(void);
+void metalio_panel_fast_end(void);
+bool metalio_panel_fast_active(void);
 
 /**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:

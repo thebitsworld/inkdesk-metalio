@@ -10,6 +10,17 @@ config METALIO_BSP_TOUCH_UPGRADE
         V04. Keep power connected during the update. Off by default in
         inkdesk; enable only if touch misbehaves on an older touch firmware.
 
+config METALIO_GAME_SWING_FRAMES
+    int "Game refresh: frames for a full black/white swing"
+    range 6 20
+    default 12
+    help
+        Length of the METALIO_REFRESH_GAME waveform (four-level DU ladder
+        derived from the panel's DU table, whose full swing is 18 pushes).
+        Each frame is one 85 Hz scan (~11.8 ms), so 12 frames is ~141 ms per
+        game update. Fewer frames: faster, grayer blacks and more ghosting.
+        More frames: deeper black and white, slower.
+
 # Name used by the vendor touch-upgrade source.
 config METALIO_TOUCH_UPGRADE_ON_BOOT
     bool
