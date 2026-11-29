@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <vector>
 
 #include <esp_log.h>
 
@@ -18,6 +19,7 @@ namespace {
 constexpr const char* kFileHeader = "inkdesk-bookmarks 1";
 constexpr size_t kSnippetBytes = 300; // text read for a bookmark's first words
 constexpr int kSnippetChars = 60;
+constexpr size_t kSearchSpan = 32 * 1024; // how far from its old place a moved bookmark is looked for
 
 // The first words of the page at `offset`: plain text, one line.
 std::string SnippetAt(const TxtBook* book, size_t offset) {
@@ -49,6 +51,60 @@ std::string SnippetAt(const TxtBook* book, size_t offset) {
     return out;
 }
 
+// [p, end) as SnippetAt writes it (no marks or picture lines, blank runs as
+// one space, none leading), with the offset (from `p`) of every byte kept.
+std::string Collapsed(const char* p, const char* end, std::vector<uint32_t>* pos) {
+    std::vector<uint32_t> raw;
+    const std::string plain = BookPlainText(p, end, &raw);
+    std::string out;
+    bool space = false;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        const char c = plain[i];
+        if (c == '\n' || c == '\t' || c == ' ') {
+            space = !out.empty();
+            continue;
+        }
+        if (space) {
+            out += ' ';
+            pos->push_back(raw[i]);
+            space = false;
+        }
+        out += c;
+        pos->push_back(raw[i]);
+    }
+    return out;
+}
+
+// The text moved (a newer cache version, or the TXT was edited): find the
+// bookmark's first words near its old place, as Highlights does with its
+// quotes. Returns false when they are not found.
+bool Relocate(const TxtBook* book, Bookmark* b) {
+    const size_t lo = b->offset > kSearchSpan ? b->offset - kSearchSpan : 0;
+    size_t base = 0;
+    const std::string& w = book->Window(lo, b->offset + kSearchSpan, &base);
+    std::vector<uint32_t> pos;
+    const std::string text = Collapsed(w.data(), w.data() + w.size(), &pos);
+    size_t best = std::string::npos, best_dist = SIZE_MAX;
+    for (size_t at = text.find(b->snippet); at != std::string::npos; at = text.find(b->snippet, at + 1)) {
+        const size_t abs = base + pos[at];
+        const size_t dist = abs > b->offset ? abs - b->offset : b->offset - abs;
+        if (dist < best_dist) {
+            best = abs;
+            best_dist = dist;
+        }
+    }
+    if (best == std::string::npos) return false;
+    // Keep the heading or style marks right before the words with them.
+    while (best >= base + 3) {
+        const uint8_t* m = reinterpret_cast<const uint8_t*>(w.data() + (best - base) - 3);
+        if (m[0] != 0xEE || m[1] != 0x80 || m[2] < 0x80 || m[2] > 0x86) break;
+        best -= 3;
+    }
+    b->offset = best;
+    b->snippet = SnippetAt(book, best); // the words as the text now has them
+    return true;
+}
+
 } // namespace
 
 void Bookmarks::Load(const std::string& path, const TxtBook* book) {
@@ -77,11 +133,32 @@ void Bookmarks::Load(const std::string& path, const TxtBook* book) {
         b.offset = strtoul(s.c_str(), nullptr, 10);
         b.created = strtoll(s.c_str() + t1 + 1, nullptr, 10);
         b.snippet = s.substr(t2 + 1);
-        if (b.offset < book->Size()) items_.push_back(b);
+        items_.push_back(b);
     }
     fclose(f);
-    std::sort(items_.begin(), items_.end(), [](const Bookmark& a, const Bookmark& b) { return a.offset < b.offset; });
-    ESP_LOGI(TAG, "%u bookmark(s) from %s", static_cast<unsigned>(items_.size()), file_.c_str());
+    // A bookmark whose first words are no longer at its offset belongs to an
+    // older text: move it to where they are now. In book order, so that
+    // bookmarks near each other are checked in one text window.
+    auto by_offset = [](const Bookmark& a, const Bookmark& b) { return a.offset < b.offset; };
+    std::sort(items_.begin(), items_.end(), by_offset);
+    int moved = 0, lost = 0;
+    for (Bookmark& b : items_) {
+        if (b.snippet.empty() || (b.offset < book->Size() && SnippetAt(book, b.offset) == b.snippet)) continue;
+        const size_t was = b.offset;
+        const std::string words = b.snippet;
+        if (Relocate(book, &b)) {
+            moved += b.offset != was || b.snippet != words;
+        } else {
+            ++lost; // kept (at the end if the text got shorter); the reader can remove it
+        }
+    }
+    for (Bookmark& b : items_) {
+        if (b.offset >= book->Size()) b.offset = book->Size() > 0 ? book->Size() - 1 : 0;
+    }
+    std::sort(items_.begin(), items_.end(), by_offset);
+    ESP_LOGI(TAG, "%u bookmark(s) from %s (%d moved, %d not found)", static_cast<unsigned>(items_.size()),
+             file_.c_str(), moved, lost);
+    if (moved > 0 && !Save()) ESP_LOGW(TAG, "%s: not saved", file_.c_str());
 }
 
 bool Bookmarks::Has(size_t begin, size_t end) const {
@@ -107,7 +184,7 @@ void Bookmarks::Toggle(size_t begin, size_t end) {
 }
 
 bool Bookmarks::Save() const {
-    FILE* f = fopen(TmpPathOf(file_).c_str(), "wb");
+    FILE* f = CreateSafely(file_, "wb");
     if (f == nullptr) return false;
     bool ok = fprintf(f, "%s\n", kFileHeader) > 0;
     for (const Bookmark& b : items_) {

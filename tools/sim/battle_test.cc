@@ -243,6 +243,51 @@ int main(int argc, char** argv) {
         CHECK(struggle.player.event != BattleLogEvent::MoveHadNoPp);
     }
 
+    // 8. A wild Pokémon's Roar/Whirlwind sends the player out of the battle (Gen 1): no forced switch.
+    CHECK(WaitForEvent(PendingEventKind::Encounter));
+    {
+        Heal();
+        PokemonBattle b;
+        CHECK(b.StartWild(Front()));
+        BattleCombatant& o = b.opponent_for_test();
+        for (auto& m : o.moves) m = BattleMoveSlot{};
+        o.moves[0] = BattleMoveSlot{18, 10}; // Whirlwind, its only move
+        o.speedStage = 6;
+        b.player_for_test().speedStage = -6;
+        b.Fight(0);
+        std::printf("wild whirlwind: end=%d  %s\n", (int)b.end(), b.result_text().c_str());
+        CHECK(b.end() == PokemonBattle::End::Passed && !b.must_switch());
+    }
+
+    // 9. Both faint together (the player's Explosion): the battle is won, but the fainted fighter gets no XP.
+    CHECK(WaitForEvent(PendingEventKind::Encounter));
+    {
+        Heal();
+        PokemonBattle b;
+        CHECK(b.StartWild(Front()));
+        PokemonSnapshot before;
+        CHECK(Game().loadSnapshot(before) == ServiceStatus::Ok);
+        const int slot = b.party_slot();
+        const uint32_t xp = before.party[slot].totalXp;
+        BattleCombatant& p = b.player_for_test();
+        p.transformed = true;                // SavePlayer() then keeps the stored moveset, not the staged one
+        p.moves[0] = BattleMoveSlot{153, 5}; // Explosion
+        p.speedStage = 6;
+        BattleCombatant& o = b.opponent_for_test();
+        o.speedStage = -6;
+        o.currentHp = 1;
+        o.substituteHp = 0;
+        o.conversionType1 = PokemonType::Water; // not a Ghost: the blast must land
+        o.conversionType2 = PokemonType::None;
+        b.Fight(0);
+        PokemonSnapshot after;
+        CHECK(Game().loadSnapshot(after) == ServiceStatus::Ok);
+        std::printf("mutual KO: end=%d xp %u -> %u\n", (int)b.end(), (unsigned)xp, (unsigned)after.party[slot].totalXp);
+        CHECK(b.end() == PokemonBattle::End::Won && b.player().currentHp == 0);
+        CHECK(after.party[slot].totalXp == xp);
+        Heal();
+    }
+
     // The save as one file, for UI runs that need more than a starter (tools/sim: import it on the first screen).
     uint32_t bytes = 0;
     CHECK(exportSaveBundle("/pokemon-save.bin", bytes));

@@ -13,10 +13,12 @@
 #endif
 
 #ifndef UZLIB_CONF_PARANOID_CHECKS
+/* On: the input is untrusted (EPUB zips, dictionaries from the card); the
+   checks cost a compare per symbol and one per dynamic block. */
 /* Perform extra checks on the input stream, even if they aren't proven
    to be strictly required (== lack of them wasn't proven to lead to
    crashes). */
-#define UZLIB_CONF_PARANOID_CHECKS 0
+#define UZLIB_CONF_PARANOID_CHECKS 1
 #endif
 
 #ifndef UZLIB_CONF_USE_MEMCPY

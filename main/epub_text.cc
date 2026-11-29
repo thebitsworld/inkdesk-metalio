@@ -9,7 +9,9 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <functional>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -542,8 +544,9 @@ using ImageFn = std::function<std::string(const std::string& archive_path)>;
 
 // A chapter made of pictures only (a cover, a full-page illustration): give
 // each picture a page of its own ('!' at the end of its line). The chapter
-// buffer has spare capacity for this (one byte per line).
-void MarkOwnPagePictures(std::string& chapter) {
+// buffer has spare capacity for this (one byte per line). The chapter starts
+// at book offset `base`; its anchors (`entry`#id) move with the added bytes.
+void MarkOwnPagePictures(std::string& chapter, size_t base, const std::string& entry, AnchorMap& anchors) {
     size_t lines = 0;
     for (size_t p = 0; p < chapter.size();) {
         size_t nl = chapter.find('\n', p);
@@ -557,13 +560,24 @@ void MarkOwnPagePictures(std::string& chapter) {
     if (lines == 0 || chapter.size() + lines + 1 > chapter.capacity()) return; // + 1: the closing '\n'
     std::string marked;
     marked.reserve(chapter.capacity());
+    std::vector<size_t> flags; // chapter offsets where a '!' went in (the ends of picture lines)
+    flags.reserve(lines);
     for (size_t p = 0; p < chapter.size();) {
         size_t nl = chapter.find('\n', p);
         if (nl == std::string::npos) nl = chapter.size();
         marked.append(chapter, p, nl - p);
-        if (nl > p) marked += '!';
+        if (nl > p) {
+            marked += '!';
+            flags.push_back(nl);
+        }
         if (nl < chapter.size()) marked += '\n';
         p = nl + 1;
+    }
+    // An anchor at chapter offset q is now after every '!' put in before q.
+    const std::string prefix = entry + "#";
+    for (auto& [key, offset] : anchors) {
+        if (offset < base || offset > base + chapter.size() || key.compare(0, prefix.size(), prefix) != 0) continue;
+        offset += static_cast<size_t>(std::lower_bound(flags.begin(), flags.end(), offset - base) - flags.begin());
     }
     chapter.swap(marked);
 }
@@ -632,9 +646,13 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
                         const bool noteish = kind.find("note") != std::string::npos ||
                                              kind.find("footnote") != std::string::npos ||
                                              kind.find("fnref") != std::string::npos;
-                        const size_t close = html.find("</", gt + 1);
+                        // The marker's text up to the next closing tag, looked for
+                        // nearby only (a marker is short): a link far from any
+                        // closing tag would make each one scan the rest of the chapter.
+                        const size_t near = std::min<size_t>(512, n - gt - 1);
+                        const size_t rel = std::string_view(html.data() + gt + 1, near).find("</");
                         const std::string label =
-                            close == std::string::npos ? std::string() : CleanLabel(html.substr(gt + 1, close - gt - 1));
+                            rel == std::string_view::npos ? std::string() : CleanLabel(html.substr(gt + 1, rel));
                         if (!label.empty() && label.size() <= 6 && (noteish || styles.Inside("sup"))) {
                             const std::string file =
                                 hash == 0 ? entry : ResolveHref(dir, href.substr(0, hash));
@@ -668,8 +686,8 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
                 }
                 const size_t stop = end == std::string::npos ? n : end;
                 if (name == "svg") { // keep the pictures it wraps (usually the cover)
-                    for (size_t p = html.find('<', i); p != std::string::npos && p < stop; p = html.find('<', p + 1)) {
-                        const size_t pgt = html.find('>', p);
+                    for (size_t p = html.find('<', i), pgt = 0; p != std::string::npos && p < stop; p = html.find('<', pgt + 1)) {
+                        pgt = html.find('>', p);
                         if (pgt == std::string::npos || pgt > stop) break;
                         bool cl = false;
                         if (TagName(html.data() + p + 1, pgt - p - 1, &cl) == "image" && !cl) {
@@ -699,8 +717,8 @@ void XhtmlToText(const std::string& html, std::string& out, size_t base, const s
 
 std::string ElementText(const std::string& xml, const char* local_name) {
     // First <prefix:local_name ...>text</...> in the document.
-    for (size_t p = xml.find('<'); p != std::string::npos; p = xml.find('<', p + 1)) {
-        const size_t gt = xml.find('>', p);
+    for (size_t p = xml.find('<'), gt = 0; p != std::string::npos; p = xml.find('<', gt + 1)) {
+        gt = xml.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         if (TagName(xml.data() + p + 1, gt - p - 1, &closing) == local_name && !closing) {
@@ -757,8 +775,8 @@ struct TocLink {
 std::vector<TocLink> ParseNav(const std::string& doc) {
     std::vector<TocLink> links;
     size_t start = std::string::npos;
-    for (size_t p = doc.find('<'); p != std::string::npos; p = doc.find('<', p + 1)) {
-        const size_t gt = doc.find('>', p);
+    for (size_t p = doc.find('<'), gt = 0; p != std::string::npos; p = doc.find('<', gt + 1)) {
+        gt = doc.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = doc.substr(p + 1, gt - p - 1);
@@ -771,8 +789,8 @@ std::vector<TocLink> ParseNav(const std::string& doc) {
     }
     if (start == std::string::npos) return links;
     int depth = 0;
-    for (size_t p = doc.find('<', start); p != std::string::npos; p = doc.find('<', p + 1)) {
-        const size_t gt = doc.find('>', p);
+    for (size_t p = doc.find('<', start), gt = 0; p != std::string::npos; p = doc.find('<', std::max(p, gt) + 1)) {
+        gt = doc.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = doc.substr(p + 1, gt - p - 1);
@@ -804,8 +822,8 @@ std::vector<TocLink> ParseNcx(const std::string& doc) {
     std::vector<TocLink> links;
     int depth = 0;
     std::string label;
-    for (size_t p = doc.find('<'); p != std::string::npos; p = doc.find('<', p + 1)) {
-        const size_t gt = doc.find('>', p);
+    for (size_t p = doc.find('<'), gt = 0; p != std::string::npos; p = doc.find('<', gt + 1)) {
+        gt = doc.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = doc.substr(p + 1, gt - p - 1);
@@ -843,8 +861,8 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
         return false;
     }
     std::string opf_path;
-    for (size_t p = container.find('<'); p != std::string::npos && opf_path.empty(); p = container.find('<', p + 1)) {
-        const size_t gt = container.find('>', p);
+    for (size_t p = container.find('<'), gt = 0; p != std::string::npos && opf_path.empty(); p = container.find('<', gt + 1)) {
+        gt = container.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = container.substr(p + 1, gt - p - 1);
@@ -865,8 +883,8 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
     std::vector<std::string> spine;
     std::string ncx_id;
     std::string cover_id; // EPUB 2: <meta name="cover" content="id">
-    for (size_t p = opf.find('<'); p != std::string::npos; p = opf.find('<', p + 1)) {
-        const size_t gt = opf.find('>', p);
+    for (size_t p = opf.find('<'), gt = 0; p != std::string::npos; p = opf.find('<', gt + 1)) {
+        gt = opf.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = opf.substr(p + 1, gt - p - 1);
@@ -992,7 +1010,7 @@ bool EpubToText(const std::string& path, FILE* text_out, EpubText& out, FILE* im
         chapter.clear();
         XhtmlToText(html, chapter, written, entry, anchors, outline, classes, image);
         if (chapter.empty()) continue;
-        MarkOwnPagePictures(chapter);
+        MarkOwnPagePictures(chapter, written, entry, anchors);
         chapter += '\n'; // blank line between chapters (Break leaves room for it)
         ++out.chapters;
         if (fwrite(chapter.data(), 1, chapter.size(), text_out) != chapter.size()) {
@@ -1250,7 +1268,10 @@ void WalkParagraphs(const std::string& html, OnPara on_para, OnOpen on_open) {
             if (picture(name)) return;
             continue;
         }
-        if (self_closing || IsVoidTag(name)) {
+        // Elements past a sane depth (tags never closed, a damaged file) are
+        // counted but not entered: the stack would grow with every tag.
+        constexpr size_t kMaxDepth = 256;
+        if (self_closing || IsVoidTag(name) || (stack.size() >= kMaxDepth && !skipped)) {
             stack.back().Next(name);
             continue;
         }
@@ -1279,8 +1300,8 @@ void WalkParagraphs(const std::string& html, OnPara on_para, OnOpen on_open) {
         }
         const size_t stop = end == std::string::npos ? n : end;
         if (name == "svg") {
-            for (size_t p = html.find('<', i); p != std::string::npos && p < stop; p = html.find('<', p + 1)) {
-                const size_t pgt = html.find('>', p);
+            for (size_t p = html.find('<', i), pgt = 0; p != std::string::npos && p < stop; p = html.find('<', pgt + 1)) {
+                pgt = html.find('>', p);
                 if (pgt == std::string::npos || pgt > stop) break;
                 bool cl = false;
                 const std::string inner = html.substr(p + 1, pgt - p - 1);
@@ -1417,8 +1438,8 @@ bool EpubCoverData(const std::string& path, std::string* data) {
     if (!zip.Open(path)) return false;
     std::string container, opf_path, opf;
     if (!zip.Read("META-INF/container.xml", container)) return false;
-    for (size_t p = container.find('<'); p != std::string::npos && opf_path.empty(); p = container.find('<', p + 1)) {
-        const size_t gt = container.find('>', p);
+    for (size_t p = container.find('<'), gt = 0; p != std::string::npos && opf_path.empty(); p = container.find('<', gt + 1)) {
+        gt = container.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = container.substr(p + 1, gt - p - 1);
@@ -1431,8 +1452,8 @@ bool EpubCoverData(const std::string& path, std::string* data) {
     };
     std::vector<Item> items;
     std::string cover_id, first_idref;
-    for (size_t p = opf.find('<'); p != std::string::npos; p = opf.find('<', p + 1)) {
-        const size_t gt = opf.find('>', p);
+    for (size_t p = opf.find('<'), gt = 0; p != std::string::npos; p = opf.find('<', gt + 1)) {
+        gt = opf.find('>', p);
         if (gt == std::string::npos) break;
         bool closing = false;
         const std::string tag = opf.substr(p + 1, gt - p - 1);
@@ -1471,8 +1492,8 @@ bool EpubCoverData(const std::string& path, std::string* data) {
             const std::string doc_entry = ResolveHref(opf_dir, it.href);
             std::string html;
             if (!zip.Read(doc_entry, html)) break;
-            for (size_t p = html.find('<'); p != std::string::npos && entry.empty(); p = html.find('<', p + 1)) {
-                const size_t gt = html.find('>', p);
+            for (size_t p = html.find('<'), gt = 0; p != std::string::npos && entry.empty(); p = html.find('<', gt + 1)) {
+                gt = html.find('>', p);
                 if (gt == std::string::npos) break;
                 bool closing = false;
                 const std::string tag = html.substr(p + 1, gt - p - 1);

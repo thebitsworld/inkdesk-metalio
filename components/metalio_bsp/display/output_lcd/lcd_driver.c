@@ -163,6 +163,7 @@ typedef struct {
     uint8_t* bounce_buffer[2];
     // size of a single bounce buffer
     size_t bb_size;
+    size_t bb_alloc_size; // inkdesk: size bounce_buffer[] was allocated with (kept across deinit)
     size_t batches;
     size_t bb_eof_count; // EOF 次序选 bounce，勿用 desc 指针比较（AXI 地址可能不一致）
     size_t lines_fed; // 本帧已喂行数，用于无 VSYNC 时收尾
@@ -812,6 +813,8 @@ static void assign_lcd_parameters_from_config(
              lcd.lcd_res_h, lcd.display_lines, display_width, display_height, lcd.line_bytes);
 }
 
+static void free_lcd_buffers();
+
 /**
  * Allocate buffers for LCD driver operation.
  */
@@ -828,6 +831,15 @@ static esp_err_t allocate_lcd_buffers() {
 #if defined(CONFIG_IDF_TARGET_ESP32S31) || defined(CONFIG_IDF_TARGET_ESP32P4)
     lcd.bb_behind_cache = true; // 内部 SRAM 也可能经 cache，与 esp_lcd RGB 一致
 #endif
+    // inkdesk: every standby exit re-runs epd_lcd_init. The internal DMA
+    // buffers are kept by epd_lcd_deinit and reused here, so a fragmented
+    // internal heap after hours of use cannot fail this allocation (and
+    // abort) on wake. The buffers are refilled before every frame.
+    if (lcd.bounce_buffer[0] != NULL && lcd.bounce_buffer[1] != NULL && lcd.dma_nodes != NULL &&
+        lcd.bb_alloc_size == lcd.bb_size) {
+        return ESP_OK;
+    }
+    free_lcd_buffers();
     for (int i = 0; i < 2; i++) {
         lcd.bounce_buffer[i] =
             heap_caps_aligned_calloc(bb_align, 1, lcd.bb_size, dma_flags);
@@ -846,6 +858,7 @@ static esp_err_t allocate_lcd_buffers() {
     lcd.dma_nodes = heap_caps_aligned_calloc(LCD_GDMA_DESC_ALIGN, 2, sizeof(lcd_dma_desc_t),
                                              dma_flags);
     ESP_RETURN_ON_FALSE(lcd.dma_nodes, ESP_ERR_NO_MEM, TAG, "no mem for dma nodes");
+    lcd.bb_alloc_size = lcd.bb_size;
     ESP_LOGW("epd_dram",
              "LCD bounce×2=%u B (%u×2) + dma_desc=%u B (align=%u) INTERNAL|DMA",
              (unsigned)(lcd.bb_size * 2), (unsigned)lcd.bb_size,
@@ -866,6 +879,7 @@ static void free_lcd_buffers() {
         heap_caps_free(lcd.dma_nodes);
         lcd.dma_nodes = NULL;
     }
+    lcd.bb_alloc_size = 0;
 }
 
 /**
@@ -1045,7 +1059,8 @@ void epd_lcd_deinit() {
     deinit_bus_gpio();
     deinit_lcd_peripheral();
     deinit_dma_trans_link();
-    free_lcd_buffers();
+    // inkdesk: bounce buffers and DMA descriptors stay allocated for the next
+    // epd_lcd_init (standby exit), see allocate_lcd_buffers.
     deinit_ckv_rmt();
 
     ESP_LOGI(TAG, "LCD deinitialized.");

@@ -571,6 +571,71 @@ static bool HighlightTest(const std::string& path, const TxtBook& book, TextPage
   return out->Items().size() == 2;
 }
 
+// --hl also: bookmarks are found again by their first words when the text
+// moved (the saved offsets shifted, as a newer cache version would).
+static bool BookmarkTest(const std::string& path, const TxtBook& book) {
+  auto fail = [](const char* what) {
+    fprintf(stderr, "BM FAIL: %s\n", what);
+    return false;
+  };
+  Bookmarks bm;
+  bm.Load(path, &book);
+  if (!bm.Items().empty()) bm.Toggle(0, book.Size()); // from an earlier run: removes them all
+  std::vector<size_t> want;
+  for (size_t k : {size_t{3}, size_t{12}, size_t{40}}) {
+    const size_t at = book.AfterBreaks(0, k);
+    if (at >= book.Size() || (!want.empty() && at <= want.back())) continue;
+    bm.Toggle(at, at + 1);
+    want.push_back(at);
+  }
+  if (want.empty() || bm.Items().size() != want.size()) return fail("add");
+  const std::string file = std::string(BookCacheDir()) + "/" + BookKey(path) + ".bm";
+  auto rewrite = [&](long shift, const char* extra) {
+    FILE* f = fopen(file.c_str(), "rb");
+    std::string all, out;
+    char buf[4096];
+    for (size_t n; f && (n = fread(buf, 1, sizeof buf, f)) > 0;) all.append(buf, n);
+    if (f) fclose(f);
+    size_t pos = 0;
+    for (int line = 0; pos < all.size(); ++line) {
+      const size_t nl = all.find('\n', pos);
+      std::string l = all.substr(pos, nl - pos);
+      pos = nl + 1;
+      if (line > 0) {
+        char* rest = nullptr;
+        const long off = strtol(l.c_str(), &rest, 10);
+        l = std::to_string(off + shift) + rest;
+      }
+      out += l + "\n";
+    }
+    out += extra;
+    f = fopen(file.c_str(), "wb");
+    fwrite(out.data(), 1, out.size(), f);
+    fclose(f);
+  };
+  for (long shift : {7L, -5L, 3000L}) {
+    rewrite(shift, "");
+    Bookmarks moved;
+    moved.Load(path, &book);
+    if (moved.Items().size() != want.size()) return fail("reload count");
+    for (size_t i = 0; i < want.size(); ++i) {
+      const Bookmark& b = moved.Items()[i];
+      if (b.offset != want[i] || b.snippet != bm.Items()[i].snippet) {
+        fprintf(stderr, "BM shift %ld: want %zu got %zu \"%s\"\n", shift, want[i], b.offset, b.snippet.c_str());
+        return fail("moved bookmark not found again");
+      }
+    }
+  }
+  // Words no longer in the text: the bookmark is kept where it was.
+  rewrite(0, "123\t1700000000\tzzqx words that are not in the book\n");
+  Bookmarks lost;
+  lost.Load(path, &book);
+  if (lost.Items().size() != want.size() + 1) return fail("lost bookmark dropped");
+  lost.Toggle(123, 124);
+  fprintf(stderr, "BM OK: %zu bookmarks found again after shifts\n", want.size());
+  return true;
+}
+
 // KOSync: the partial MD5, JSON and URL helpers, and every spine document's
 // paragraphs through an XPointer and back (the walker must count paragraphs
 // as the conversion does).
@@ -682,6 +747,7 @@ int main(int argc, char** argv) {
   size_t start = toc_index >= 0 ? book.Toc().at(toc_index).offset : 0;
   Highlights highlights;
   if (hl && !HighlightTest(path, book, page, start, &highlights)) return 4;
+  if (hl && !BookmarkTest(path, book)) return 4;
   if (hl) g_highlights = &highlights;
   if (note_keys) {
     const std::string quote = hl && !highlights.Items().empty() ? highlights.Items()[0].quote : book.Title();

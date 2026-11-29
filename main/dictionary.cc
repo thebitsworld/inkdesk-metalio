@@ -69,6 +69,36 @@ void AppendCodepoint(uint32_t cp, std::string& out) {
     }
 }
 
+// Lower case of ASCII and of the Latin capitals Vietnamese uses (Latin-1,
+// Ă Đ Ĩ Ũ Ơ Ư, U+1EA0..1EF9); other bytes as they are.
+std::string LowerLatin(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const auto c = static_cast<uint8_t>(s[i]);
+        auto cont = [&](size_t k) { return i + k < s.size() && (static_cast<uint8_t>(s[i + k]) & 0xC0) == 0x80; };
+        uint32_t cp = c;
+        size_t n = 1;
+        if (c >= 0xC2 && c < 0xE0 && cont(1)) {
+            cp = (c & 0x1Fu) << 6 | (s[i + 1] & 0x3F);
+            n = 2;
+        } else if (c >= 0xE0 && c < 0xF0 && cont(1) && cont(2)) {
+            cp = (c & 0x0Fu) << 12 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F);
+            n = 3;
+        }
+        uint32_t lower = cp;
+        if (cp >= 'A' && cp <= 'Z') lower = cp + 0x20;
+        else if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) lower = cp + 0x20;
+        else if (cp == 0x0102 || cp == 0x0110 || cp == 0x0128 || cp == 0x0168 || cp == 0x01A0) lower = cp + 1;
+        else if (cp == 0x01AF) lower = 0x01B0;
+        else if (cp >= 0x1EA0 && cp <= 0x1EF9 && (cp & 1) == 0) lower = cp + 1;
+        if (lower == cp) out.append(s, i, n);
+        else AppendCodepoint(lower, out);
+        i += n;
+    }
+    return out;
+}
+
 } // namespace
 
 // One dictionary: its files and the sampled index.
@@ -104,9 +134,14 @@ bool Dictionary::Book::LoadSamples(const std::string& cache) {
     FILE* f = fopen(cache.c_str(), "rb");
     if (f == nullptr) return false;
     struct stat st = {};
-    const long idx_size = stat((base + ".idx").c_str(), &st) == 0 ? static_cast<long>(st.st_size) : -1;
+    const bool have_idx = stat((base + ".idx").c_str(), &st) == 0;
     char line[320];
-    bool ok = fgets(line, sizeof(line), f) && atol(line) == idx_size; // written for this .idx
+    // Written for this .idx: its size and time (a newer edition of a
+    // dictionary may have an index of the same size).
+    long size = -1;
+    long long mtime = -1;
+    bool ok = have_idx && fgets(line, sizeof(line), f) && sscanf(line, "%ld %lld", &size, &mtime) == 2 &&
+              size == static_cast<long>(st.st_size) && mtime == static_cast<long long>(st.st_mtime);
     while (ok && fgets(line, sizeof(line), f)) {
         char* tab = strchr(line, '\t');
         if (tab == nullptr) continue;
@@ -161,12 +196,20 @@ bool Dictionary::Book::Load() {
             }
         }
         fclose(f);
-        if (FILE* out = fopen(cache.c_str(), "wb")) {
-            struct stat st = {};
-            stat((base + ".idx").c_str(), &st);
-            fprintf(out, "%ld\n", static_cast<long>(st.st_size));
-            for (const Sample& s : samples) fprintf(out, "%u\t%s\n", static_cast<unsigned>(s.idx_offset), s.word.c_str());
-            fclose(out);
+        // Written aside and renamed: a cut-off file (power lost) would look
+        // valid and hide every word after its last sample.
+        const std::string part = cache + ".part";
+        struct stat st = {};
+        if (stat((base + ".idx").c_str(), &st) == 0) {
+            if (FILE* out = fopen(part.c_str(), "wb")) {
+                bool ok = fprintf(out, "%ld %lld\n", static_cast<long>(st.st_size), static_cast<long long>(st.st_mtime)) > 0;
+                for (const Sample& s : samples) {
+                    ok = ok && fprintf(out, "%u\t%s\n", static_cast<unsigned>(s.idx_offset), s.word.c_str()) > 0;
+                }
+                ok = fclose(out) == 0 && ok;
+                remove(cache.c_str());
+                if (!ok || rename(part.c_str(), cache.c_str()) != 0) remove(part.c_str());
+            }
         }
         ESP_LOGI(TAG, "%s: %u words indexed in %lld ms", name.c_str(), static_cast<unsigned>(count),
                  static_cast<long long>((esp_timer_get_time() - t0) / 1000));
@@ -463,8 +506,7 @@ std::vector<std::string> Dictionary::Variants(const std::string& word) {
         if (!s.empty() && std::find(v.begin(), v.end(), s) == v.end()) v.push_back(s);
     };
     add(word);
-    std::string lower = word;
-    for (char& c : lower) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    const std::string lower = LowerLatin(word); // "Đi", "Ăn" at a sentence start: đi, ăn
     add(lower);
     const std::string& w = lower;
     auto cut = [&](size_t n) { return w.substr(0, w.size() - n); };

@@ -28,6 +28,30 @@ T Read(const uint8_t* p) {
     return v;
 }
 
+// Remove the builds of `family` in `dir` ("<family>_<size>-<stamp>.cpfont",
+// and their ".building" markers) made from other versions of its files.
+void RemoveStaleBuilds(const std::string& dir, const std::string& family, const char* stamp) {
+    DIR* d = opendir(dir.c_str());
+    if (d == nullptr) return;
+    std::vector<std::string> stale;
+    const std::string prefix = family + "_";
+    while (dirent* e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        size_t at = prefix.size();
+        while (at < name.size() && name[at] >= '0' && name[at] <= '9') ++at;
+        if (at == prefix.size() || at + 9 > name.size() || name[at] != '-') continue;
+        const std::string own = name.substr(at + 1, 8), rest = name.substr(at + 9);
+        if (own.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+        if (rest != ".cpfont" && rest != ".cpfont.building" && rest != ".cpfont.part") continue;
+        if (own != stamp) stale.push_back(dir + "/" + name);
+    }
+    closedir(d);
+    for (const std::string& f : stale) {
+        if (remove(f.c_str()) == 0) ESP_LOGI(TAG, "stale build %s removed", f.c_str());
+    }
+}
+
 } // namespace
 
 SdFonts& SdFonts::Get() {
@@ -220,16 +244,21 @@ const EpdFontData* SdFonts::File::Style(int id) const {
 std::string SdFonts::TtfSize(const std::string& family, int size) {
     const auto it = ttf_.find(family);
     if (it == ttf_.end()) return {};
-    // The cache name changes with the files' sizes (a replaced font is built again).
-    unsigned long stamp = 0;
+    // The cache name changes with the files' sizes and times (a replaced
+    // font is built again, even one of the same size).
+    uint32_t stamp = 0;
     for (const std::string& p : it->second.path) {
         struct stat st = {};
-        if (!p.empty() && stat(p.c_str(), &st) == 0) stamp = stamp * 31 + static_cast<unsigned long>(st.st_size);
+        if (p.empty() || stat(p.c_str(), &st) != 0) continue;
+        stamp = stamp * 31 + static_cast<uint32_t>(st.st_size);
+        stamp = stamp * 31 + static_cast<uint32_t>(static_cast<uint64_t>(st.st_mtime));
     }
     const std::string dir = std::string(INKDESK_FONT_DIR) + "/.cache";
     mkdir(dir.c_str(), 0775);
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08lx", static_cast<unsigned long>(stamp));
     char name[64];
-    snprintf(name, sizeof(name), "_%d-%08lx.cpfont", size, stamp & 0xFFFFFFFFul);
+    snprintf(name, sizeof(name), "_%d-%s.cpfont", size, hex);
     const std::string path = dir + "/" + family + name;
     struct stat st = {};
     if (stat(path.c_str(), &st) == 0 && st.st_size > 0) return path;
@@ -253,6 +282,8 @@ std::string SdFonts::TtfSize(const std::string& family, int size) {
         fsync(fileno(m));
         fclose(m);
     }
+    // Builds from the family's earlier files are never used again: free the card.
+    RemoveStaleBuilds(dir, family, hex);
     if (busy_) busy_("Đang dựng phông " + family + " cỡ " + std::to_string(size) + "…");
     std::string error;
     const bool built = TtfToCpfont(it->second, size, path, &error);

@@ -39,10 +39,13 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 // newer versions added (MapOldPosition).
 // v8: the cover named in the package, decoded into the image file and
 //     noted in the index ("cover" line); the text is the same as v7.
-constexpr int kCacheVersion = 8;
+// v9: TOC anchors in picture-only chapters moved past the added '!' bytes;
+//     the text is the same as v8.
+constexpr int kCacheVersion = 9;
 // TXT caches have their own version (EPUB caches stay valid when only TXT changes).
 // v8: old Vietnamese encodings (Windows-1258, TCVN3, VNI) decoded; UTF-8 text unchanged.
-constexpr int kTxtCacheVersion = 8;
+// v9: TCVN3 capitals in the control range (0x01 = Ú ...) decoded; other text unchanged.
+constexpr int kTxtCacheVersion = 9;
 
 // Offset in the new text (cache file) of byte `old_pos` of the text an older
 // cache version produced: the old text is the new one minus note marks
@@ -276,7 +279,10 @@ bool ConvertTxt(FILE* in, FILE* out, size_t* written, size_t* ascii_letters, siz
                 cut = ready.size() - 1;
                 while (cut > 0 && (static_cast<uint8_t>(ready[cut]) & 0xC0) == 0x80) --cut;
             }
-            if (cut > 0 && !flush(cut)) return false;
+            // No character start at all (stray continuation bytes): not text,
+            // write it as it is, or it would pile up until memory runs out.
+            if (cut == 0) cut = ready.size();
+            if (!flush(cut)) return false;
         }
     }
     return ready.empty() || flush(ready.size());
@@ -380,7 +386,7 @@ int RemoveStaleCaches(const std::string& key, const std::string& stem) {
         const std::string full = std::string(kCacheDir) + "/" + e->d_name;
         if (strncmp(e->d_name, prefix.c_str(), prefix.size()) == 0 && full.compare(0, stem.size(), stem) != 0) {
             stale.push_back(full);
-            const char* v = strstr(e->d_name, "-v"); // <key>-<size>-v<N>.txt
+            const char* v = strstr(e->d_name, "-v"); // <key>-<size>[-<time>]-v<N>.txt
             const char* ext = strrchr(e->d_name, '.');
             if (v && ext && strcmp(ext, ".txt") == 0) old_version = std::max(old_version, atoi(v + 2));
         }
@@ -475,9 +481,13 @@ bool TxtBook::Open(const std::string& path, const std::function<void(const std::
     }
     mkdir(kCacheDir, 0775);
     const std::string key = PositionKey(path).substr(1);
-    char stem[96];
-    snprintf(stem, sizeof(stem), "%s/%s-%lx-v%d", kCacheDir, key.c_str(), static_cast<unsigned long>(st.st_size),
-             IsEpubPath(path) ? kCacheVersion : kTxtCacheVersion);
+    // Named after the file's size and time: a book edited in place keeps its
+    // size more often than not (a typo fixed in a TXT), and its old text must
+    // not be shown.
+    char name[64];
+    snprintf(name, sizeof(name), "/%s-%lx-%llx-v%d", key.c_str(), static_cast<unsigned long>(st.st_size),
+             static_cast<unsigned long long>(st.st_mtime), IsEpubPath(path) ? kCacheVersion : kTxtCacheVersion);
+    const std::string stem = kCacheDir + std::string(name);
     const std::string text_path = std::string(stem) + ".txt";
     const std::string index_path = std::string(stem) + ".toc";
     const std::string image_path = std::string(stem) + ".img";
@@ -694,7 +704,7 @@ void SetBookProgress(const std::string& path, int permille) {
 }
 
 int ClearBookCache(const std::string& path) {
-    const std::string prefix = BookKey(path) + "-"; // <key>-<size>-v<N>.<ext>: text, index, pictures
+    const std::string prefix = BookKey(path) + "-"; // <key>-<size>-<time>-v<N>.<ext>: text, index, pictures
     DIR* d = opendir(kCacheDir);
     if (d == nullptr) return 0;
     std::vector<std::string> files;
@@ -721,10 +731,14 @@ void SaveLastChapter(const std::string& chapter) {
 std::string LoadLastChapter() {
     nvs_handle_t h;
     if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return {};
-    char buf[128];
-    size_t len = sizeof(buf);
+    // Saved cut to 120 bytes, but read at any length (as LoadLastBookPath):
+    // a fixed buffer would lose a longer value with ESP_ERR_NVS_INVALID_LENGTH.
     std::string out;
-    if (nvs_get_str(h, "lastch", buf, &len) == ESP_OK) out = buf;
+    size_t len = 0;
+    if (nvs_get_str(h, "lastch", nullptr, &len) == ESP_OK && len > 0) {
+        std::string buf(len, '\0');
+        if (nvs_get_str(h, "lastch", buf.data(), &len) == ESP_OK) out = buf.c_str();
+    }
     nvs_close(h);
     return out;
 }
@@ -740,10 +754,14 @@ void SaveLastBookPath(const std::string& path) {
 std::string LoadLastBookPath() {
     nvs_handle_t h;
     if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) return {};
-    char buf[300];
-    size_t len = sizeof(buf);
+    // Any length: a path of long Vietnamese names (three bytes a letter) in
+    // folders can pass a fixed buffer, and the book would not reopen.
     std::string out;
-    if (nvs_get_str(h, "last", buf, &len) == ESP_OK) out = buf;
+    size_t len = 0;
+    if (nvs_get_str(h, "last", nullptr, &len) == ESP_OK && len > 0) {
+        std::string buf(len, '\0');
+        if (nvs_get_str(h, "last", buf.data(), &len) == ESP_OK) out = buf.c_str();
+    }
     nvs_close(h);
     return out;
 }

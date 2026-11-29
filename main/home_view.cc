@@ -93,7 +93,7 @@ void HomeView::ToggleTask(int index) {
     if (box == std::string::npos || box + 2 >= l.size()) return;
     const bool done = !t.done;
     l[box + 1] = done ? 'x' : ' ';
-    FILE* f = fopen(TmpPathOf(TasksPath()).c_str(), "w");
+    FILE* f = CreateSafely(TasksPath(), "w");
     if (f == nullptr) return;
     bool ok = true;
     for (const std::string& s : lines) ok = fprintf(f, "%s\n", s.c_str()) > 0 && ok;

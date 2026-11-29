@@ -25,7 +25,7 @@ public:
     bool Begin(const power_i2c_t* bus, uint8_t addr = kDefaultAddr);
 
     /** @brief 是否已探测成功 */
-    bool IsReady() const { return ready_; }
+    bool IsReady() const { return ready_.load(std::memory_order_acquire); }
 
     /** @brief 读取电池电压，单位 mV */
     bool ReadVoltageMv(uint16_t& mv);
@@ -51,6 +51,13 @@ public:
     void ResetFilter();
 
 private:
+    // inkdesk: the *Locked variants expect soc_mutex_ held. Every public entry
+    // (the charger task's battery_get_bat_voltage/current, the battery monitor,
+    // board init) takes it, so ready_, consecutive_err_ and the bus copy are
+    // never touched by two tasks at once.
+    bool BeginLocked(const power_i2c_t* bus, uint8_t addr);
+    bool ReadVoltageMvLocked(uint16_t& mv);
+    bool ReadCurrentMaLocked(int16_t& current_ma);
     Bq27220Gauge() = default;
     Bq27220Gauge(const Bq27220Gauge&) = delete;
     Bq27220Gauge& operator=(const Bq27220Gauge&) = delete;
@@ -71,7 +78,7 @@ private:
     power_i2c_t bus_{};
     bool        bus_valid_ = false;
     uint8_t     addr_ = kDefaultAddr;
-    bool        ready_ = false;
+    std::atomic<bool> ready_{false};
 
     int consecutive_err_ = 0;
     int retry_counter_ = 0;
@@ -84,7 +91,7 @@ private:
 
     int     displayed_soc_ = -1;
     std::atomic<uint32_t> battery_snapshot_{0}; // 有效位、电量、充放电状态的原子快照
-    std::mutex soc_mutex_; // 串行化显示采样与待机重置
+    std::mutex soc_mutex_; // 串行化显示采样、充电任务读数与待机重置（不可重入）
     int64_t last_sample_us_ = 0;
     int64_t last_filter_us_ = 0;
     int64_t sample_ready_at_us_ = kStartupDelayUs;

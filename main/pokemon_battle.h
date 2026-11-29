@@ -36,6 +36,11 @@ public:
     End end() const { return end_; }
     const pokemon::BattleCombatant& player() const { return player_; }
     const pokemon::BattleCombatant& opponent() const { return opponent_; }
+#ifdef POKEMON_SERVICE_HOST_TEST
+    // Host tests only (tools/sim/battle_test.cc): stage a fight state a real battle reaches only by chance.
+    pokemon::BattleCombatant& player_for_test() { return player_; }
+    pokemon::BattleCombatant& opponent_for_test() { return opponent_; }
+#endif
     int party_slot() const { return slot_; }
     /** What happened in the last action, lines separated by '\n'. */
     const std::string& log() const { return log_; }
@@ -139,7 +144,7 @@ private:
         end_ = End::Error;
         return false;
     }
-    void NoTeleportOutsideWild(pokemon::BattleTurnResult& r) const;
+    void SettleForBattleKind(pokemon::BattleTurnResult& r);
 
     pokemon::PokemonService& game_ = pokemon::devicePokemonService();
     pokemon::PokemonSnapshot snap_{};

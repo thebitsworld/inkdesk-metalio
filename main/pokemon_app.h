@@ -36,6 +36,13 @@ public:
 
     /** Enter from Thêm: the first-companion choice when there is no save, else the main screen. */
     void Open();
+    /**
+     * Left without its own Back (a long press on Home, USB): optional, nothing is lost without it. Every action is
+     * saved as it happens; a battle left mid-way keeps its encounter/trainer queued (HP/PP as they were) and the next
+     * Open() starts over. This only frees the battle and forgets the screen, so a stray Redraw() cannot draw a game
+     * screen over another mode.
+     */
+    void Close();
     /** Draw the current screen again (after standby, after the keyboard). */
     void Redraw();
     /** A touch: taps, and swipes on lists. */
@@ -150,6 +157,7 @@ private:
     Host& host_;
     PokemonView view_;
     Screen screen_ = Screen::Hub;
+    bool closed_ = false;                  // Close() since the last Open(): Redraw/Touch/Back do nothing
     pokemon::PokemonSnapshot snap_{};
 
     // The first companion

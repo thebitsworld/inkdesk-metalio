@@ -839,16 +839,19 @@ bool resolveEvolution(PokemonState& state, PokemonRecord& record, const Evolutio
   }
   const PendingEvent pending = *front;
 
+  if (choice != EvolutionChoice::Evolve && choice != EvolutionChoice::Cancel) return false;
   const EvolutionRule* rule = findEvolution(record, EvolutionTrigger::Level, EvolutionItem::None, pending.speciesId);
-  if (rule == nullptr || levelForXp(record.totalXp) < rule->minimumLevel) return false;
+  // A prompt gone stale while it waited (the record evolved by a stone, or by
+  // the Summary screen's own button) can never be accepted - it is dropped
+  // instead, whichever answer was given, or it would sit at the front of the
+  // queue forever and block every later event. Nothing about the record changes.
+  const bool stale = rule == nullptr || levelForXp(record.totalXp) < rule->minimumLevel;
 
   PokemonState stateCandidate = state;
   PokemonRecord recordCandidate = record;
   RecordMutation mutationCandidate = mutation;
-  if (choice == EvolutionChoice::Evolve) {
+  if (choice == EvolutionChoice::Evolve && !stale) {
     if (!evolveCandidate(stateCandidate, recordCandidate, rule->targetSpeciesId, mutationCandidate)) return false;
-  } else if (choice != EvolutionChoice::Cancel) {
-    return false;
   }
 
   if (!popPendingEvent(stateCandidate)) return false;

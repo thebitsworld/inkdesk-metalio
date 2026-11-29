@@ -76,6 +76,13 @@ void metalio_touch_set_ui_suppress(bool suppress);
 void metalio_touch_set_feed_paused(bool paused);
 
 /**
+ * @brief inkdesk: rewrite the init registers (INT_MODE) after the panel rail
+ *        (P5) was off. Harmless when the controller kept its power.
+ * @return false when the controller did not answer
+ */
+bool metalio_touch_reapply_config(void);
+
+/**
  * @brief 触控芯片是否已探测成功
  */
 bool metalio_touch_ok(void);

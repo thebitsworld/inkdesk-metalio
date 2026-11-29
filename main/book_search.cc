@@ -2,6 +2,7 @@
 
 #include "Utf8.h"
 #include "highlights.h"
+#include "text_page.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -35,6 +36,21 @@ void BuildTables() {
     for (uint32_t cp = 0xC0; cp < 0x250; ++cp) g_latin[cp - 0xC0] = BaseOf(cp);
     for (uint32_t cp = 0x1EA0; cp < 0x1F00; ++cp) g_viet[cp - 0x1EA0] = BaseOf(cp);
     g_ready = true;
+}
+
+// Where the window after one covering `part` (book offset `was`) may start
+// instead of `cand`: not inside a picture line, whose "WxH@offset" numbers
+// would be read as text there (FoldForSearch skips a picture line only from
+// its mark). Back to the line's start, or past it when that is no progress.
+size_t AvoidPictureLine(const std::string& part, size_t was, size_t cand) {
+    const size_t rel = cand - was;
+    if (rel == 0 || rel > part.size()) return cand;
+    const size_t nl = part.rfind('\n', rel - 1);
+    const size_t line = nl == std::string::npos ? 0 : nl + 1;
+    if (line == rel || part.compare(line, sizeof(kImageMark) - 1, kImageMark) != 0) return cand;
+    if (line > 0) return was + line;
+    const size_t end = part.find('\n', rel);
+    return end == std::string::npos ? was + part.size() : was + end + 1;
 }
 
 } // namespace
@@ -140,6 +156,7 @@ std::vector<TocEntry> SearchBook(const TxtBook& book, const std::string& query, 
         if (next >= total) break;
         const size_t was = pos;
         pos = next > overlap ? next - overlap : next;
+        pos = AvoidPictureLine(part, was, pos);
         if (pos <= was) pos = next; // a short window: no overlap, but always forward
     }
     ESP_LOGI(TAG, "\"%s\": %u place(s) in %lld ms", query.c_str(), static_cast<unsigned>(rows.size()),

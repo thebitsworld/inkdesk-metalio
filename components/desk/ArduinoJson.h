@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -80,14 +81,23 @@ private:
 using JsonObjectConst = JsonVariantConst;
 using JsonArrayConst = JsonVariantConst;
 
+namespace json_lite {
+// A number out of the integer's range (1e99 from a server) is clamped: the
+// plain conversion is undefined behaviour.
+template <typename T>
+T ToInteger(double v) {
+    if (v != v) return 0; // NaN
+    if (v <= static_cast<double>(std::numeric_limits<T>::min())) return std::numeric_limits<T>::min();
+    if (v >= static_cast<double>(std::numeric_limits<T>::max())) return std::numeric_limits<T>::max();
+    return static_cast<T>(v);
+}
+} // namespace json_lite
+
 template <> inline double JsonVariantConst::as<double>() const { return Number(); }
 template <> inline float JsonVariantConst::as<float>() const { return static_cast<float>(Number()); }
-template <> inline int JsonVariantConst::as<int>() const { return static_cast<int>(Number()); }
-template <> inline long JsonVariantConst::as<long>() const { return static_cast<long>(Number()); }
-template <> inline uint32_t JsonVariantConst::as<uint32_t>() const {
-    const double v = Number();
-    return v <= 0 ? 0 : static_cast<uint32_t>(v);
-}
+template <> inline int JsonVariantConst::as<int>() const { return json_lite::ToInteger<int>(Number()); }
+template <> inline long JsonVariantConst::as<long>() const { return json_lite::ToInteger<long>(Number()); }
+template <> inline uint32_t JsonVariantConst::as<uint32_t>() const { return json_lite::ToInteger<uint32_t>(Number()); }
 template <> inline bool JsonVariantConst::as<bool>() const {
     return n_ && (n_->type == json_lite::Node::Type::kBool ? n_->boolean : Number() != 0);
 }

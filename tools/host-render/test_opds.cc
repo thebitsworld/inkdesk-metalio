@@ -143,6 +143,36 @@ int main() {
     ExpectEq(ResolveUrl("https://h.org/opds/feed?x=1", "https://cdn.net/1.epub"), "https://cdn.net/1.epub", "redirect absolute");
     ExpectEq(ResolveUrl("https://h.org/opds/feed", "dl/1.epub"), "https://h.org/opds/dl/1.epub", "redirect relative");
     ExpectEq(UrlOrigin("https://h.org:8443/a"), "https://h.org:8443", "origin with port");
+    // A base with a query and no path: the host ends at the "?".
+    ExpectEq(UrlOrigin("http://pc:8080?lib=1"), "http://pc:8080", "origin before a query");
+    ExpectEq(ResolveUrl("http://pc:8080?lib=1", "/opds/new"), "http://pc:8080/opds/new", "host-relative from a query base");
+    ExpectEq(ResolveUrl("http://pc:8080?lib=1", "feed.xml"), "http://pc:8080/feed.xml", "relative from a query base");
+
+    // The book server's Host check (DNS rebinding).
+    const std::string own = "inkdesk-ab12";
+    Expect(HostAllowed("192.168.1.23", own), "host: DHCP address");
+    Expect(HostAllowed("192.168.4.1", own), "host: hotspot address");
+    Expect(HostAllowed("192.168.4.1:80", own), "host: address with port");
+    Expect(HostAllowed("[fe80::1]:80", own), "host: IPv6 literal");
+    Expect(HostAllowed("LocalHost:8080", own), "host: localhost");
+    Expect(HostAllowed("inkdesk-ab12", own), "host: own name");
+    Expect(HostAllowed("INKDESK-AB12.lan", own), "host: own name under .lan");
+    Expect(HostAllowed("inkdesk-ab12.local.:80", own), "host: own name .local. with port");
+    Expect(HostAllowed("inkdesk-ab12.home.arpa", own), "host: own name under .home.arpa");
+    Expect(!HostAllowed("", own), "host: empty");
+    Expect(!HostAllowed("evil.com", own), "host: other name");
+    Expect(!HostAllowed("evil.com:80", own), "host: other name with port");
+    Expect(!HostAllowed("inkdesk-ab12.evil.com", own), "host: own name under a public domain");
+    Expect(!HostAllowed("inkdesk-ab123", own), "host: longer name");
+    Expect(!HostAllowed("192.168.1.23.evil.com", own), "host: address-like name");
+    Expect(!HostAllowed("192.168.1.256", own), "host: octet over 255");
+    Expect(!HostAllowed("1.2.3", own), "host: three parts");
+    Expect(!HostAllowed("192.168.4.1:8x", own), "host: bad port");
+    Expect(!HostAllowed("192.168.4.1:", own), "host: empty port");
+    Expect(!HostAllowed("[fe80::1]evil", own), "host: junk after IPv6");
+    Expect(!HostAllowed("[evil.com]", own), "host: name in brackets");
+    Expect(!HostAllowed("localhost.evil.com", own), "host: localhost under a domain");
+    Expect(!HostAllowed("anything", ""), "host: no own name");
 
     fprintf(stderr, failures ? "OPDS: %d failure(s)\n" : "OPDS OK\n", failures);
     return failures ? 1 : 0;

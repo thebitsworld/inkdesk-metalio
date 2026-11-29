@@ -39,6 +39,11 @@ float Bq27220Gauge::VoltageToPercent(uint16_t mv, bool charging) {
 }
 
 bool Bq27220Gauge::Begin(const power_i2c_t* bus, uint8_t addr) {
+    std::lock_guard<std::mutex> lock(soc_mutex_);
+    return BeginLocked(bus, addr);
+}
+
+bool Bq27220Gauge::BeginLocked(const power_i2c_t* bus, uint8_t addr) {
     if (bus == NULL) {
         ESP_LOGW(TAG, "Begin() called with null bus");
         return false;
@@ -80,20 +85,30 @@ bool Bq27220Gauge::Begin(const power_i2c_t* bus, uint8_t addr) {
 }
 
 bool Bq27220Gauge::ReadVoltageMv(uint16_t& mv) {
+    std::lock_guard<std::mutex> lock(soc_mutex_);
+    return ReadVoltageMvLocked(mv);
+}
+
+bool Bq27220Gauge::ReadCurrentMa(int16_t& current_ma) {
+    std::lock_guard<std::mutex> lock(soc_mutex_);
+    return ReadCurrentMaLocked(current_ma);
+}
+
+bool Bq27220Gauge::ReadVoltageMvLocked(uint16_t& mv) {
     if (!bus_valid_) {
         return false;
     }
-    if (!ready_ && !Begin(&bus_, addr_)) {
+    if (!ready_ && !BeginLocked(&bus_, addr_)) {
         return false;
     }
     return ReadU16(kRegVoltage, &mv);
 }
 
-bool Bq27220Gauge::ReadCurrentMa(int16_t& current_ma) {
+bool Bq27220Gauge::ReadCurrentMaLocked(int16_t& current_ma) {
     if (!bus_valid_) {
         return false;
     }
-    if (!ready_ && !Begin(&bus_, addr_)) {
+    if (!ready_ && !BeginLocked(&bus_, addr_)) {
         return false;
     }
     uint16_t raw = 0;
@@ -150,7 +165,7 @@ bool Bq27220Gauge::GetBatteryLevel(int& level, bool& charging, bool& discharging
             battery_snapshot_.store(0, std::memory_order_release);
             return false;
         }
-        if (!bus_valid_ || !Begin(&bus_, addr_)) {
+        if (!bus_valid_ || !BeginLocked(&bus_, addr_)) {
             battery_snapshot_.store(0, std::memory_order_release);
             return false;
         }
@@ -163,7 +178,7 @@ bool Bq27220Gauge::GetBatteryLevel(int& level, bool& charging, bool& discharging
         return false;
     }
     int16_t current_ma = 0;
-    if (!ReadCurrentMa(current_ma)) {
+    if (!ReadCurrentMaLocked(current_ma)) {
         full_above_since_us_ = 0;
         battery_snapshot_.store(0, std::memory_order_release);
         return false;

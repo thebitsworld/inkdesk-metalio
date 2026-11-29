@@ -13,6 +13,8 @@ constexpr uint8_t kRegSeconds = 0x02; // bit7 = VL
 constexpr uint8_t kBitVl = 0x80;
 constexpr uint8_t kBitAf = 0x08; // Control_status_2 alarm flag
 constexpr uint8_t kBitTf = 0x04; // Control_status_2 timer flag
+constexpr uint8_t kBitAie = 0x02; // Control_status_2 alarm interrupt enable
+constexpr uint8_t kBitTie = 0x01; // Control_status_2 timer interrupt enable
 constexpr int     kI2cTimeoutMs = 100;
 constexpr int     kProbeTimeoutMs = 100;
 } // namespace
@@ -53,6 +55,14 @@ bool Pcf8563::Begin(const power_i2c_t* bus, uint8_t addr) {
     uint8_t ctrl1 = 0x00;
     if (!WriteRegs(kRegCtrl1, &ctrl1, 1)) {
         ESP_LOGW(TAG, "clear CTRL1 failed");
+    }
+    // inkdesk: no RTC alarm or timer interrupt is used. One left enabled (the
+    // RTC keeps its registers on the backup supply, e.g. from other firmware)
+    // would toggle INT on TCA P16, which stays an input in standby.
+    uint8_t ctrl2 = 0;
+    if (ReadRegs(kRegCtrl2, &ctrl2, 1) && (ctrl2 & (kBitAie | kBitTie)) != 0) {
+        ctrl2 = static_cast<uint8_t>(ctrl2 & static_cast<uint8_t>(~(kBitAie | kBitTie | kBitAf | kBitTf)));
+        if (!WriteRegs(kRegCtrl2, &ctrl2, 1)) ESP_LOGW(TAG, "disable RTC INT failed");
     }
 
     struct tm now_tm = {};

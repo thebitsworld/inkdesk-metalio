@@ -17,6 +17,8 @@ using namespace pokemon;
 namespace {
 
 constexpr size_t kNicknameBytes = 32; // what a save keeps
+// The limit is in bytes (UTF-8), not letters: a Vietnamese letter with a mark takes 2-3 of them.
+constexpr const char* kNicknameTooLong = "Biệt danh dài quá (tối đa 32 chữ không dấu; mỗi chữ có dấu tính như 2–3 chữ).";
 constexpr const char* kSaveFile = "/pokemon-save.bin"; // the save as one file, at the card's root where a PC sees it
 
 PokemonService& Game() { return devicePokemonService(); }
@@ -194,7 +196,13 @@ std::string PokemonApp::ExploreNote(bool sd_ok) {
 
 // ---- Entering and redrawing ---------------------------------------------------------------
 
+void PokemonApp::Close() {
+    battle_.reset(); // its encounter or trainer stays queued; HP/PP were saved after every action
+    closed_ = true;
+}
+
 void PokemonApp::Open() {
+    closed_ = false;
     battle_.reset(); // a battle left mid-way (the quick panel, USB) is over: it is not on screen any more
     prefs_ = LoadPrefs();
     const ServiceStatus st = Game().loadSnapshot(snap_);
@@ -263,6 +271,7 @@ void PokemonApp::ShowPartyMove() {
 }
 
 void PokemonApp::Redraw() {
+    if (closed_) return;
     switch (screen_) {
     case Screen::Choose: ShowChoose(); break;
     case Screen::PartyMove: ShowPartyMove(); break;
@@ -1091,7 +1100,7 @@ void PokemonApp::SummaryButton(int index) {
                               if (save) {
                                   if (text.size() > kNicknameBytes) {
                                       ShowSummary();
-                                      view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự).");
+                                      view_.ShowError(kNicknameTooLong);
                                       return;
                                   }
                                   const bool ok = Game().renamePokemon(picked_.recordId, text) == ServiceStatus::Ok;
@@ -1115,7 +1124,7 @@ void PokemonApp::CreateStarter(const std::string& nickname) {
     if (name.size() > kNicknameBytes) {
         screen_ = Screen::Nick;
         view_.ShowNickAsk(species_, gender_);
-        view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự). Hãy chọn tên ngắn hơn.");
+        view_.ShowError(std::string(kNicknameTooLong) + " Hãy chọn tên ngắn hơn.");
         return;
     }
     if (!s || Game().createStarter(species_, gender_, name) != ServiceStatus::Ok) {
@@ -1141,6 +1150,7 @@ void PokemonApp::PageBy(int delta) {
 }
 
 void PokemonApp::Back() {
+    if (closed_) return;
     switch (screen_) {
     case Screen::Nick: screen_ = Screen::Gender; view_.ShowGender(species_); break;
     case Screen::Gender: ShowChoose(); break;
@@ -1192,6 +1202,7 @@ void PokemonApp::Back() {
 }
 
 void PokemonApp::Touch(int x, int y, Gesture g) {
+    if (closed_) return;
     const bool pageable = screen_ == Screen::Box || screen_ == Screen::Dex || screen_ == Screen::Bag || screen_ == Screen::Gyms;
     if (pageable && (g == Gesture::kSwipeLeft || g == Gesture::kSwipeRight)) {
         PageBy(g == Gesture::kSwipeLeft ? 1 : -1);
@@ -1557,7 +1568,7 @@ void PokemonApp::Touch(int x, int y, Gesture g) {
                                   if (save && !text.empty()) {
                                       if (text.size() > kNicknameBytes) {
                                           ShowBattleEnd();
-                                          view_.ShowError("Biệt danh dài quá (tối đa 32 ký tự).");
+                                          view_.ShowError(kNicknameTooLong);
                                           return;
                                       }
                                       named = Game().renamePokemon(record, text) == ServiceStatus::Ok;

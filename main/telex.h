@@ -5,7 +5,8 @@
 // z removes the tone). The tone goes on the vowel the classic rules pick
 // (hòa, thủy, người, khuyển) and moves as the word grows. Typing a marking
 // key twice undoes it and keeps the letter ("ass" -> "as"); the rest of that
-// word is then typed as is.
+// word is then typed as is, until a backspace deletes the letter the undo
+// left ("ass" -> "as", backspace -> "a", s -> "á").
 
 #include <cstdint>
 #include <string>
@@ -52,6 +53,7 @@ private:
     std::vector<Letter> word_;
     int tone_ = 0;     // 0 none; 1 s acute, 2 f grave, 3 r hook, 4 x tilde, 5 j dot below
     bool raw_ = false; // an undo happened: the rest of the word is typed as is
+    size_t raw_at_ = 0; // with raw_: index in word_ of the letter the undo added
     std::string keys_; // see WordKeys
     bool plain_ = false;
 };

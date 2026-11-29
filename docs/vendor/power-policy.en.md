@@ -144,6 +144,8 @@ Direction changes have three stages; keys do not simply remain inputs throughout
 
 Current TPS timing: when the three controls are not already all low, P00/P01 are lowered, followed 50 ms later by P02, then a 120 ms wait. If already all low, only the final 120 ms wait is added. Standby switches only **P05** and preserves **P14**.
 
+> **inkdesk divergence:** P16 stays an input during masking (driving the open-drain RTC_INT low only burned its pull-up current; `Pcf8563::Begin` clears the alarm/timer interrupt enables so it cannot toggle). The SC7A20H silence value for CTRL_REG6 is `0x03` (open-drain, active-low, released), not the vendor `0x00`, which per the SC7A20H datasheet is push-pull idle-low on the shared GPIO2 line.
+
 The complete POWER wake path is **P17 input low → TCA INT low → MCU GPIO2 EXT1 ANY_LOW**. RTC P16, touch GPIO5, BOOT GPIO61, and cellular SRDY GPIO3 are not part of this final external key-wake configuration. The historical macro `EPD_TPS_IO_INT` sharing P17's linear index must not be interpreted as a separate TPS interrupt pin.
 
 ## Waking and leaving standby

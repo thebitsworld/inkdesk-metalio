@@ -39,7 +39,7 @@ public:
     bool ReadAndClearAoi1(void);
 
     /**
-     * @brief 关 INT1（推挽拉高松开线与）；不清总线对象
+     * @brief 关 INT1（开漏低有效，松开线与）；不清总线对象
      */
     void Deinit(void);
 
@@ -57,7 +57,7 @@ private:
     bool WriteReg(uint8_t reg, uint8_t value);
     bool ReadRegs(uint8_t reg, uint8_t* data, size_t len);
     bool Configure();
-    void WriteSilenceRegs(void); // AOI/INT1 关，INT1 推挽高
+    void WriteSilenceRegs(void); // AOI/INT1 关，INT1 开漏释放
 
     power_i2c_t bus_{};
     bool        bus_valid_ = false;

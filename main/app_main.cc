@@ -1110,7 +1110,7 @@ public:
     }
 
     void SaveCatalogs() {
-        if (FILE* f = fopen(TmpPathOf(CatalogsPath()).c_str(), "wb")) {
+        if (FILE* f = CreateSafely(CatalogsPath(), "wb")) {
             const std::string text = FormatCatalogs(catalogs_);
             const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
             CommitFile(f, CatalogsPath(), ok);
@@ -1606,7 +1606,9 @@ public:
             break;
         case KeyMap::kSearch: OpenSearch(); break;
         case KeyMap::kSync:
-            if (KoSync::Get().Configured()) SyncBook();
+            // As the menu's button (UpdateSyncButton): an EPUB only. A TXT book has no
+            // xpointer, and an empty place would be sent to the server for it.
+            if (KoSync::Get().Configured() && !book_.Spine().empty()) SyncBook();
             break;
         case KeyMap::kHome: LeaveReader(ui::Tab::kToday); break;
         case KeyMap::kLibrary: LeaveReader(ui::Tab::kLibrary); break;
@@ -1708,6 +1710,43 @@ public:
         case Mode::OpdsBook:
             StopWifi();
             break;
+        case Mode::Pokemon:
+            pokemon_app_.Close();
+            break;
+        case Mode::NoteEdit: {
+            // The keyboard is over another screen: drop what it was typing for,
+            // or the next note's Save would finish this (a stale typing_ /
+            // password / search) and the note would be lost.
+            const Typing what = typing_;
+            const bool password = !wifi_password_for_.empty();
+            typing_ = Typing::None;
+            pk_typing_done_ = nullptr;
+            wifi_password_for_.clear();
+            searching_ = false;
+            if (what == Typing::None && !password) { // a highlight's note or the search box: a book is open
+                LeaveReader(ui::Tab::kToday);
+                return;
+            }
+            switch (what) {
+            case Typing::PokemonText:
+                pokemon_app_.Close();
+                break;
+            case Typing::KoServer:
+            case Typing::KoUser:
+            case Typing::KoPass:
+            case Typing::OpdsUrl:
+            case Typing::OpdsSearch:
+            case Typing::WifiSsid:
+            case Typing::None: // the Wi-Fi password
+                net_after_ = nullptr;
+                net_cancel_ = nullptr;
+                StopWifi();
+                break;
+            default:
+                break;
+            }
+            break;
+        }
         default:
             break;
         }
@@ -1883,6 +1922,16 @@ public:
     }
 
     // Standby after the configured idle time without touch or keys (vendor: 5 minutes).
+    // The power key held: the battery is cut next. The reading time (saved
+    // every 5 minutes) and the game's credited minutes go to the card first,
+    // as before standby, unless the PC has the card.
+    void BeforePowerOff() {
+        if (mode_ == Mode::Usb) return;
+        stats_.Pause();
+        if (sd_ok_) pokemon_reading_.Suspend(static_cast<uint32_t>(esp_timer_get_time() / 1000));
+        was_reading_ = false;
+    }
+
     void MaybeStandby() {
         if (mode_ == Mode::Usb || (mode_ == Mode::Desk && metalio_battery().charging)) {
             NoteActivity(); // never while the card is on the PC, the test screen or Desk on the charger
@@ -2006,8 +2055,16 @@ private:
             DrawBanner("Máy tính vẫn đang dùng thẻ. Hãy tháo ổ đĩa (Eject) rồi chạm Xong lần nữa.");
             return;
         }
+        const bool had_card = sd_ok_;
         sd_ok_ = metalio_sd_mounted();
         if (sd_ok_) pokemon::initPokemonStorage(METALIO_SD_MOUNT); // the PC may have changed the game's saves
+        if (sd_ok_ && !had_card) {
+            // A card put in after boot: taking it back for the drive mounted it, so
+            // ShowLibrary's late mount never runs. What Start reads from the card, read
+            // now (else the stats saved next would replace its history).
+            stats_.Load();
+            reader_.SetLayout(Settings::Get().Layout());
+        }
         library_.Scan(sd_ok_); // the PC may have added or removed books
         SdFonts::Get().Scan(); // fonts or dictionaries too
         dict_.Scan();
@@ -2015,7 +2072,9 @@ private:
         library_.Show();
     }
 
-    bool OpenBook(const std::string& path) {
+    // `auto_sync` false: the caller syncs by hand next (the library's "Đồng bộ
+    // vị trí"), so not twice over the network.
+    bool OpenBook(const std::string& path, bool auto_sync = true) {
         if (path.empty() || !book_.Open(path, [this](const std::string& title) { ShowPreparing(title); })) {
             return false;
         }
@@ -2028,7 +2087,7 @@ private:
         reader_.SetHighlights(&highlights_);
         reader_.Open(&book_);
         reader_.Show(METALIO_REFRESH_CLEAN);
-        if (AutoSyncOn()) SyncBook(false); // the server's place first (asks, or the smart choice)
+        if (auto_sync && AutoSyncOn()) SyncBook(false); // the server's place first (asks, or the smart choice)
         // The cover for the library's grid, once per book.
         struct stat st = {};
         if (!path.empty() && stat(Thumbnail::PathFor(path).c_str(), &st) != 0) {
@@ -2507,7 +2566,7 @@ private:
             ShowLibrary();
             break;
         case LibraryView::HoldAction::kSync:
-            if (OpenBook(path)) SyncBook();
+            if (OpenBook(path, false)) SyncBook(); // one sync, by hand (asks for Wi-Fi if none)
             else ShowLibrary();
             break;
         case LibraryView::HoldAction::kConvertAgain:
@@ -2951,6 +3010,14 @@ private:
             fl.SetWarmth(static_cast<uint8_t>(quick_.Value()));
             break;
         case QuickPanel::Event::kWifi: {
+            if (quick_under_ == Mode::Transfer) {
+                // Over the transfer page: the radio is the server's. Switching it (off, or
+                // from the device's own Wi-Fi to a network) would leave the page with an
+                // address nothing answers at, and the server kept running: the transfer ends.
+                mode_ = quick_under_;
+                StopTransfer();
+                return;
+            }
             WaitDeskFetch();
             Wifi& w = Wifi::Get();
             if (w.Connected()) {
@@ -3199,6 +3266,7 @@ extern "C" void app_main(void) {
         }
         if (MetalioKeys_TakeShutdownPulse()) {
             ESP_LOGW(TAG, "power long press: sending the power-off pulse");
+            app.BeforePowerOff();
             metalio_bsp_power_off_pulse();
         }
 

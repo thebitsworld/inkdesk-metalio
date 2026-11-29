@@ -27,7 +27,8 @@ static void Expect(const char* what, const std::string& got, const std::string& 
 }
 
 static void Write(const std::string& path, const char* text, bool ok) {
-    FILE* f = fopen(TmpPathOf(path).c_str(), "wb");
+    FILE* f = CreateSafely(path);
+    if (f == nullptr) return;
     fputs(text, f);
     CommitFile(f, path, ok);
 }
@@ -51,6 +52,22 @@ int main(int argc, char** argv) {
     remove(path.c_str());
     Expect("recovered from the .tmp", ReadAll(path), "four");
     Expect("the .tmp is gone after recovery", ReadAll(TmpPathOf(path)), "<none>");
+    // The .tmp is the only copy again (a rename that failed) and the next
+    // write comes before any read: it must not truncate the .tmp, and when
+    // that write fails the recovered copy is still there.
+    f = fopen(TmpPathOf(path).c_str(), "wb");
+    fputs("five", f);
+    fclose(f);
+    remove(path.c_str());
+    Write(path, "six", false);
+    Expect("a failed write after a lost rename keeps the .tmp copy", ReadAll(path), "five");
+    f = fopen(TmpPathOf(path).c_str(), "wb");
+    fputs("seven", f);
+    fclose(f);
+    remove(path.c_str());
+    Write(path, "eight", true);
+    Expect("a write after a lost rename replaces the recovered copy", ReadAll(path), "eight");
+    Expect("no .tmp left after that write", ReadAll(TmpPathOf(path)), "<none>");
     remove(path.c_str());
     if (g_failed) return 1;
     printf("safe file checks passed\n");

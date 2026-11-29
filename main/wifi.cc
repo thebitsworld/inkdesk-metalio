@@ -3,6 +3,7 @@
 #include "metalio_rtc.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -38,14 +39,21 @@ void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
     Wifi* self = static_cast<Wifi*>(arg);
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const auto* d = static_cast<wifi_event_sta_disconnected_t*>(data);
-        self->reason_ = d ? d->reason : 0;
         ESP_LOGW(TAG, "disconnected, reason %d rssi %d", d ? d->reason : -1, d ? d->rssi : 0);
         self->connected_ = false;
-        self->failed_ = true;
-        self->ip_.clear();
+        self->SetIp("");
         // Dropped while in use (the router restarted, a moment out of
-        // reach): join again, or the transfer page stays dead.
+        // reach): join again, or the transfer page stays dead. (Every
+        // disconnect of our own clears keep_ first.)
         if (self->keep_) esp_wifi_connect();
+        // Our own esp_wifi_disconnect() (Join leaving the network before
+        // joining the next, Scan, Stop): its event can come in late, after
+        // Join has cleared failed_ for the new attempt. Not a failure of
+        // that attempt: neither a retry nor its reason (a new attempt that
+        // fails says why with another reason).
+        if (d != nullptr && d->reason == WIFI_REASON_ASSOC_LEAVE) return;
+        self->reason_ = d ? d->reason : 0;
+        self->failed_ = true;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const auto* got = static_cast<ip_event_got_ip_t*>(data);
         char ip[16];
@@ -64,9 +72,25 @@ void Wifi::OnEvent(void* arg, const char* base, int32_t id, void* data) {
             backup.ip.u_addr.ip4.addr = ESP_IP4TOADDR(1, 1, 1, 1);
             esp_netif_set_dns_info(g_netif, ESP_NETIF_DNS_FALLBACK, &backup);
         }
-        self->ip_ = ip;
+        self->SetIp(ip);
         self->connected_ = true;
     }
+}
+
+void Wifi::SetIp(const char* ip) {
+    std::lock_guard<std::mutex> lock(ip_mu_);
+    ip_ = ip;
+}
+
+std::string Wifi::Ip() const {
+    std::lock_guard<std::mutex> lock(ip_mu_);
+    return ip_;
+}
+
+std::string Wifi::Hostname() const {
+    std::string name = HotspotSsid();
+    for (char& c : name) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return name;
 }
 
 bool Wifi::Start() {
@@ -78,7 +102,12 @@ bool Wifi::Start() {
         err = esp_event_loop_create_default();
         if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
         // Once only: a second one aborts (a retry after esp_wifi_init failed).
-        if (g_netif == nullptr) g_netif = esp_netif_create_default_wifi_sta();
+        if (g_netif == nullptr) {
+            g_netif = esp_netif_create_default_wifi_sta();
+            // A name of our own for the router (DHCP), before any lease: the
+            // book server accepts it as a Host (net_util HostAllowed).
+            if (g_netif != nullptr) esp_netif_set_hostname(g_netif, Hostname().c_str());
+        }
         if (g_ap_netif == nullptr) g_ap_netif = esp_netif_create_default_wifi_ap();
         wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
         if (esp_wifi_init(&cfg) != ESP_OK) return false;
@@ -102,7 +131,7 @@ void Wifi::Stop() {
     started_ = false;
     hotspot_ = false;
     connected_ = false;
-    ip_.clear();
+    SetIp("");
     ESP_LOGI(TAG, "off");
 }
 
@@ -187,7 +216,7 @@ bool Wifi::Join(const std::string& ssid, const std::string& pass) {
             esp_wifi_connect();
         }
     }
-    ESP_LOGI(TAG, "\"%s\": %s %s (reason %d)", ssid.c_str(), connected_ ? "joined" : "failed", ip_.c_str(), reason_);
+    ESP_LOGI(TAG, "\"%s\": %s %s (reason %d)", ssid.c_str(), connected_ ? "joined" : "failed", Ip().c_str(), reason_);
     if (!connected_) {
         esp_wifi_disconnect(); // the driver may still be trying: stopped (a scan is refused meanwhile)
         switch (reason_) {
@@ -374,7 +403,7 @@ bool Wifi::StartHotspot() {
     esp_wifi_disconnect();
     esp_wifi_stop();
     connected_ = false;
-    ip_.clear();
+    SetIp("");
     joined_.clear();
     const std::string ssid = HotspotSsid(), pass = HotspotPassword();
     wifi_config_t cfg = {};

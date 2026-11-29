@@ -398,6 +398,24 @@ void metalio_touch_set_feed_paused(bool paused) {
     }
 }
 
+bool metalio_touch_reapply_config(void) {
+    if (!s_ok) {
+        return false;
+    }
+    // inkdesk: standby cuts P5 (camera/display power). If the FT6336U is fed
+    // from it, it boots back in its default interrupt mode and the INT_MODE
+    // written by metalio_touch_init is lost; rewriting the same value is a
+    // no-op when it kept power. A controller still booting NACKs: retry.
+    for (int i = 0; i < 6; ++i) {
+        if (ft_write(FT_REG_INT_MODE, 0x00) == ESP_OK) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    ESP_LOGW(TAG, "INT_MODE rewrite after rail restore failed");
+    return false;
+}
+
 bool metalio_touch_has_pending_edges(void) {
     if (!s_ok) {
         return false;

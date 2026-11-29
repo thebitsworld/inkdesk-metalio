@@ -99,16 +99,41 @@ bool Remove(const std::string& abs) {
     struct stat st = {};
     if (stat(abs.c_str(), &st) != 0) return false;
     if (S_ISDIR(st.st_mode)) {
-        if (DIR* d = opendir(abs.c_str())) {
-            std::vector<std::string> names;
-            while (dirent* e = readdir(d)) {
-                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) names.push_back(e->d_name);
+        // Emptied depth first with the folders to visit kept on the heap, not
+        // by recursion: the web server's task has 8 KB of stack, and a deep
+        // tree (one frame a level) could overflow it.
+        struct Folder {
+            std::string path;
+            bool emptied; // its files removed and its folders queued: rmdir when back on top
+        };
+        std::vector<Folder> todo;
+        todo.push_back({abs, false});
+        unsigned failed = 0;
+        while (!todo.empty()) {
+            if (todo.back().emptied) {
+                if (rmdir(todo.back().path.c_str()) != 0) ++failed;
+                todo.pop_back();
+                continue;
             }
-            closedir(d);
-            for (const std::string& n : names) Remove(abs + "/" + n);
+            todo.back().emptied = true;
+            const std::string dir = todo.back().path; // a copy: push_back below may move the entry
+            std::vector<std::string> names; // read first, removed after: no change to a folder being read
+            if (DIR* d = opendir(dir.c_str())) {
+                while (dirent* e = readdir(d)) {
+                    if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) names.push_back(e->d_name);
+                }
+                closedir(d);
+            }
+            for (const std::string& n : names) {
+                std::string child = dir + "/" + n;
+                struct stat cs = {};
+                if (stat(child.c_str(), &cs) == 0 && S_ISDIR(cs.st_mode)) todo.push_back({std::move(child), false});
+                else if (remove(child.c_str()) != 0) ++failed;
+            }
         }
-        const bool ok = rmdir(abs.c_str()) == 0;
-        ESP_LOGI(TAG, "removed folder %s: %s", abs.c_str(), ok ? "ok" : "failed");
+        struct stat gone = {};
+        const bool ok = stat(abs.c_str(), &gone) != 0;
+        ESP_LOGI(TAG, "removed folder %s: %s (%u failed)", abs.c_str(), ok ? "ok" : "failed", failed);
         return ok;
     }
     const bool ok = remove(abs.c_str()) == 0;

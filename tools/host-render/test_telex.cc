@@ -121,6 +121,23 @@ int main() {
     CheckKeys("Vieejt<", "Vieej");
     CheckKeys("dduwowngf<", "dduwownf");
     CheckKeys("ab ", "");
+    // Backspace after an undo: deletes the last letter shown; once the letter
+    // the undo left is gone, Telex works again.
+    Check("ass<", "a");
+    Check("ass<s", "á");
+    Check("ass<<", "");
+    Check("aaa<a", "â");
+    Check("ddd<d", "đ");
+    Check("aww<w", "ă");
+    Check("uoww<w", "ươ");
+    Check("tieess<s", "tiế");
+    Check("asso<", "as");
+    Check("asso<s", "ass"); // the undo's letter is still there: as typed
+    Check("Ass<S", "Á");
+    CheckKeys("asso<", "ass");
+    CheckKeys("aasao<", "asaa");
+    CheckKeys("ddda<", "ddd");
+    CheckKeys("ass<", "a");
     {
         TelexComposer t;
         t.Reset("");

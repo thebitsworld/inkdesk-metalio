@@ -579,10 +579,17 @@ void defaultMovesetForLevel(uint16_t speciesId, uint8_t level, std::array<uint8_
 // `wildEncounter` is true for a fight against a wild Pokemon, where the player's
 // Teleport or Roar/Whirlwind ends the encounter on the spot: an opponent that would
 // have acted after it does not get that action (it could otherwise defeat the player
-// after they had already left). In a gym/Elite Four/Champion fight those moves fail or
-// only swap the trainer's Pokemon, so the turn continues as usual.
+// after they had already left), nor does the end-of-turn status/Leech Seed tick. The
+// wild Pokemon's own Teleport or Roar/Whirlwind ends it the same way (Gen 1: a wild
+// Pokemon's Roar sends the player out of the battle, it never forces a switch): the
+// player's move is not resolved after it. In a gym/Elite Four/Champion fight Teleport
+// fails and Roar/Whirlwind only swaps the target out - `playerCanBeForcedOut` /
+// `opponentCanBeForcedOut` say whether that side has a healthy Pokemon to swap to. A
+// Pokemon blown away that way before it acted loses its action (it is no longer on the
+// field); the end-of-turn tick still runs as usual.
 BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, uint8_t playerMoveSlot,
-                            const RandomSource& random, bool wildEncounter = false);
+                            const RandomSource& random, bool wildEncounter = false,
+                            bool playerCanBeForcedOut = false, bool opponentCanBeForcedOut = false);
 
 // Resolves a turn where the player spent their whole turn on something other
 // than a move - switching Pokemon, or using an item mid-battle. Matches

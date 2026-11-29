@@ -267,6 +267,12 @@ ImageKind ProbeImage(const uint8_t* data, size_t size, int* w, int* h) {
 }
 
 bool DecodeGray(const uint8_t* data, size_t size, int max_w, int max_h, GrayImage* out, const char** error) {
+    // inkdesk: a zero target gives the scaler an empty count table that every
+    // source column would then be counted into (heap overrun).
+    if (max_w <= 0 || max_h <= 0) {
+        *error = "invalid target size";
+        return false;
+    }
     int w, h;
     switch (ProbeImage(data, size, &w, &h)) {
     case ImageKind::Jpeg:

@@ -20,3 +20,13 @@ std::string UrlEncode(const std::string& s);
 std::string Base64(const std::string& s);
 /** The scheme and host part of a URL ("https://host:port"), or empty. */
 std::string UrlOrigin(const std::string& url);
+
+/**
+ * Whether a request's Host header names this device, for the book server
+ * (DNS rebinding: a web page whose own name later resolves to the device's
+ * address would otherwise read and change the card from the phone's
+ * browser). Allowed: an IP literal (IPv4, or IPv6 in brackets), "localhost",
+ * or `own_hostname` alone or under a local suffix (.local, .lan, .home,
+ * .home.arpa, .localdomain); each with an optional ":port". Case ignored.
+ */
+bool HostAllowed(const std::string& host, const std::string& own_hostname);

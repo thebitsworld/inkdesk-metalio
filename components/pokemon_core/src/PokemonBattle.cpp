@@ -528,6 +528,25 @@ bool typeIsImmuneToAilment(const EffectiveTypes& types, const Ailment ailment) {
   return false;
 }
 
+// Whether the TYPE CHART keeps `move`'s ailment off a target with `types`
+// (`effectivenessPercent` = the move's type vs. those types), on top of
+// typeIsImmuneToAilment(). Gen 1 only consults the chart for a damaging
+// move: a status move skips the damage routine altogether, so Glare, Sing,
+// Lovely Kiss and Supersonic do reach a Ghost-type and Confuse Ray a
+// Normal- or Psychic-type - the single exception is ParalyzeEffect's own
+// Electric-vs-Ground check, which makes Thunder Wave fail on a Ground-type.
+// A damaging move that does not affect the target carries no ailment either,
+// and FreezeBurnParalyzeEffect never paralyzes a target sharing the move's
+// type (Body Slam vs. a Normal-type, Thunderbolt vs. an Electric-type).
+bool typeChartBlocksAilment(const MoveData& move, const EffectiveTypes& types, const uint16_t effectivenessPercent) {
+  if (move.category == MoveCategory::Status) {
+    return move.ailment == Ailment::Paralysis && move.type == PokemonType::Electric && effectivenessPercent == 0;
+  }
+  if (effectivenessPercent == 0) return true;
+  return move.ailment == Ailment::Paralysis && move.type != PokemonType::None &&
+         (types.primary == move.type || types.secondary == move.type);
+}
+
 // Applies damage to whichever of `defender`'s two HP pools is currently
 // active - a Substitute (if one is up) absorbs it instead of the real
 // Pokemon, and a hit that would deal more than the Substitute's remaining
@@ -878,7 +897,20 @@ BattleActionResult resolveAction(BattleCombatant& attacker, BattleCombatant& def
     return result;
   }
 
-  if (statusPreventsAction(attacker, random, result.event)) return result;
+  if (statusPreventsAction(attacker, random, result.event)) {
+    // Gen 1 (pokered's MonHurtItselfOrFullyParalysed): a trapper that loses
+    // its turn - fully paralyzed, or hurting itself in confusion - lets go
+    // of its Wrap/Bind/Fire Spin/Clamp. Without this the two counters
+    // drifted apart: the target's trappedTurnsRemaining still ticked down
+    // at the end of the turn while the trapper's own lock did not, so the
+    // trapper went on auto-repeating the move against a target already free.
+    if (isContinuingTrap) {
+      attacker.forcedMoveId = 0;
+      attacker.forcedTurnsRemaining = 0;
+      defender.trappedTurnsRemaining = 0;
+    }
+    return result;
+  }
 
   const MoveData* move = moveData(moveId);
   if (move == nullptr) {
@@ -1192,6 +1224,17 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
         ++hitsLanded;
       }
 
+      // A hit that type effectiveness rounds down to 0 damage (a 2-3 damage
+      // base hit at 0.25x) MISSES in Gen 1 (pokered's AdjustDamageForMoveType
+      // sets wMoveMissed) - it neither "hits for 0" nor gets a 1 HP floor, and
+      // carries no secondary effect. A trap's automatic follow-up turn is
+      // exempt: it never misses, and skipping its countdown would leave the
+      // trapper's lock and the target's trap out of step.
+      if (totalDamage == 0 && effectivenessPercent != 0 && !isContinuingTrap) {
+        result.event = BattleLogEvent::MoveMissed;
+        applyCrashDamageIfMissed(attacker, moveId, result);
+        return;
+      }
       result.event = effectivenessEvent(effectivenessPercent);
       if (totalDamage == 0 && effectivenessPercent != 0) result.event = BattleLogEvent::MoveHit;
       // Immune (0% effectiveness) hits never actually land, so there's nothing
@@ -1591,26 +1634,17 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
   // Thunder Shock's 10% paralysis). Treat 0 as "always" for Status moves.
   const uint8_t effectiveAilmentChance =
       (move->category == MoveCategory::Status && move->ailmentChance == 0) ? 100 : move->ailmentChance;
-  if (move->ailment != Ailment::None && effectivenessPercent == 0) {
-    // A type-immune target is unaffected by the move's ailment too, the same
-    // way it's already unaffected by a damaging move's own damage - a
-    // Ground-type is immune to Thunder Wave's paralysis, not just to a
-    // hypothetical Electric-type damage roll. Only reported here (rather
-    // than always, at the top of the function) because a damaging move that
-    // also carries an ailment already reports MoveNoEffect for the same
-    // reason from its own effectiveness handling above - this only ever
-    // changes the event for a pure Status-category ailment move, which had
-    // no other branch above to report immunity at all.
-    result.event = BattleLogEvent::MoveNoEffect;
-  } else if (move->ailment != Ailment::None && typeIsImmuneToAilment(defenderTypes, move->ailment)) {
-    // Real Gen 1 type-based status immunity (Fire can't be Burned,
-    // Poison can't be Poisoned, Ice can't be Frozen) - see
-    // typeIsImmuneToAilment()'s doc comment. For a pure Status-category
-    // move this is the only place that reports the immunity at all, so it
-    // gets MoveNoEffect the same way the type-effectiveness-based immunity
-    // above does; for a damaging move with a blocked secondary ailment, the
-    // damage itself already produced its own event above, so this stays
-    // silent rather than overwriting it.
+  if (move->ailment != Ailment::None && (typeChartBlocksAilment(*move, defenderTypes, effectivenessPercent) ||
+                                         typeIsImmuneToAilment(defenderTypes, move->ailment))) {
+    // The type chart (a Ground-type vs. Thunder Wave - see
+    // typeChartBlocksAilment() for the Gen 1 rules: Glare/Sing/Supersonic
+    // DO reach a Ghost-type) or a real Gen 1 status immunity (Fire can't be
+    // Burned, Poison can't be Poisoned, Ice can't be Frozen - see
+    // typeIsImmuneToAilment()) keeps the ailment off. For a pure
+    // Status-category move this is the only place that reports it, so it
+    // gets MoveNoEffect; for a damaging move the damage already produced its
+    // own event above (MoveNoEffect itself when the target is immune), so
+    // this stays silent rather than overwriting it.
     if (move->category == MoveCategory::Status) result.event = BattleLogEvent::MoveNoEffect;
   } else if (defender.status == Ailment::None && defender.currentHp > 0 && !defenderHadSubstituteAtStart &&
              move->ailment != Ailment::None && rollPercentChance(random, effectiveAilmentChance)) {
@@ -1720,7 +1754,7 @@ uint16_t statusMoveValue(const BattleCombatant& self, const BattleCombatant& tar
     if (species != nullptr) {
       const EffectiveTypes types = effectiveTypesFor(target, *species);
       if (typeIsImmuneToAilment(types, move.ailment) ||
-          typeEffectivenessPercent(move.type, types.primary, types.secondary) == 0) {
+          typeChartBlocksAilment(move, types, typeEffectivenessPercent(move.type, types.primary, types.secondary))) {
         return 0;
       }
     }
@@ -2148,7 +2182,8 @@ void noteHpAfter(BattleActionResult& action, const BattleCombatant& player, cons
 }  // namespace
 
 BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, const uint8_t playerMoveSlot,
-                            const RandomSource& random, const bool wildEncounter) {
+                            const RandomSource& random, const bool wildEncounter, const bool playerCanBeForcedOut,
+                            const bool opponentCanBeForcedOut) {
   BattleTurnResult result{};
   if (player.currentHp == 0 || opponent.currentHp == 0) {
     result.outcome = player.currentHp == 0 ? BattleOutcome::OpponentWon : BattleOutcome::PlayerWon;
@@ -2225,25 +2260,36 @@ BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, 
                           result.player.event == BattleLogEvent::ForcedSwitch)) {
       return result;  // the encounter is over - see stepBattle()'s declaration
     }
-    result.opponent = resolveAction(opponent, player, opponentMoveSlot, random);
-    noteHpAfter(result.opponent, player, opponent);
-    // Same simultaneous-KO check as the first action above, but for the
-    // opponent's own second action this turn (its own Explosion/Self-
-    // Destruct/recoil can faint it at the same time its hit faints the
-    // player) - round 10 audit bug 3's real root cause: this spot only ever
-    // checked the player's HP, so a simultaneous KO here returned having
-    // faintCombatant()'d the player but left the opponent sitting at 0 HP
-    // with its status/toxic counter/trap never cleared.
-    if (player.currentHp == 0 && opponent.currentHp == 0) {
-      faintCombatant(player, opponent, result.player.event);
-      faintCombatant(opponent, player, result.opponent.event);
-      result.outcome = BattleOutcome::OpponentWon;
-      return result;
-    }
-    if (player.currentHp == 0) {
-      faintCombatant(player, opponent, result.player.event);
-      result.outcome = BattleOutcome::OpponentWon;
-      return result;
+    // Blown back to its trainer by the player's Roar/Whirlwind before it
+    // acted: it is no longer on the field to make its move this turn.
+    const bool opponentBlownAway = opponentCanBeForcedOut && result.player.event == BattleLogEvent::ForcedSwitch;
+    if (!opponentBlownAway) {
+      result.opponent = resolveAction(opponent, player, opponentMoveSlot, random);
+      noteHpAfter(result.opponent, player, opponent);
+      // Same simultaneous-KO check as the first action above, but for the
+      // opponent's own second action this turn (its own Explosion/Self-
+      // Destruct/recoil can faint it at the same time its hit faints the
+      // player) - round 10 audit bug 3's real root cause: this spot only ever
+      // checked the player's HP, so a simultaneous KO here returned having
+      // faintCombatant()'d the player but left the opponent sitting at 0 HP
+      // with its status/toxic counter/trap never cleared.
+      if (player.currentHp == 0 && opponent.currentHp == 0) {
+        faintCombatant(player, opponent, result.player.event);
+        faintCombatant(opponent, player, result.opponent.event);
+        result.outcome = BattleOutcome::OpponentWon;
+        return result;
+      }
+      if (player.currentHp == 0) {
+        faintCombatant(player, opponent, result.player.event);
+        result.outcome = BattleOutcome::OpponentWon;
+        return result;
+      }
+      // The wild Pokemon teleported away, or blew the player out of the
+      // battle, moving second: over on the spot too.
+      if (wildEncounter && (result.opponent.event == BattleLogEvent::Teleported ||
+                            result.opponent.event == BattleLogEvent::ForcedSwitch)) {
+        return result;
+      }
     }
   } else {
     result.opponent = resolveAction(opponent, player, opponentMoveSlot, random);
@@ -2264,21 +2310,44 @@ BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, 
       result.outcome = BattleOutcome::PlayerWon;
       return result;
     }
-    result.player = resolveAction(player, opponent, playerMoveSlot, random);
-    noteHpAfter(result.player, player, opponent);
-    // Mirrors the playerFirst branch's own second-action check just above:
-    // the player's own second action this turn can also recoil/Explode
-    // itself down to 0 at the same moment it faints the opponent.
-    if (opponent.currentHp == 0 && player.currentHp == 0) {
-      faintCombatant(opponent, player, result.opponent.event);
-      faintCombatant(player, opponent, result.player.event);
-      result.outcome = BattleOutcome::PlayerWon;
+    // A wild Pokemon's own Teleport (Abra knows nothing else) ends the
+    // encounter on the spot, the mirror of the player's escape in the
+    // playerFirst branch: the player's move must not still land on (and
+    // possibly KO, for a win and its XP) a Pokemon that has already left.
+    // Its Roar/Whirlwind does the same from the other side - Gen 1 sends the
+    // player out of a wild battle rather than forcing a switch.
+    if (wildEncounter && (result.opponent.event == BattleLogEvent::Teleported ||
+                          result.opponent.event == BattleLogEvent::ForcedSwitch)) {
       return result;
     }
-    if (opponent.currentHp == 0) {
-      faintCombatant(opponent, player, result.opponent.event);
-      result.outcome = BattleOutcome::PlayerWon;
-      return result;
+    // The player's Pokemon was blown back by a trainer's Roar/Whirlwind
+    // before it acted: it no longer makes its move (the mirror of
+    // opponentBlownAway above).
+    const bool playerBlownAway = playerCanBeForcedOut && result.opponent.event == BattleLogEvent::ForcedSwitch;
+    if (!playerBlownAway) {
+      result.player = resolveAction(player, opponent, playerMoveSlot, random);
+      noteHpAfter(result.player, player, opponent);
+      // Mirrors the playerFirst branch's own second-action check just above:
+      // the player's own second action this turn can also recoil/Explode
+      // itself down to 0 at the same moment it faints the opponent.
+      if (opponent.currentHp == 0 && player.currentHp == 0) {
+        faintCombatant(opponent, player, result.opponent.event);
+        faintCombatant(player, opponent, result.player.event);
+        result.outcome = BattleOutcome::PlayerWon;
+        return result;
+      }
+      if (opponent.currentHp == 0) {
+        faintCombatant(opponent, player, result.opponent.event);
+        result.outcome = BattleOutcome::PlayerWon;
+        return result;
+      }
+      // The player escaped moving second: over on the spot, as when it moves
+      // first - no end-of-turn poison/Leech Seed tick after it has left (one
+      // could faint it and turn the escape into a forced switch).
+      if (wildEncounter && (result.player.event == BattleLogEvent::Teleported ||
+                            result.player.event == BattleLogEvent::ForcedSwitch)) {
+        return result;
+      }
     }
   }
 

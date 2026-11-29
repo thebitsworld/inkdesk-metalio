@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <utime.h>
 
 #include "dictionary.h"
 
@@ -69,6 +70,10 @@ int main() {
     // same size: each needs its own saved samples.
     WriteDict("p_dict", Numbered("pword", 300, 0));
     WriteDict("q_dict", Numbered("qword", 300, 0));
+    // Vietnamese headwords (StarDict order: bytes after ASCII case folding).
+    WriteDict("vi_dict", {"ăn", "đi", "ơi", "ước"});
+    // A dictionary replaced later by a newer edition with an index of the same size.
+    WriteDict("r_dict", Numbered("rword", 300, 0));
     const std::string long63 = "long-entry-063" + std::string(150, 'x');
     const std::string long199 = "long-entry-199" + std::string(150, 'x');
 
@@ -99,6 +104,22 @@ int main() {
         Check(dict, "pword010", "pword010", "meaning of pword010");
         Check(dict, "qword010", "qword010", "meaning of qword010");
         Check(dict, "qword299", "qword299", "meaning of qword299");
+        // A capital letter that is not ASCII (a sentence start).
+        Check(dict, "Đi", "đi", "meaning of đi");
+        Check(dict, "ĐI", "đi", "meaning of đi");
+        Check(dict, "Ăn,", "ăn", "meaning of ăn");
+        Check(dict, "Ơi!", "ơi", "meaning of ơi");
+        Check(dict, "Ước", "ước", "meaning of ước");
+        Check(dict, pass == 0 ? "rword200" : "sword200", pass == 0 ? "rword200" : "sword200", "meaning of");
+        if (pass == 0) { // the newer edition: same index size, other words, another time
+            WriteDict("r_dict", Numbered("sword", 300, 0));
+            const std::string idx = std::string(INKDESK_DICT_DIR) + "/r_dict/r_dict.idx";
+            struct stat st = {};
+            stat(idx.c_str(), &st);
+            // Far from now: both builds of test_dict.sh share the cache folder.
+            struct utimbuf times = {st.st_atime + 100000, st.st_mtime + 100000};
+            utime(idx.c_str(), &times);
+        }
         Dictionary again;
         again.Scan();
         dict = std::move(again);

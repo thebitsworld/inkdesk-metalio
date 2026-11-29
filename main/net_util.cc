@@ -110,7 +110,8 @@ std::string JsonQuote(const std::string& s) {
 std::string UrlOrigin(const std::string& url) {
     const size_t scheme = url.find("://");
     if (scheme == std::string::npos) return {};
-    const size_t path = url.find('/', scheme + 3);
+    // The host ends at the path, the query or the fragment ("http://h?x=1" is "http://h").
+    const size_t path = url.find_first_of("/?#", scheme + 3);
     return path == std::string::npos ? url : url.substr(0, path);
 }
 
@@ -175,4 +176,61 @@ std::string Base64(const std::string& s) {
         out += '=';
     }
     return out;
+}
+
+namespace {
+
+bool IsIpv4(const std::string& s) {
+    int parts = 0;
+    size_t i = 0;
+    while (true) {
+        size_t digits = 0;
+        unsigned v = 0;
+        while (i < s.size() && isdigit(static_cast<unsigned char>(s[i])) && digits < 4) {
+            v = v * 10 + (s[i] - '0');
+            ++i;
+            ++digits;
+        }
+        if (digits == 0 || digits > 3 || v > 255) return false;
+        if (++parts == 4) return i == s.size();
+        if (i >= s.size() || s[i] != '.') return false;
+        ++i;
+    }
+}
+
+} // namespace
+
+bool HostAllowed(const std::string& host, const std::string& own_hostname) {
+    std::string h;
+    for (char c : host) h += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (h.empty()) return false;
+    if (h[0] == '[') { // an IPv6 literal, "[::1]:80"
+        const size_t close = h.find(']');
+        if (close == std::string::npos || close == 1) return false;
+        for (size_t i = 1; i < close; ++i) {
+            if (!isxdigit(static_cast<unsigned char>(h[i])) && h[i] != ':' && h[i] != '.') return false;
+        }
+        h.erase(0, close + 1);
+        if (h.empty()) return true;
+        if (h[0] != ':' || h.size() == 1) return false;
+        return h.find_first_not_of("0123456789", 1) == std::string::npos;
+    }
+    const size_t colon = h.find(':');
+    if (colon != std::string::npos) {
+        const std::string port = h.substr(colon + 1);
+        if (port.empty() || port.find_first_not_of("0123456789") != std::string::npos) return false;
+        h.resize(colon);
+    }
+    if (!h.empty() && h.back() == '.') h.pop_back(); // "name." is the same name
+    if (h.empty()) return false;
+    if (IsIpv4(h) || h == "localhost") return true;
+    std::string own;
+    for (char c : own_hostname) own += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (own.empty() || h.compare(0, own.size(), own) != 0) return false;
+    const std::string rest = h.substr(own.size());
+    // Suffixes no one can register publicly: a name under them cannot be an attacker's.
+    for (const char* local : {"", ".local", ".lan", ".home", ".home.arpa", ".localdomain"}) {
+        if (rest == local) return true;
+    }
+    return false;
 }
