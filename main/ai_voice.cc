@@ -308,7 +308,11 @@ public:
                     break;
                 }
             }
-            // "system" (reboot and the like) and "alert" are ignored: the server never runs the device.
+            if (x.type == "alert") {
+                ESP_LOGW(TAG, "xiaozhi alert: status \"%s\", message \"%s\"",
+                         aijson::Str(aijson::At(&x.root, "status")).c_str(), aijson::Str(aijson::At(&x.root, "message")).c_str());
+            }
+            // "system" (reboot and the like) and "alert" do nothing more: the server never runs the device.
         }
     }
     void ToolResult(const AiVoice::ToolCall& call, const std::string& text, bool error) override {

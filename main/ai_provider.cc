@@ -155,6 +155,17 @@ public:
             XzMessage x;
             if (!XzParse(m.data, &x)) continue;
             if (x.type != "mcp") ESP_LOGI(TAG, "xiaozhi: %s %s", x.type.c_str(), x.state.c_str());
+            if (x.type == "alert") { // the server turned the question down; its words say why
+                const std::string status = aijson::Str(aijson::At(&x.root, "status"));
+                const std::string message = aijson::Str(aijson::At(&x.root, "message"));
+                ESP_LOGW(TAG, "xiaozhi alert: status \"%s\", message \"%s\"", status.c_str(), message.c_str());
+                if (!answered) {
+                    error = "Xiaozhi từ chối câu hỏi bằng chữ";
+                    if (!message.empty() || !status.empty()) error += ": " + (message.empty() ? status : message);
+                    break;
+                }
+                continue;
+            }
             if (x.type == "tts") {
                 if (x.state == "sentence_start" && !x.text.empty()) {
                     on_text(x.text + " ");
