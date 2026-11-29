@@ -103,6 +103,13 @@ void AiConfig::Load() {
     if (nvs_open(kNs, NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_u8(h, "prov", &u) == ESP_OK && u < kVendors) provider_ = u;
         if (nvs_get_u8(h, "cvoice", &u) == ESP_OK && u < kVendors) claude_voice_ = u;
+        if (nvs_get_u8(h, "tprov", &u) == ESP_OK && u <= kVendors) text_provider_ = u;
+        for (int i = 0; i < kVendors; ++i) {
+            if (nvs_get_u8(h, Name('e', static_cast<AiVendor>(i)).c_str(), &u) == ESP_OK &&
+                u < static_cast<int>(AiEffort::kCount)) {
+                efforts_[i] = u;
+            }
+        }
         if (nvs_get_u8(h, "aloud", &u) == ESP_OK) read_aloud_ = u != 0;
         if (nvs_get_u8(h, "xzact", &u) == ESP_OK) activated_ = u != 0;
         nvs_close(h);
@@ -133,12 +140,35 @@ AiVendor AiConfig::Provider() const {
 
 AiVendor AiConfig::TextProvider() const {
     std::lock_guard<std::mutex> lock(mu_);
+    if (text_provider_ < kVendors) return static_cast<AiVendor>(text_provider_);
     const AiVendor v = static_cast<AiVendor>(provider_);
     if (v != AiVendor::kXiaozhi) return v;
     for (const AiVendor k : {AiVendor::kGemini, AiVendor::kChatGpt, AiVendor::kClaude}) {
         if (!keys_[static_cast<int>(k)].empty()) return k;
     }
     return v;
+}
+
+void AiConfig::SetTextProvider(AiVendor v) {
+    std::lock_guard<std::mutex> lock(mu_);
+    text_provider_ = static_cast<int>(v) < kVendors ? static_cast<int>(v) : kVendors;
+    PutU8("tprov", text_provider_);
+    ++version_;
+}
+
+AiEffort AiConfig::Effort(AiVendor v) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    const int i = static_cast<int>(v);
+    return i >= 0 && i < kVendors ? static_cast<AiEffort>(efforts_[i]) : AiEffort::kLow;
+}
+
+void AiConfig::SetEffort(AiVendor v, AiEffort e) {
+    const int i = static_cast<int>(v);
+    if (i < 0 || i >= kVendors || static_cast<int>(e) >= static_cast<int>(AiEffort::kCount)) return;
+    std::lock_guard<std::mutex> lock(mu_);
+    efforts_[i] = static_cast<int>(e);
+    PutU8(Name('e', v).c_str(), efforts_[i]);
+    ++version_;
 }
 
 void AiConfig::SetProvider(AiVendor v) {

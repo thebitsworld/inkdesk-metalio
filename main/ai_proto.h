@@ -32,6 +32,15 @@ const char* AiDefaultModel(AiVendor v);
 std::vector<std::string> AiModelChoices(AiVendor v);
 /** Voice (live) model when none is set: Gemini Live, ChatGPT Realtime. */
 const char* AiDefaultVoiceModel(AiVendor v);
+/** A few voice models to pick from (the first is the default); none for xiaozhi and Claude. */
+std::vector<std::string> AiVoiceModelChoices(AiVendor v);
+
+/** How hard the model thinks before it answers: low is fast and cheap. */
+enum class AiEffort { kLow, kMedium, kHigh, kCount };
+/** "Thấp", "Vừa", "Cao". */
+const char* AiEffortName(AiEffort e);
+/** The text model takes an effort (thinking) setting (Gemini 2.5 / 3.x, GPT-5, Claude). */
+bool AiTakesEffort(AiVendor v, const std::string& model);
 /** "…ab12" (the last four characters only), "" for no key. */
 std::string AiKeyTail(const std::string& key);
 /** A key as pasted: spaces, quotes and line breaks around it dropped; "" if it holds other control characters. */
@@ -68,7 +77,8 @@ struct AiRequest {
 
 /** A streamed text answer: Gemini streamGenerateContent, Chat Completions, Claude Messages. */
 AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::string& model,
-                             const std::string& system, const std::vector<AiMessage>& messages);
+                             const std::string& system, const std::vector<AiMessage>& messages,
+                             AiEffort effort = AiEffort::kLow);
 
 /** Splits a server-sent event stream into (event, data) pairs. */
 class SseParser {

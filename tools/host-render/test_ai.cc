@@ -111,6 +111,15 @@ void TestRequests() {
     const AiRequest o = AiBuildTextRequest(AiVendor::kChatGpt, key, "gpt-4.1-mini", "s", msgs);
     CHECK(!Has(o.body, "reasoning_effort"));
     CHECK(Has(o.body, "\"role\":\"system\""));
+    // Effort: each vendor's own words, low by default.
+    CHECK(Has(AiBuildTextRequest(AiVendor::kChatGpt, key, "gpt-5-mini", "s", msgs).body, "\"reasoning_effort\":\"minimal\""));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kChatGpt, key, "gpt-5", "s", msgs, AiEffort::kHigh).body, "\"reasoning_effort\":\"high\""));
+    CHECK(!Has(AiBuildTextRequest(AiVendor::kChatGpt, key, "gpt-4.1-mini", "s", msgs, AiEffort::kHigh).body, "reasoning_effort"));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kClaude, key, "", "s", msgs, AiEffort::kMedium).body, "\"effort\":\"medium\""));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kGemini, key, "gemini-3.8-flash", "s", msgs, AiEffort::kMedium).body, "\"thinkingLevel\":\"medium\""));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kGemini, key, "gemini-3.1-pro", "s", msgs, AiEffort::kMedium).body, "\"thinkingLevel\":\"high\""));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kGemini, key, "gemini-2.5-flash", "s", msgs, AiEffort::kHigh).body, "\"thinkingBudget\":-1"));
+    CHECK(!AiTakesEffort(AiVendor::kXiaozhi, "") && AiTakesEffort(AiVendor::kClaude, ""));
 }
 
 std::string Collect(AiVendor v, const std::string& stream, bool* done, std::string* error, size_t chunk) {

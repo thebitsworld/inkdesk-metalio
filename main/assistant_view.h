@@ -44,6 +44,8 @@ private:
     bool Live() const;
     bool StartSession();
     void SetTalk(bool down);
+    /** "Đổi AI": vendor, model, effort; the session restarts with them. */
+    void PickAi();
 
     Hooks hooks_;
     AiVoice voice_;
@@ -52,5 +54,5 @@ private:
     std::string note_; // a line of our own over the state (Wi-Fi, memory)
     bool talking_ = false, connected_once_ = false, wifi_ours_ = false;
     int page_from_end_ = 0, pages_ = 1;
-    ui::Rect state_, convo_, button_;
+    ui::Rect state_, convo_, button_, pick_;
 };

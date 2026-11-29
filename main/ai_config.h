@@ -20,9 +20,16 @@ public:
     /** The assistant used by the reader and the Trợ lý screen (default xiaozhi). */
     AiVendor Provider() const;
     void SetProvider(AiVendor v);
-    /** Who answers the reader's typed questions: the provider, except that with
-     *  xiaozhi (built for speech) a vendor with a key answers (Gemini, ChatGPT, Claude). */
+    /** Who answers the reader's typed questions: the one picked for them (Hỏi AI ›
+     *  Đổi AI), else the provider, except that with xiaozhi (built for speech) a
+     *  vendor with a key answers (Gemini, ChatGPT, Claude). */
     AiVendor TextProvider() const;
+    /** Pick who answers typed questions; kCount: follow the provider. */
+    void SetTextProvider(AiVendor v);
+
+    /** How hard the vendor's text model thinks (default low: fast, cheap). */
+    AiEffort Effort(AiVendor v) const;
+    void SetEffort(AiVendor v, AiEffort e);
 
     bool HasKey(AiVendor v) const;
     std::string Key(AiVendor v) const;
@@ -78,7 +85,9 @@ private:
     mutable std::mutex mu_;
     bool loaded_ = false;
     int provider_ = 0;
+    int text_provider_ = static_cast<int>(AiVendor::kCount); // kCount: follow provider_
     int claude_voice_ = 0;
+    int efforts_[static_cast<int>(AiVendor::kCount)] = {};
     bool read_aloud_ = false;
     bool activated_ = false;
     int version_ = 0;

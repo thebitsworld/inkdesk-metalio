@@ -37,13 +37,14 @@ bool PushAll(PcmRing* ring, const int16_t* pcm, size_t n, const std::atomic<bool
 // Gemini, ChatGPT, Claude: straight from the device with the owner's key.
 class DirectProvider : public AiProvider {
 public:
-    DirectProvider(AiVendor v, std::string key, std::string model) : v_(v), key_(std::move(key)), model_(std::move(model)) {}
+    DirectProvider(AiVendor v, std::string key, std::string model, AiEffort effort)
+        : v_(v), key_(std::move(key)), model_(std::move(model)), effort_(effort) {}
     AiVendor Vendor() const override { return v_; }
 
     std::string TextAsk(const std::string& system, const std::vector<AiMessage>& messages, const TextFn& on_text,
                         const std::atomic<bool>* cancel, PcmRing* audio) override {
         (void)audio;
-        const AiRequest req = AiBuildTextRequest(v_, key_, model_, system, messages);
+        const AiRequest req = AiBuildTextRequest(v_, key_, model_, system, messages, effort_);
         SseParser sse;
         std::string stream_error;
         const SseParser::Fn on_event = [&](const std::string& ev, const std::string& data) {
@@ -64,6 +65,7 @@ public:
 private:
     AiVendor v_;
     std::string key_, model_;
+    AiEffort effort_;
 };
 
 // xiaozhi: a short session; the question goes in as if it had been heard.
@@ -212,7 +214,7 @@ std::unique_ptr<AiProvider> AiMakeProvider(AiVendor v, std::string* why) {
         *why = std::string("Chưa có key ") + AiVendorName(v) + ". Vào Cài đặt › Trợ lý AI để nhập hoặc dán key.";
         return nullptr;
     }
-    return std::make_unique<DirectProvider>(v, cfg.Key(v), cfg.Model(v));
+    return std::make_unique<DirectProvider>(v, cfg.Key(v), cfg.Model(v), cfg.Effort(v));
 }
 
 AiVendor AiSpeakerFor(AiVendor v) {

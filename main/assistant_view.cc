@@ -9,6 +9,7 @@
 #include <freertos/task.h>
 
 #include "ai_config.h"
+#include "ai_picker.h"
 #include "ai_ui.h"
 #include "metalio_bsp.h"
 #include "metalio_keys.h"
@@ -181,7 +182,12 @@ void AssistantView::Run(const Hooks& hooks) {
             }
             break;
         case aiui::Touch::Kind::kTap:
-            if (BackButton().Hit(t.x, t.y, 16)) leave = true;
+            if (BackButton().Hit(t.x, t.y, 16)) {
+                leave = true;
+            } else if (pick_.Hit(t.x, t.y, 10) && !talking_) {
+                PickAi();
+                convo_pending = false;
+            }
             break;
         default:
             break;
@@ -230,7 +236,10 @@ void AssistantView::Run(const Hooks& hooks) {
 void AssistantView::DrawAll() {
     metalio_panel_clear();
     StatusBar();
-    const int top = Header("Trợ lý AI", true, AiVendorName(vendor_));
+    const int top = Header("Trợ lý AI", true);
+    // Who answers, as a chip: a tap opens "Đổi AI".
+    const std::string chip = std::string(AiVendorName(vendor_)) + " · Đổi ›";
+    pick_ = Chip(kW - kPad - (Width(UiSize::kSmall, chip) + 28), kStatusH + (kHeaderH - 54) / 2, chip, false);
     state_ = {0, top + 6, kW, 116};
     button_ = {kPad + 70, kH - 250, kW - 2 * (kPad + 70), 150};
     convo_ = {kPad, state_.Bottom() + 8, kW - 2 * kPad, button_.y - 36 - state_.Bottom() - 8};
@@ -329,6 +338,25 @@ void AssistantView::DrawButton() {
     DrawIcon(Icon::kMic, button_.x + 50, button_.CenterY() - 32, 64, ink, paper);
     TextMiddle(UiSize::kLargeBold, talking_ ? "Đang nghe…" : "Giữ để nói",
                {button_.x + 120, button_.y, button_.w - 140, button_.h}, false, ink, paper);
+}
+
+void AssistantView::PickAi() {
+    // A session of the old vendor ends first (the picker holds the loop); Wi-Fi stays on.
+    const bool was_running = voice_.Running();
+    if (was_running) voice_.Stop();
+    const bool changed = aiui::PickAi(aiui::PickFor::kVoice);
+    const AiVendor v = AiConfig::Get().Provider();
+    if (v != vendor_) {
+        view_ = AiVoice::View(); // a new conversation
+        connected_once_ = false;
+    }
+    vendor_ = v;
+    note_.clear();
+    page_from_end_ = 0;
+    DrawAll();
+    metalio_panel_refresh(METALIO_REFRESH_GRAY);
+    ESP_LOGI(TAG, "now %s%s", AiVendorId(vendor_), changed ? " (changed)" : "");
+    if (was_running || changed) StartSession();
 }
 
 bool AssistantView::Live() const {

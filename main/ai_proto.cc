@@ -63,13 +63,18 @@ void PcmFromLe(const std::vector<uint8_t>& bytes, std::vector<int16_t>* out) {
     }
 }
 
-// Gemini's generationConfig for little thinking: 3.x takes a level, 2.5 Flash a budget of 0.
-std::string GeminiThinking(const std::string& model) {
+// Gemini's generationConfig for the effort: 3.x takes a level (Pro only low or
+// high), 2.5 a token budget (Flash may skip thinking, Pro needs 128 at least).
+std::string GeminiThinking(const std::string& model, AiEffort effort = AiEffort::kLow) {
     if (model.find("gemini-3") != std::string::npos) {
-        return ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"low\"}}";
+        const bool flash = model.find("flash") != std::string::npos;
+        const char* level = effort == AiEffort::kLow ? "low" : effort == AiEffort::kMedium && flash ? "medium" : "high";
+        return std::string(",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"") + level + "\"}}";
     }
-    if (model.find("2.5-flash") != std::string::npos) {
-        return ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0}}";
+    if (model.find("2.5") != std::string::npos) {
+        const bool flash = model.find("flash") != std::string::npos;
+        const int budget = effort == AiEffort::kLow ? (flash ? 0 : 128) : effort == AiEffort::kMedium ? 2048 : -1;
+        return ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":" + std::to_string(budget) + "}}";
     }
     return {};
 }
@@ -231,8 +236,35 @@ std::string AiPlainText(const std::string& s) {
 
 // ---- Text requests ------------------------------------------------------------------
 
+std::vector<std::string> AiVoiceModelChoices(AiVendor v) {
+    switch (v) {
+    case AiVendor::kGemini: return {AiDefaultVoiceModel(v), "gemini-live-2.5-flash-preview"};
+    case AiVendor::kChatGpt: return {AiDefaultVoiceModel(v), "gpt-realtime-mini"};
+    default: return {};
+    }
+}
+
+const char* AiEffortName(AiEffort e) {
+    switch (e) {
+    case AiEffort::kLow: return "Thấp";
+    case AiEffort::kMedium: return "Vừa";
+    case AiEffort::kHigh: return "Cao";
+    default: return "";
+    }
+}
+
+bool AiTakesEffort(AiVendor v, const std::string& model) {
+    const std::string m = model.empty() ? AiDefaultModel(v) : model;
+    switch (v) {
+    case AiVendor::kGemini: return m.find("gemini-3") != std::string::npos || m.find("2.5") != std::string::npos;
+    case AiVendor::kChatGpt: return StartsWith(m, "gpt-5") || StartsWith(m, "o3") || StartsWith(m, "o4");
+    case AiVendor::kClaude: return true;
+    default: return false;
+    }
+}
+
 AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::string& model,
-                             const std::string& system, const std::vector<AiMessage>& messages) {
+                             const std::string& system, const std::vector<AiMessage>& messages, AiEffort effort) {
     AiRequest r;
     const std::string m = model.empty() ? AiDefaultModel(v) : model;
     std::string body;
@@ -248,8 +280,7 @@ AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::stri
                     "\",\"parts\":[{\"text\":" + Quote(messages[i].text) + "}]}";
         }
         body += "]";
-        // Flash thinks by default; a reader's question needs little of it.
-        body += GeminiThinking(m);
+        body += GeminiThinking(m, effort);
         body += "}";
         break;
     }
@@ -263,8 +294,12 @@ AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::stri
                     Quote(msg.text) + "}";
         }
         body += "]";
-        // Reasoning models answer sooner with little reasoning; others reject the field.
-        if (StartsWith(m, "gpt-5")) body += ",\"reasoning_effort\":\"minimal\"";
+        // Reasoning models only (others reject the field); low is "minimal", the quickest.
+        if (AiTakesEffort(v, m)) {
+            const bool gpt5 = StartsWith(m, "gpt-5");
+            const char* e = effort == AiEffort::kLow ? (gpt5 ? "minimal" : "low") : effort == AiEffort::kMedium ? "medium" : "high";
+            body += std::string(",\"reasoning_effort\":\"") + e + "\"";
+        }
         body += "}";
         break;
     }
@@ -279,8 +314,9 @@ AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::stri
                     Quote(messages[i].text) + "}";
         }
         body += "]";
-        // Short answers on a reader: low effort (thinking stays adaptive, never disabled).
-        body += ",\"output_config\":{\"effort\":\"low\"}";
+        // Low by default: short answers on a reader (thinking stays adaptive, never disabled).
+        body += std::string(",\"output_config\":{\"effort\":\"") +
+                (effort == AiEffort::kLow ? "low" : effort == AiEffort::kMedium ? "medium" : "high") + "\"}";
         // Opus 5.5 and Sonnet 5.5 may decline on a safety classifier: let the
         // server retry on its fallback model instead of stopping.
         if (StartsWith(m, "claude-opus-5-5") || StartsWith(m, "claude-sonnet-5-5")) {

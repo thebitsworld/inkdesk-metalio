@@ -63,6 +63,7 @@
 #include "lua_task.h"
 #include "recorder_view.h"
 #include "ai_answer_view.h"
+#include "ai_picker.h"
 #include "ai_settings_view.h"
 #include "assistant_view.h"
 #include <esp_random.h>
@@ -1569,7 +1570,7 @@ public:
     }
 
     // ---- "Giải thích / Dịch / Tóm tắt" (the selection bar's "Hỏi AI", the menu's "AI") ----
-    enum class AiAsk { kExplain, kTranslate, kSummarize, kSummarizeChapter };
+    enum class AiAsk { kExplain, kTranslate, kSummarize, kSummarizeChapter, kPick };
 
     void OpenAiSheet(bool selection) {
         ai_on_selection_ = selection;
@@ -1590,6 +1591,9 @@ public:
             add(AiAsk::kSummarize, "Tóm tắt trang này", "");
             if (reader_.CurrentChapter() != nullptr) add(AiAsk::kSummarizeChapter, "Tóm tắt chương đến trang này", "");
         }
+        const std::string pick = aiui::PickSummary(aiui::PickFor::kText);
+        ai_rows_.push_back(AiAsk::kPick);
+        rows.push_back({"Đổi AI ›", pick});
         reader_.Show(METALIO_REFRESH_GRAY, false); // the page under the sheet
         const AiVendor v = AiConfig::Get().TextProvider();
         const std::string by = TypedAiUnavailable() ? "Cần key Gemini, ChatGPT hoặc Claude · Cài đặt › Trợ lý AI"
@@ -1608,6 +1612,13 @@ public:
             return;
         }
         const AiAsk a = ai_rows_[i];
+        if (a == AiAsk::kPick) { // who answers, the model, the effort; then the sheet again
+            aiui::PickAi(aiui::PickFor::kText);
+            g_presses.Clear();
+            NoteActivity();
+            OpenAiSheet(ai_on_selection_);
+            return;
+        }
         std::string text, quote;
         if (ai_on_selection_) {
             text = quote = ai_selection_;
