@@ -97,6 +97,8 @@ void TestRequests() {
     CHECK(Has(g.url, "gemini-2.5-flash:streamGenerateContent?alt=sse"));
     CHECK(Has(g.body, "\"role\":\"model\""));
     CHECK(Has(g.body, "thinkingBudget"));
+    CHECK(Has(AiBuildTextRequest(AiVendor::kGemini, key, AiDefaultModel(AiVendor::kGemini), "s", msgs).body,
+              "\"thinkingLevel\":\"low\""));
     const AiRequest c = AiBuildTextRequest(AiVendor::kClaude, key, "", "s", msgs);
     CHECK(Has(c.body, "\"model\":\"claude-haiku-5-5\""));
     CHECK(Has(c.body, "\"stream\":true"));

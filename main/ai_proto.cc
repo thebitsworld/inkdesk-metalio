@@ -14,7 +14,9 @@ namespace {
 
 constexpr const char* kAnthropicVersion = "2026-10-21";
 constexpr const char* kGeminiBase = "https://generativelanguage.googleapis.com/v1beta/models/";
-constexpr const char* kGeminiSttModel = "gemini-2.5-flash";
+// 2.5 Flash is closed to new keys ("no longer available to new users", seen on
+// the device, 2026-11): the 3.x Flash answers instead.
+constexpr const char* kGeminiSttModel = "gemini-3.8-flash";
 constexpr const char* kGeminiTtsModel = "gemini-2.5-flash-preview-tts";
 constexpr const char* kGeminiTtsVoice = "Kore";
 constexpr const char* kOpenAiSttModel = "gpt-4o-mini-transcribe";
@@ -61,6 +63,17 @@ void PcmFromLe(const std::vector<uint8_t>& bytes, std::vector<int16_t>* out) {
     }
 }
 
+// Gemini's generationConfig for little thinking: 3.x takes a level, 2.5 Flash a budget of 0.
+std::string GeminiThinking(const std::string& model) {
+    if (model.find("gemini-3") != std::string::npos) {
+        return ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"low\"}}";
+    }
+    if (model.find("2.5-flash") != std::string::npos) {
+        return ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0}}";
+    }
+    return {};
+}
+
 } // namespace
 
 // ---- Vendors --------------------------------------------------------------------
@@ -101,7 +114,7 @@ bool AiVendorFromId(const std::string& id, AiVendor* out) {
 
 const char* AiDefaultModel(AiVendor v) {
     switch (v) {
-    case AiVendor::kGemini: return "gemini-2.5-flash";
+    case AiVendor::kGemini: return "gemini-3.8-flash";
     case AiVendor::kChatGpt: return "gpt-5-mini";
     case AiVendor::kClaude: return "claude-haiku-5-5";
     default: return "";
@@ -110,7 +123,7 @@ const char* AiDefaultModel(AiVendor v) {
 
 std::vector<std::string> AiModelChoices(AiVendor v) {
     switch (v) {
-    case AiVendor::kGemini: return {"gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"};
+    case AiVendor::kGemini: return {"gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash"};
     case AiVendor::kChatGpt: return {"gpt-5-mini", "gpt-5-nano", "gpt-5", "gpt-4.1-mini"};
     case AiVendor::kClaude: return {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"};
     default: return {};
@@ -235,8 +248,8 @@ AiRequest AiBuildTextRequest(AiVendor v, const std::string& key, const std::stri
                     "\",\"parts\":[{\"text\":" + Quote(messages[i].text) + "}]}";
         }
         body += "]";
-        // 2.5 Flash thinks by default; a reader's question does not need it.
-        if (m.find("2.5-flash") != std::string::npos) body += ",\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0}}";
+        // Flash thinks by default; a reader's question needs little of it.
+        body += GeminiThinking(m);
         body += "}";
         break;
     }
@@ -534,7 +547,7 @@ AiRequest AiBuildSttRequest(AiVendor v, const std::string& key, const std::strin
                        "không thêm gì; im lặng thì trả về chuỗi rỗng.") +
                  "},{\"inline_data\":{\"mime_type\":\"audio/wav\",\"data\":\"" +
                  aijson::Base64Encode(reinterpret_cast<const uint8_t*>(wav.data()), wav.size()) +
-                 "\"}}]}],\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0}}}";
+                 "\"}}]}]" + GeminiThinking(kGeminiSttModel) + "}";
     } else if (v == AiVendor::kChatGpt) {
         static const char kBoundary[] = "inkdesk-7f3a9c2e51";
         r.url = "https://api.openai.com/v1/audio/transcriptions";
