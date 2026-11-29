@@ -271,6 +271,26 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
                    metalio_panel_framebuffer());
 }
 
+extern "C" uint8_t metalio_panel_get_pixel(int x, int y) {
+    if (!s_status.epd || x < 0 || y < 0 || x >= CanvasW() || y >= CanvasH()) return 15;
+    if (s_rotation == 1) {
+        const int cx = x;
+        x = METALIO_LOGICAL_W - 1 - y;
+        y = cx;
+    } else if (s_rotation == 3) {
+        const int cx = x;
+        x = y;
+        y = METALIO_LOGICAL_H - 1 - cx;
+    } else if (s_rotation == 2) {
+        x = METALIO_LOGICAL_W - 1 - x;
+        y = METALIO_LOGICAL_H - 1 - y;
+    }
+    // Same place as epd_draw_pixel(y, W-1-x): native landscape, two pixels a byte, the odd one high.
+    const int nx = y, ny = METALIO_LOGICAL_W - 1 - x;
+    const uint8_t b = metalio_panel_framebuffer()[ny * (METALIO_LOGICAL_H / 2) + nx / 2];
+    return nx % 2 ? (b >> 4) : (b & 0x0F);
+}
+
 extern "C" void metalio_panel_set_rotation(int quarter_turns) {
     s_rotation = quarter_turns >= 1 && quarter_turns <= 3 ? quarter_turns : 0;
 }

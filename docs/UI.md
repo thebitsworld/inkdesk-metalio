@@ -23,6 +23,21 @@ stats of B and the menus and −/+ steps of C. Our own drawing kit
   files over Wi-Fi (the file manager web page) or USB, online libraries,
   KOReader sync, reading statistics, Desk, Pokémon, Ghi âm; later
   dictionary, translator. The rows share the height above the tab bar.
+- **Ứng dụng** (`apps_app`, in Thêm): the Lua apps on the card
+  (`.inkdesk/apps`, and `.crosspoint/apps` of a card shared with an Xteink),
+  seven a page with icon, name, a line of description and "?" for the
+  guide. A tap opens the app, holding a row its page (open, guide, display:
+  Phóng to / Giữa / Toàn màn). In an app: BOOT and the left touch key are
+  "back", held they leave the app; Vol+/Vol− up/down; the middle and right
+  touch keys left/right, the right one held "confirm". "Chơi hai máy"
+  (`smudge.link_pair`): Tạo phòng shows a 4-digit code, Vào phòng types it.
+  No quick panel while an app runs. A script error shows its message with
+  Mở lại / Đóng. **Cửa hàng** (top right; a big button when no app is on the
+  card): joins Wi-Fi as the other network features do, lists
+  `apps/catalog.json` of the repository on GitHub with Cài / Đã cài /
+  Cập nhật; an app's page installs, updates, opens or removes it (removing
+  asks twice and keeps what the app saved). Wi-Fi goes off when the store is
+  left.
 - **Ghi âm** (`recorder_view`, a test of the mic and speaker): hold the round
   button to record (up to 10 s), let go to hear it back; the time and a
   level meter (−60..0 dBFS) move with DU refreshes meanwhile. Each recording

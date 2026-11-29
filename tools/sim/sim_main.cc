@@ -20,9 +20,12 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "PokemonDevice.h"
+#include "apps_app.h"
+#include "link_radio.h"
 #include "bookmarks.h"
 #include "explore_view.h"
 #include "home_view.h"
@@ -48,6 +51,7 @@ static bool g_fx_shots = false; // script `fxshots`: save the screen at every ef
 static int g_fx_count = 0;
 static void SavePgm(const std::string& path);
 extern std::string g_shots;
+extern std::string g_apps_mirror;
 static void Present(metalio_refresh_t kind);
 
 extern "C" int metalio_panel_width(void) { return g_rotation % 2 ? 1216 : 684; }
@@ -69,6 +73,22 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
         y = 1215 - y;
     }
     g_fb[y][x] = gray;
+}
+extern "C" uint8_t metalio_panel_get_pixel(int x, int y) {
+    if (x < 0 || y < 0 || x >= metalio_panel_width() || y >= metalio_panel_height()) return 15;
+    if (g_rotation == 1) {
+        const int cx = x;
+        x = 683 - y;
+        y = cx;
+    } else if (g_rotation == 3) {
+        const int cx = x;
+        x = y;
+        y = 1215 - cx;
+    } else if (g_rotation == 2) {
+        x = 683 - x;
+        y = 1215 - y;
+    }
+    return g_fb[y][x];
 }
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {
     for (int j = y; j < y + h; ++j)
@@ -132,9 +152,9 @@ static int64_t NowRealMs() {
         .count();
 }
 
-class Sim : public PokemonApp::Host {
+class Sim : public PokemonApp::Host, public AppsApp::Host {
 public:
-    enum class Mode { Today, Explore, Pokemon, Reader, Typing };
+    enum class Mode { Today, Explore, Pokemon, Reader, Typing, Apps };
 
     bool Init(const std::string& book_path) {
         SdFonts::Get().Scan();
@@ -178,6 +198,50 @@ public:
         reader_.Show(METALIO_REFRESH_GRAY);
     }
 
+    // Ứng dụng (the Lua apps): two simulators on one PC pair over UDP on 127.0.0.1.
+    void AppsExit() override { ShowExplore(); }
+    uint32_t AppsMillis() override { return NowMs(); }
+    peer_link::Transport* AppsRadio() override {
+        static link_radio::UdpTransport udp({{0x7F000001u, 47820}, {0x7F000001u, 47821}, {0x7F000001u, 47822},
+                                             {0x7F000001u, 47823}},
+                                            0, false);
+        return &udp;
+    }
+    // The store reads the repository's apps/ folder in place of GitHub (no network here).
+    bool AppsOnline(std::function<void()>, std::function<void()>) override { return true; }
+    bool AppsFetch(const std::string& url, std::string* body, std::string* error) override {
+        const size_t at = url.find("/apps/");
+        std::FILE* f = at == std::string::npos || g_apps_mirror.empty() ? nullptr
+                                                                         : std::fopen((g_apps_mirror + url.substr(at + 5)).c_str(), "rb");
+        if (!f) {
+            *error = "không có tệp " + url;
+            return false;
+        }
+        body->clear();
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) body->append(buf, n);
+        std::fclose(f);
+        return true;
+    }
+    void OpenApps() {
+        mode_ = Mode::Apps;
+        apps_.Open();
+    }
+    bool OpenApp(const std::string& id) {
+        mode_ = Mode::Apps;
+        if (apps_.apps().empty()) apps_.Open();
+        const bool ok = apps_.OpenApp(id);
+        if (!ok) std::fprintf(stderr, "sim: no app \"%s\"\n", id.c_str());
+        return ok;
+    }
+    void AppKey(const std::string& name) {
+        if (mode_ != Mode::Apps) return;
+        if (name == "back") apps_.Back();
+        else if (name == "quit") apps_.ForceQuit();
+        else apps_.Key(name.c_str());
+    }
+    AppsApp& apps() { return apps_; }
+
     // The pieces the app asks of its host.
     void PokemonExit() override {
         if (from_today_) ShowToday();
@@ -210,6 +274,7 @@ public:
 
     // A tick: feed the game from the reader.
     void Tick() {
+        if (mode_ == Mode::Apps) apps_.Tick();
         reading_.Poll(mode_ == Mode::Reader, reader_.TurnCount(), reader_.ProgressPercent(), NowMs());
     }
 
@@ -233,7 +298,12 @@ public:
                 from_today_ = false;
                 mode_ = Mode::Pokemon;
                 app_.Open();
+            } else if (explore_.Hit(x, y) == ExploreView::Item::kApps) {
+                OpenApps();
             }
+            break;
+        case Mode::Apps:
+            apps_.Touch(x, y, g);
             break;
         case Mode::Pokemon:
             app_.Touch(x, y, g);
@@ -270,6 +340,7 @@ public:
         case Mode::Today:
         case Mode::Explore: break;
         case Mode::Pokemon: app_.Back(); break;
+        case Mode::Apps: apps_.Back(); break;
         case Mode::Reader: ShowExplore(); break;
         case Mode::Typing: {
             auto done = std::move(type_done_);
@@ -360,6 +431,7 @@ private:
     bool from_today_ = false;
     NoteEditor note_;
     PokemonApp app_{*this};
+    AppsApp apps_{*this};
     PokemonReading reading_;
     Mode mode_ = Mode::Explore;
     std::function<void(bool, const std::string&)> type_done_;
@@ -371,6 +443,7 @@ private:
 
 std::string g_shots = "/tmp/inkdesk-sim";
 static unsigned g_seed = 1;
+std::string g_apps_mirror; // --apps-mirror: the repository's apps/ standing in for GitHub
 
 static bool RunStep(Sim& sim, const std::string& step) {
     std::istringstream in(step);
@@ -410,6 +483,27 @@ static bool RunStep(Sim& sim, const std::string& step) {
         sim.Monkey(a, g_seed);
     } else if (cmd == "fxshots") {
         g_fx_shots = true;
+    } else if (cmd == "apps") {
+        sim.OpenApps();
+    } else if (cmd == "app") {
+        std::string id;
+        in >> id;
+        sim.OpenApp(id);
+    } else if (cmd == "ukey") {
+        std::string name;
+        in >> name;
+        sim.AppKey(name);
+    } else if (cmd == "wait") {
+        in >> a;
+        for (int64_t end = NowRealMs() + a; NowRealMs() < end;) {
+            sim.Tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    } else if (cmd == "store") {
+        sim.OpenApps();
+        sim.apps().OpenStore();
+    } else if (cmd == "apperror") {
+        std::fprintf(stderr, "sim: app error: %s\n", sim.apps().Error().empty() ? "(none)" : sim.apps().Error().c_str());
     } else if (cmd == "today") {
         sim.ShowToday();
     } else if (cmd == "explore") {
@@ -458,6 +552,7 @@ int main(int argc, char** argv) {
         else if (a == "--seed" && more) seed = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (a == "--sd" && more) ++i; // handled by sim.sh (the card is fixed at build time)
         else if (a == "--eink") g_eink = true;
+        else if (a == "--apps-mirror" && more) g_apps_mirror = argv[++i];
     }
     std::srand(seed);
     g_seed = seed;
@@ -509,11 +604,26 @@ int main(int argc, char** argv) {
                 switch (e.key.keysym.sym) {
                 case SDLK_ESCAPE:
                 case SDLK_BACKSPACE: sim.Back(); break;
+                case SDLK_UP:
+                    if (sim.mode() == Sim::Mode::Apps) sim.AppKey("up");
+                    break;
+                case SDLK_DOWN:
+                    if (sim.mode() == Sim::Mode::Apps) sim.AppKey("down");
+                    break;
+                case SDLK_RETURN:
+                    if (sim.mode() == Sim::Mode::Apps) sim.AppKey("confirm");
+                    break;
                 case SDLK_SPACE:
                 case SDLK_RIGHT:
-                case SDLK_PAGEDOWN: sim.Touch(600, 500, Gesture::kTap); break;
+                case SDLK_PAGEDOWN:
+                    if (sim.mode() == Sim::Mode::Apps) sim.AppKey("right");
+                    else sim.Touch(600, 500, Gesture::kTap);
+                    break;
                 case SDLK_LEFT:
-                case SDLK_PAGEUP: sim.Touch(60, 500, Gesture::kTap); break;
+                case SDLK_PAGEUP:
+                    if (sim.mode() == Sim::Mode::Apps) sim.AppKey("left");
+                    else sim.Touch(60, 500, Gesture::kTap);
+                    break;
                 case SDLK_m: sim.CreditMinutes(30); break;
                 case SDLK_r: sim.ResetSave(); break;
                 case SDLK_s: {

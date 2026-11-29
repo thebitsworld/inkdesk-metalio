@@ -228,16 +228,30 @@ Mic/speaker and the text half of the assistant can start in parallel.
 **Apps from the SD card (3-5 weeks): Lua only, with two-device play**
 (decided 29 November 2026; no vendor ELF apps; details in
 [docs/plan-audio-ai-apps-emulator.md](docs/plan-audio-ai-apps-emulator.md)).
-- [ ] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
-      54 apps there, sandboxed to the app's own folder): `LuaRunner` with a
-      PSRAM heap cap (~2 MB per app) and a bytecode cache; `smudge.*` drawn
-      on our kit at 684x1216 / 16 grays (apps written for 1-bit 480x800:
-      centred or scaled per app), touch, BOOT = back, volume keys.
-- [ ] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
-      `/.crosspoint/apps/` so a card shared with an Xteink works; an
-      "Ứng dụng" list in Khám phá; store from the GitHub `apps/` folder over
-      Wi-Fi; apps runnable in tools/sim.
-- [ ] Two-device play (1-2 weeks): a sandboxed link API for Lua (e.g.
+- [x] Lua 5.4 "smudge" engine from xteink-pokemon-game (CrossSmudge, MIT;
+      its 52 apps are in `apps/`, plus our Pomodoro): `main/lua_runner` with
+      a 2 MB PSRAM heap per app, a bytecode cache on the card, a sandbox
+      (own folders only, no io/os system calls, no bytecode, 15 s per
+      callback), run on its own 48 KB PSRAM stack (`lua_task`); an error
+      shows a message. `smudge.*` drawn by `main/lua_canvas` at 684x1216 / 16
+      grays: 480x800 scaled (default), centred, or the whole panel, per app
+      (manifest `display`, or the app's page); touch, long press, BOOT = back,
+      volume and touch keys (`apps_app.h`). *Not yet tried on the device.*
+- [x] Apps in `/sd/.inkdesk/apps/<id>/` (`manifest.json`), also reading
+      `/.crosspoint/apps/`; "Ứng dụng" in Thêm with icon, name, guide ("?"),
+      an app's page (open, guide, display); apps run in tools/sim
+      (`app <id>` script step) and in `tools/host-render/test_lua_apps.sh`.
+- [x] App store (`main/app_store`, "Cửa hàng" in Ứng dụng): our `apps/catalog.json`
+      on GitHub (xteink-pokemon-game's if ours does not answer) over Wi-Fi;
+      install, update (saved data kept), remove; downloaded beside the app and
+      swapped in only when complete. The host test installs every catalog
+      entry from the repository's `apps/` and starts it. *Needs this branch
+      on `main` for the GitHub catalog to list Pomodoro and the two-reader
+      games; not yet tried over a real connection.*
+- [x] Two-device play (`main/peer_link`, `main/link_radio`; API and wire
+      format in `apps/README.md`): host test with two simulated peers passes,
+      caro, cờ tướng and tiến lên play whole games over it in the host test.
+      *Not yet tried between two devices.* Plan was: a sandboxed link API for Lua (e.g.
       `smudge.link_*`): pair two devices with a 4-digit code shown on screen,
       then short messages (≤ ~250 bytes) between the same app on both, on that
       app's own channel; no raw sockets. Transport: **ESP-NOW** first (direct,
@@ -314,6 +328,48 @@ Already in inkdesk: firmware update from the SD card (`updater.cc`,
 pixel-clock drop on a display-bus error (EPDiy). Not worth taking: drawing
 EPUBs with their own CSS (inkdesk converts to text and lays out itself, which
 is steadier and faster on e-ink) and rewriting the partition table on flash.
+
+### From its source (witchhunt-reader, read 29 November 2026)
+
+github.com/trungtypo-png/witchhunt-reader, MIT (Dave Allie; a fork of
+Witch(hunt) Reader, itself from CrossPoint): code may be reused with credit.
+There is no `eflower-1.0.0` branch, only `master` and `metalio-plus-app-pr`
+(the Metalio board support, ~540 lines in `lib/hal/HalBoardSupport.cpp`,
+`HalPowerManager.cpp`, `HalGPIO.cpp`, `partitions_metalio_plus.csv`); no TTS
+or QReader code is published. It builds with Arduino (pioarduino), not plain
+ESP-IDF, so its S31 workarounds may be toolchain-specific.
+
+Check on the device:
+- [ ] **Light sleep and PSRAM.** They turn light sleep off on this board:
+      "The S31 core in this toolchain can corrupt PSRAM on light-sleep wake"
+      (`HalBoardSupport::allowsLightSleep()`). Our standby light-sleeps in
+      60 s slices (`s31_sleep.cc`, as the vendor does on IDF 6.1). Test: fill
+      a PSRAM block with a pattern, run hundreds of standby slices, check it
+      after each wake; fix (or move to deep sleep) if it ever changes.
+- [ ] **Wi-Fi WPA key on the S31.** They found SHA faults in both IDF SHA
+      paths and in software SHA on the Wi-Fi task while deriving the WPA key,
+      and run PBKDF2 on a task of its own (`__wrap_esp_fast_psk`). We have no
+      such workaround: if joining a network ever fails or hangs, look here
+      first; otherwise note that it works on plain IDF.
+
+Ideas:
+- Deep-sleep standby woken by the power key through the TCA9555 expander
+  INT; the INT is shared with the accelerometer, so on wake they probe the
+  power key at once and go back to sleep if it was not pressed (counting the
+  rejected wakes). Could replace the 30-minute power-off for long standby.
+- Living beside the vendor firmware: they keep the vendor partition table
+  (vendor in one OTA slot, theirs in the other), a private NVS partition
+  (`witch_nvs`) and Wi-Fi settings in RAM, and their OTA update skips a slot
+  holding another firmware (`OtaBootSwitch.cpp`). Not for us now (inkdesk has
+  its own table), but a way to let owners switch back without reflashing.
+- Reader code worth porting (MIT): progressive JPEG (`lib/ProgressiveJpeg`;
+  inkdesk skips progressive JPEGs in EPUBs), building the next page while the
+  panel refreshes (`BuildDuringRefresh.h`), KOReader auto-sync
+  (`KOReaderAutoSync`, already planned), a footnote sheet, a printed-page
+  input, a "finished book" screen, a library index for many books, Markdown
+  (`lib/Md`) and XTC.
+- Their web plugins with a host allow-list: only as a reference for how the
+  Lua link/network API keeps apps to the hosts they declare.
 
 ## Cross-cutting
 
