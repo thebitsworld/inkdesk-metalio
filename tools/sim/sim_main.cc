@@ -300,6 +300,9 @@ public:
                 app_.Open();
             } else if (explore_.Hit(x, y) == ExploreView::Item::kApps) {
                 OpenApps();
+            } else if (explore_.Hit(x, y) == ExploreView::Item::kSwitchView) {
+                explore_.SwitchView();
+                ShowExplore();
             }
             break;
         case Mode::Apps:
