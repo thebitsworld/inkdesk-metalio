@@ -1118,10 +1118,23 @@ void LuaRunner::Call(const char* name, int nargs) {
         lua_gc(L_, LUA_GCSTEP, 0);       \
     } while (0)
 
+// An input callback the app handles: as on the readers (LuaAppActivity), the
+// screen is drawn again afterwards whether or not the app asked with
+// smudge.request_update() (2048, Sudoku and most CrossSmudge apps never do).
+#define LUA_INPUT(name, nargs, push)     \
+    do {                                 \
+        if (!L_ || HasError()) return;   \
+        if (!PushGlobal(name)) return;   \
+        push;                            \
+        Call(name, nargs);               \
+        redraw_ = true;                  \
+        lua_gc(L_, LUA_GCSTEP, 0);       \
+    } while (0)
+
 void LuaRunner::Draw() { LUA_CALLBACK("on_draw", 0, (void)0); }
 
 void LuaRunner::Button(const char* name) {
-    LUA_CALLBACK("on_button", 2, (lua_pushstring(L_, name), lua_pushboolean(L_, 1)));
+    LUA_INPUT("on_button", 2, (lua_pushstring(L_, name), lua_pushboolean(L_, 1)));
 }
 
 void LuaRunner::Tap(int x, int y) {
@@ -1130,15 +1143,16 @@ void LuaRunner::Tap(int x, int y) {
         lua_pushinteger(L_, x);
         lua_pushinteger(L_, y);
         Call("on_tap", 2);
+        redraw_ = true;
     }
-    LUA_CALLBACK("on_touch", 3, (lua_pushinteger(L_, x), lua_pushinteger(L_, y), lua_pushliteral(L_, "tap")));
+    LUA_INPUT("on_touch", 3, (lua_pushinteger(L_, x), lua_pushinteger(L_, y), lua_pushliteral(L_, "tap")));
 }
 
 void LuaRunner::LongPress(int x, int y) {
-    LUA_CALLBACK("on_touch", 3, (lua_pushinteger(L_, x), lua_pushinteger(L_, y), lua_pushliteral(L_, "long_press")));
+    LUA_INPUT("on_touch", 3, (lua_pushinteger(L_, x), lua_pushinteger(L_, y), lua_pushliteral(L_, "long_press")));
 }
 
-void LuaRunner::Swipe(const char* dir) { LUA_CALLBACK("on_swipe", 1, lua_pushstring(L_, dir)); }
+void LuaRunner::Swipe(const char* dir) { LUA_INPUT("on_swipe", 1, lua_pushstring(L_, dir)); }
 
 void LuaRunner::Update() {
     if (!has_update_) return;
@@ -1153,6 +1167,8 @@ void LuaRunner::LinkEvent(const char* event, const std::string& data) {
     }
     LUA_CALLBACK("on_link", 2, (lua_pushstring(L_, event), lua_pushlstring(L_, data.data(), data.size())));
 }
+
+#undef LUA_INPUT
 
 void LuaRunner::Exit() {
     if (L_ && !HasError() && PushGlobal("on_exit")) Call("on_exit", 0);

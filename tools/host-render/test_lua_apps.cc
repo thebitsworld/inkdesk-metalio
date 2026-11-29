@@ -324,6 +324,26 @@ end
         CHECK(!r.Start() && r.Error().find("main.lua") != std::string::npos, "syntax error reported: %s", r.Error().c_str());
         r.Exit();
     }
+    // As on the readers, a handled input is drawn again without smudge.request_update()
+    // (2048 and Sudoku never call it); an input the app has no callback for is not.
+    WriteApp("noupdate", R"(
+n = 0
+function on_draw() smudge.clear() smudge.text(10, 10, tostring(n), "ui12") end
+function on_tap() n = n + 1 end
+function on_swipe() n = n + 1 end
+)");
+    {
+        LuaRunner r(AppById("noupdate"), canvas, host, nullptr);
+        CHECK(r.Start(), "noupdate app starts: %s", r.Error().c_str());
+        r.TakeRedraw();
+        r.Tap(5, 5);
+        CHECK(r.TakeRedraw(), "tap redraws without request_update");
+        r.Swipe("left");
+        CHECK(r.TakeRedraw(), "swipe redraws without request_update");
+        r.Button("up");
+        CHECK(!r.TakeRedraw(), "no on_button: no redraw");
+        r.Exit();
+    }
     std::fprintf(stderr, "sandbox: done\n");
 }
 

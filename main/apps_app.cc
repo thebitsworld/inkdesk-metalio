@@ -13,6 +13,7 @@ namespace {
 constexpr int kRowH = 124;
 constexpr int kRowsPerPage = 7;
 constexpr uint32_t kUpdateMs = 50; // on_update this often at most
+constexpr uint32_t kPolishMs = 2000; // game-speed updates get a GL16 pass after the picture stands this long
 
 // A 32 x 32 icon.raw at `size` px (2 px a dot at 64).
 void DrawAppIcon(const lua_apps::App& a, int x, int y, int size) {
@@ -228,7 +229,10 @@ void AppsApp::ShowGuide(Screen back_to) {
     }
     guide_page_ = 0;
     screen_ = Screen::kGuide;
-    if (back_to == Screen::kRun) canvas_.End();
+    if (back_to == Screen::kRun) {
+        canvas_.End();
+        FastSession(false);
+    }
     DrawGuidePage();
 }
 
@@ -279,19 +283,35 @@ void AppsApp::RunnerHost::Present(LuaRunner::Refresh kind) {
     app.host_.AppsOnMain([&] { app.Present(kind); });
 }
 
+void AppsApp::FastSession(bool on) {
+    if (on) {
+        // Standby ends the session in the BSP: asked again on the next picture.
+        if (!metalio_panel_fast_active()) fast_ = metalio_panel_fast_begin() == ESP_OK;
+    } else if (fast_) {
+        metalio_panel_fast_end();
+        fast_ = false;
+    }
+}
+
 void AppsApp::Present(LuaRunner::Refresh kind) {
-    // Quick gray updates of what changed; every 30 a full one, against ghosting; the
-    // first frame of an app, a turn and smudge.full_refresh() a clean (flashing) one.
+    // What changed goes up at game speed (four grays, ~0.15 s, rails kept up by the
+    // fast session); once the picture stands still for kPolishMs, Tick redraws every
+    // pixel with GL16 (the 16 grays back, no flash). Every 30 a full one, against
+    // ghosting; the first frame of an app, a turn and smudge.full_refresh() a clean
+    // (flashing) one.
     if (clean_next_) kind = LuaRunner::kRefreshClean;
     clean_next_ = false;
+    FastSession(true);
     switch (kind) {
     case LuaRunner::kRefreshClean:
         metalio_panel_refresh(METALIO_REFRESH_CLEAN);
         partials_ = 0;
+        polish_due_ = false;
         break;
     case LuaRunner::kRefreshFull:
         metalio_panel_refresh(METALIO_REFRESH_FULL);
         partials_ = 0;
+        polish_due_ = false;
         break;
     case LuaRunner::kRefreshFast:
         metalio_panel_refresh_area(METALIO_REFRESH_FAST, 0, 0, metalio_panel_width(), metalio_panel_height());
@@ -301,11 +321,14 @@ void AppsApp::Present(LuaRunner::Refresh kind) {
         if (++partials_ >= 30) {
             metalio_panel_refresh(METALIO_REFRESH_FULL);
             partials_ = 0;
+            polish_due_ = false;
         } else {
-            metalio_panel_refresh_area(METALIO_REFRESH_GRAY, 0, 0, metalio_panel_width(), metalio_panel_height());
+            metalio_panel_refresh_area(METALIO_REFRESH_GAME, 0, 0, metalio_panel_width(), metalio_panel_height());
+            polish_due_ = true;
         }
         break;
     }
+    last_present_ = host_.AppsMillis();
     canvas_.MarkPresented();
 }
 
@@ -347,6 +370,7 @@ void AppsApp::Stop(bool to_list) {
         link_->Poll(host_.AppsMillis()); // the radio off now
     }
     canvas_.End();
+    FastSession(false);
     if (to_list) ShowList();
 }
 
@@ -408,6 +432,7 @@ void AppsApp::ShowError(const std::string& message) {
         link_->Poll(host_.AppsMillis());
     }
     canvas_.End();
+    FastSession(false);
     screen_ = Screen::kError;
     metalio_panel_clear();
     StatusBar();
@@ -433,6 +458,7 @@ void AppsApp::ShowError(const std::string& message) {
 void AppsApp::ShowPair() {
     screen_ = Screen::kPair;
     canvas_.End();
+    FastSession(false);
     pair_mode_ = 0;
     typed_.clear();
     if (link_) link_->Close();
@@ -1030,10 +1056,17 @@ void AppsApp::Tick() {
         Settle();
     }
     if (runner_ && screen_ == Screen::kRun && pending_draw_) RunDraw(false);
+    if (runner_ && screen_ == Screen::kRun && polish_due_ && !pending_draw_ &&
+        host_.AppsMillis() - last_present_ >= kPolishMs) {
+        polish_due_ = false;
+        metalio_panel_refresh(METALIO_REFRESH_GRAY); // every pixel through GL16
+    }
 }
 
 void AppsApp::Suspend() {
     metalio_panel_set_rotation(0); // the resting screen is drawn upright; Redraw turns the app back
+    FastSession(false);
+    polish_due_ = false;
     if (link_ && link_->state() != peer_link::PeerLink::State::kOff) {
         link_->Close();
         link_->Poll(host_.AppsMillis());
