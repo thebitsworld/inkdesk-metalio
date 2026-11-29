@@ -68,7 +68,9 @@ public:
                 streamed = true;
                 return sse.Feed(data, len, on_event);
             }, cancel);
-            const bool busy = r.status == 503 || r.status == 500 || r.status == 429;
+            // A 429 over the quota ("exceeded your current quota") stays so: not tried again.
+            const bool quota = r.status == 429 && r.body.find("quota") != std::string::npos;
+            const bool busy = !quota && (r.status == 503 || r.status == 500 || r.status == 429);
             if (!busy || streamed) break;
         }
         if (r.status == -1) return {};

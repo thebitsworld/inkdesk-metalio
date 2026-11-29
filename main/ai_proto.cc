@@ -18,7 +18,7 @@ constexpr const char* kAnthropicVersion = "2026-10-21";
 constexpr const char* kGeminiBase = "https://generativelanguage.googleapis.com/v1beta/models/";
 // 2.5 Flash is closed to new keys ("no longer available to new users", seen on
 // the device, 2026-11): the 3.x Flash answers instead.
-constexpr const char* kGeminiSttModel = "gemini-3.8-flash";
+constexpr const char* kGeminiSttModel = "gemini-flash-lite-latest";
 constexpr const char* kGeminiTtsModel = "gemini-2.5-flash-preview-tts";
 constexpr const char* kGeminiTtsVoice = "Kore";
 constexpr const char* kOpenAiSttModel = "gpt-4o-mini-transcribe";
@@ -68,7 +68,8 @@ void PcmFromLe(const std::vector<uint8_t>& bytes, std::vector<int16_t>* out) {
 // Gemini's generationConfig for the effort: 3.x takes a level (Pro only low or
 // high), 2.5 a token budget (Flash may skip thinking, Pro needs 128 at least).
 std::string GeminiThinking(const std::string& model, AiEffort effort = AiEffort::kLow) {
-    if (model.find("gemini-3") != std::string::npos) {
+    // "-latest" aliases point at the current (3.x or later) models, which take a level.
+    if (model.find("gemini-3") != std::string::npos || model.find("-latest") != std::string::npos) {
         const bool flash = model.find("flash") != std::string::npos;
         const char* level = effort == AiEffort::kLow ? "low" : effort == AiEffort::kMedium && flash ? "medium" : "high";
         return std::string(",\"generationConfig\":{\"thinkingConfig\":{\"thinkingLevel\":\"") + level + "\"}}";
@@ -121,7 +122,9 @@ bool AiVendorFromId(const std::string& id, AiVendor* out) {
 
 const char* AiDefaultModel(AiVendor v) {
     switch (v) {
-    case AiVendor::kGemini: return "gemini-3.8-flash";
+    // The alias Google keeps current; answered in ~1.5 s on the device while
+    // 3.8 Flash was overloaded (503, or no answer for 30 s), 29 Nov 2026.
+    case AiVendor::kGemini: return "gemini-flash-lite-latest";
     case AiVendor::kChatGpt: return "gpt-5-mini";
     case AiVendor::kClaude: return "claude-haiku-5-5";
     default: return "";
@@ -131,7 +134,7 @@ const char* AiDefaultModel(AiVendor v) {
 std::vector<std::string> AiModelChoices(AiVendor v) {
     switch (v) {
     // 2.5 is closed to new keys (Google points to 3.8 Flash and 3.5 Flash-Lite).
-    case AiVendor::kGemini: return {"gemini-3.8-flash", "gemini-3.5-flash-lite"};
+    case AiVendor::kGemini: return {"gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.8-flash"};
     case AiVendor::kChatGpt: return {"gpt-5-mini", "gpt-5-nano", "gpt-5", "gpt-4.1-mini"};
     case AiVendor::kClaude: return {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"};
     default: return {};
@@ -353,7 +356,9 @@ const char* AiEffortName(AiEffort e) {
 bool AiTakesEffort(AiVendor v, const std::string& model) {
     const std::string m = model.empty() ? AiDefaultModel(v) : model;
     switch (v) {
-    case AiVendor::kGemini: return m.find("gemini-3") != std::string::npos || m.find("2.5") != std::string::npos;
+    case AiVendor::kGemini:
+        return m.find("gemini-3") != std::string::npos || m.find("-latest") != std::string::npos ||
+               m.find("2.5") != std::string::npos;
     case AiVendor::kChatGpt: return StartsWith(m, "gpt-5") || StartsWith(m, "o3") || StartsWith(m, "o4");
     case AiVendor::kClaude: return true;
     default: return false;
