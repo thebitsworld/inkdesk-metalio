@@ -345,6 +345,12 @@ Mic/speaker and the text half of the assistant can start in parallel.
       the ladder (CONFIG_METALIO_GAME_SWING_FRAMES) and the scan rate
       (CONFIG_METALIO_PULSE_SCAN_HZ). Not yet: a higher pixel clock for
       shorter scans, saturation pushes for deeper black and white.
+      First trial on the owner's unit (29 November 2026): stage 1 fine but
+      grays nearly black (the DU table's 2 and 4 of 12) -> menu row "Mức
+      xám game" (Đậm / Vừa / Sáng / Rất sáng, default Vừa = 3 and 6);
+      fast mode no visibly faster and more ghosting (a full swing still
+      needs 12 scans; retargeting drifts the model) -> the menu now shows
+      pictures and scans a second of the last stretch of play.
 - Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
   ghosting after cleaning, and saves load back.
 

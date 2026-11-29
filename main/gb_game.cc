@@ -51,6 +51,21 @@ uint8_t* PsramAlloc(size_t n) {
     return static_cast<uint8_t*>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 }
 
+// The two grays' brightness (Settings "Mức xám game"), as pushes from black
+// out of the 12 of a full swing, scaled to the configured swing. The panel's
+// own DU table puts them at 2 and 4 ("Đậm"), which looked nearly black.
+void ApplyGameGrays() {
+    constexpr int kDark[] = {2, 3, 4, 5};
+    constexpr int kLight[] = {4, 6, 8, 9};
+    const int i = std::clamp(Settings::Get().Index(Setting::kGameGrays), 0, 3);
+    const int swing = metalio_panel_game_swing();
+    int light = std::min(swing - 1, (kLight[i] * swing + 6) / 12);
+    int dark = std::max(1, std::min(light - 1, (kDark[i] * swing + 6) / 12));
+    if (light <= dark) light = dark + 1;
+    const esp_err_t err = metalio_panel_set_game_grays(dark, light);
+    if (err != ESP_OK) ESP_LOGW(TAG, "game grays %d/%d: %s", dark, light, esp_err_to_name(err));
+}
+
 void FreeAndNull(uint8_t*& p) {
     if (p) heap_caps_free(p);
     p = nullptr;
@@ -322,6 +337,8 @@ void GbGame::Resume() {
     metalio_panel_fast_begin();
     frames_ = 0;
     pictures_ = 0;
+    pulse_used_ = false;
+    resumed_at_ = esp_timer_get_time();
     run_ = true;
     if (draw_task_) xTaskNotifyGive(draw_task_);
 }
@@ -334,8 +351,22 @@ void GbGame::Pause() {
     if (was) {
         metalio_panel_pulse_end(); // lets the last picture settle
         metalio_panel_fast_end();
-        ESP_LOGI(TAG, "paused: %u frames emulated, %u pictures shown", static_cast<unsigned>(frames_.load()),
-                 static_cast<unsigned>(pictures_.load()));
+        Stats st;
+        st.seconds = static_cast<float>(esp_timer_get_time() - resumed_at_) / 1e6f;
+        if (st.seconds > 0.5f) {
+            st.emulated = static_cast<float>(frames_.load()) / st.seconds;
+            st.pictures = static_cast<float>(pictures_.load()) / st.seconds;
+        }
+        st.pulse = pulse_used_.load();
+        if (st.pulse) {
+            const metalio_pulse_stats_t ps = metalio_panel_pulse_stats();
+            if (ps.busy_us > 0) st.scans = static_cast<float>(ps.scans) * 1e6f / static_cast<float>(ps.busy_us);
+        }
+        stats_ = st;
+        ESP_LOGI(TAG, "paused after %.1f s: %u frames emulated (%.1f/s), %u pictures (%.1f/s)%s, scans %.1f/s",
+                 static_cast<double>(st.seconds), static_cast<unsigned>(frames_.load()),
+                 static_cast<double>(st.emulated), static_cast<unsigned>(pictures_.load()),
+                 static_cast<double>(st.pictures), st.pulse ? " pulse" : "", static_cast<double>(st.scans));
     }
 }
 
@@ -487,6 +518,7 @@ void GbGame::DrawLoop() {
             if (Settings::Get().Index(Setting::kGameScreen) == 1) {
                 const esp_err_t err = metalio_panel_pulse_begin(kGameX, kGameY, kGameW, kGameH);
                 pulse = err == ESP_OK;
+                pulse_used_ = pulse;
                 if (!pulse) ESP_LOGW(TAG, "fast screen unavailable (%s); game waveform", esp_err_to_name(err));
             }
         }
@@ -544,6 +576,7 @@ void GbGame::DrawScreen() {
     Frame({kGameX - 3, kGameY - 3, kGameW + 6, kGameH + 6}, 2, kBlack);
     if (shown_) Blit(shown_, 0, 0, GB_EMU_W, GB_EMU_H);
     DrawControls();
+    ApplyGameGrays(); // before the full refresh that lays the picture down
     metalio_panel_refresh(METALIO_REFRESH_FULL);
 }
 

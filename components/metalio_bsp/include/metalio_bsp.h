@@ -137,6 +137,28 @@ esp_err_t metalio_panel_pulse_frame(int x, int y, int w, int h);
 void metalio_panel_pulse_end(void);
 bool metalio_panel_pulse_active(void);
 
+typedef struct {
+    int scans;        // panel scans driven since the last _begin
+    int64_t busy_us;  // time spent in bursts of scans (while something moved)
+    int frames;       // pictures handed over with _frame
+    int stalls;       // scans that stalled
+} metalio_pulse_stats_t;
+
+/** Counters of the current pulse scan, or of the last one after _end (until the next _begin). */
+metalio_pulse_stats_t metalio_panel_pulse_stats(void);
+
+/**
+ * Brightness of the two grays METALIO_REFRESH_GAME and the pulse scan draw,
+ * as pushes from black on the game ladder: 0 < dark < light <
+ * metalio_panel_game_swing(); dark = -1 restores the default (2 and 4 of 12
+ * at the default swing, close to black on some panels). Call while nothing
+ * game-like is on the panel, then draw the game area with a full or CLEAN
+ * refresh (the levels shown before belong to the old ladder).
+ * ESP_ERR_INVALID_ARG out of range, ESP_ERR_INVALID_STATE without a panel.
+ */
+esp_err_t metalio_panel_set_game_grays(int dark, int light);
+int metalio_panel_game_swing(void);
+
 /**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:
  * 0 portrait (684 x 1216, the default), 1 landscape turned clockwise, 2

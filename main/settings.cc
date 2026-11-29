@@ -77,6 +77,7 @@ constexpr const char* kToneTexts[] = {"−5", "−4", "−3", "−2", "−1", "0
 constexpr const char* kSmoothTexts[] = {"Bật", "Tắt"};
 constexpr const char* kVolumeTexts[] = {"0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
 constexpr const char* kGameScreenTexts[] = {"Ổn định", "Nhanh (thử nghiệm)"};
+constexpr const char* kGameGrayTexts[] = {"Đậm", "Vừa", "Sáng", "Rất sáng"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -114,6 +115,7 @@ const Spec kSpecs[] = {
     SPEC("textsmooth", "Làm mịn chữ", 0, kSmoothTexts),
     SPEC("volume", "Âm lượng loa", 7, kVolumeTexts),
     SPEC("gamescreen", "Màn hình game", 0, kGameScreenTexts),
+    SPEC("gamegrays", "Mức xám game", 1, kGameGrayTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");

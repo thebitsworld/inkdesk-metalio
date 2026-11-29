@@ -83,6 +83,16 @@ public:
     /** The MBC3 clock from the system clock (after a load or a long pause). */
     void SyncRtc();
 
+    /** Speed of the last stretch of play (Resume to Pause), for the menu. */
+    struct Stats {
+        float seconds = 0;   // how long it ran
+        float emulated = 0;  // Game Boy frames a second (59.7 at full speed)
+        float pictures = 0;  // pictures a second sent to the panel
+        bool pulse = false;  // the pulse scan drew them
+        float scans = 0;     // pulse: panel scans a second while something moved
+    };
+    Stats LastStats() const { return stats_; }
+
     /** The core stopped on an error (message set). */
     bool Failed(std::string* why) const;
     const std::string& Title() const { return title_; }
@@ -128,4 +138,7 @@ private:
     int error_code_ = 0;
     uint16_t error_addr_ = 0;
     std::atomic<uint32_t> frames_{0}, pictures_{0};
+    std::atomic<bool> pulse_used_{false}; // the drawer started the pulse scan this stretch
+    int64_t resumed_at_ = 0;
+    Stats stats_;
 };

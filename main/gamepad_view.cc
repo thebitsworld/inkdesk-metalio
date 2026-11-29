@@ -115,6 +115,7 @@ void GamepadView::Run() {
     bool home = gp::HomeHeld();
     std::string report = gp::LastReport();
     size_t found_n = 0;
+    size_t found_hid_n = 0;
     bool test_dirty = false;
     int64_t last_test = 0;
 
@@ -154,6 +155,7 @@ void GamepadView::Run() {
                 } else if (gp::StartScan(kScanSeconds)) {
                     found_.clear();
                     found_n = 0;
+                    found_hid_n = 0;
                     pairing_name_.clear();
                     note_ = "Đang tìm tay cầm Bluetooth LE ở gần…";
                 } else {
@@ -227,14 +229,19 @@ void GamepadView::Run() {
         }
         if (phase == gp::Phase::kScanning) {
             std::vector<gp::Found> f = gp::Results();
-            if (f.size() != found_n) { // a new pad (names arriving later show on the next one)
+            // Redraw on a new device or one turning out to be HID; otherwise keep
+            // found_ as drawn, so a tapped row is the device shown there (the
+            // order shifts with the signal strength).
+            size_t hid_n = 0;
+            for (const gp::Found& d : f) hid_n += d.hid ? 1 : 0;
+            if (f.size() != found_n || hid_n != found_hid_n) {
                 found_n = f.size();
+                found_hid_n = hid_n;
                 found_ = std::move(f);
-                note_ = "Đang tìm… chạm một tay cầm để ghép.";
+                note_ = found_hid_n ? "Đang tìm… chạm một tay cầm để ghép."
+                                    : "Đang tìm… tay cầm có thể hiện là \"thiết bị khác\".";
                 DrawScan();
                 Refresh(scan_);
-            } else {
-                found_ = std::move(f);
             }
         }
 
@@ -365,7 +372,8 @@ void GamepadView::DrawScan() {
         rows_.push_back(row);
         HLine(kPad, ry, kW - 2 * kPad);
         Text(UiSize::kBodyBold, FoundLabel(f), kPad, ry + 38, kBlack, kWhite, kW - 2 * kPad - 120);
-        Text(UiSize::kSmall, gp::AddrText(f.addr), kPad, ry + 70, kInk2);
+        Text(UiSize::kSmall, gp::AddrText(f.addr) + (f.hid ? "  ·  tay cầm" : "  ·  thiết bị khác"), kPad, ry + 70,
+             kInk2);
         TextRight(UiSize::kSmall, std::to_string(f.rssi) + " dBm", kW - kPad, ry + 38, kInk2);
         TextRight(UiSize::kSmallBold, "Ghép ›", kW - kPad, ry + 70);
         ry += kRowH;

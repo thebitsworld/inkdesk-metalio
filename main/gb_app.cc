@@ -70,6 +70,22 @@ std::string FileTime(const std::string& path) {
     return buf;
 }
 
+// The menu's speed line from the last stretch of play: pictures a second on
+// the panel, the emulator's frames a second, and with the fast screen the
+// panel scans a second while something moved.
+std::string SpeedNote(const GbGame::Stats& st) {
+    if (st.seconds < 2) return "Hoặc bấm BOOT";
+    char buf[120];
+    if (st.pulse) {
+        snprintf(buf, sizeof(buf), "Vừa rồi: %.0f hình/giây, quét %.0f lần/giây (giả lập %.1f)",
+                 static_cast<double>(st.pictures), static_cast<double>(st.scans), static_cast<double>(st.emulated));
+    } else {
+        snprintf(buf, sizeof(buf), "Vừa rồi: %.1f hình/giây (giả lập %.1f khung/giây)",
+                 static_cast<double>(st.pictures), static_cast<double>(st.emulated));
+    }
+    return buf;
+}
+
 // Edges of BOOT and the volume keys.
 struct Keys {
     bool was[3] = {};
@@ -364,7 +380,8 @@ bool GbApp::Play(const std::string& rom_path) {
 }
 
 GbApp::MenuChoice GbApp::Menu() {
-    enum Row { kResumeRow, kSaveRow, kLoadRow, kCleanRow, kScreenRow, kPadRow, kQuitRow, kRows };
+    enum Row { kResumeRow, kSaveRow, kLoadRow, kCleanRow, kScreenRow, kGrayRow, kPadRow, kQuitRow, kRows };
+    constexpr int kRowH = 100;
     std::string note;
     Rect rows[kRows];
     auto draw = [&]() {
@@ -373,26 +390,27 @@ GbApp::MenuChoice GbApp::Menu() {
         StatusBar();
         int y = Header(game_.Title(), true, "Tạm dừng");
         const std::string saved = FileTime(game_.QuickPath());
+        const bool fast = Settings::Get().Index(Setting::kGameScreen) == 1;
         const struct {
             const char* label;
             std::string note;
+            std::string value;
         } items[kRows] = {
-            {"Tiếp tục chơi", "Hoặc bấm BOOT"},
-            {"Lưu nhanh", saved.empty() ? "Lưu cả trò chơi lúc này" : "Thay bản lưu nhanh " + saved},
-            {"Tải bản lưu nhanh", saved.empty() ? "Chưa có bản lưu nhanh" : "Về lúc đã lưu (" + saved + ")"},
-            {"Làm sạch màn hình", "Xoá bóng mờ trên hình game"},
-            {Settings::Get().Index(Setting::kGameScreen) == 1 ? "Màn hình: Nhanh (thử nghiệm)" : "Màn hình: Ổn định",
-             Settings::Get().Index(Setting::kGameScreen) == 1
-                 ? "Quét liên tục, đến 85 lần/giây"
-                 : "Khoảng 6 hình/giây; chạm để thử Nhanh"},
-            {"Tay cầm Bluetooth", GamepadNote()},
-            {"Thoát trò chơi", "Bản lưu pin (.sav) được ghi trước khi thoát"},
+            {"Tiếp tục chơi", SpeedNote(game_.LastStats()), ""},
+            {"Lưu nhanh", saved.empty() ? "Lưu cả trò chơi lúc này" : "Thay bản lưu nhanh " + saved, ""},
+            {"Tải bản lưu nhanh", saved.empty() ? "Chưa có bản lưu nhanh" : "Về lúc đã lưu (" + saved + ")", ""},
+            {"Làm sạch màn hình", "Xoá bóng mờ trên hình game", ""},
+            {"Màn hình game", fast ? "Quét liên tục (thử nghiệm)" : "Từng hình rõ nét", fast ? "Nhanh" : "Ổn định"},
+            {"Mức xám game", "Độ sáng hai mức xám; chạm để đổi",
+             Settings::Get().ValueText(Setting::kGameGrays)},
+            {"Tay cầm Bluetooth", GamepadNote(), ""},
+            {"Thoát trò chơi", "Bản lưu pin (.sav) được ghi trước khi thoát", ""},
         };
         y += 8;
         for (int i = 0; i < kRows; ++i) {
-            rows[i] = ValueRow(y, 108, items[i].label, items[i].note, "", i != kResumeRow);
-            HLine(kPad, y + 107, kW - 2 * kPad, 1, kRule);
-            y += 108;
+            rows[i] = ValueRow(y, kRowH, items[i].label, items[i].note, items[i].value, i != kResumeRow);
+            HLine(kPad, y + kRowH - 1, kW - 2 * kPad, 1, kRule);
+            y += kRowH;
         }
         // TODO(gameboy-sound): a "Âm thanh" row once the APU is in (gb_emu README).
         if (!note.empty()) TextCenter(UiSize::kBodyBold, note, kW / 2, y + 60);
@@ -444,6 +462,12 @@ GbApp::MenuChoice GbApp::Menu() {
                 note = Settings::Get().Index(Setting::kGameScreen) == 1
                            ? "Nhanh: mượt hơn, có vệt mờ."
                            : "Ổn định: hình rõ, ~6 hình/giây.";
+                draw();
+                break;
+            case kGrayRow: // applied by the full refresh when play resumes (GbGame::DrawScreen)
+                Settings::Get().Cycle(Setting::kGameGrays);
+                note = std::string("Mức xám: ") + Settings::Get().ValueText(Setting::kGameGrays) +
+                       " (thấy khi chơi tiếp).";
                 draw();
                 break;
             case kPadRow:

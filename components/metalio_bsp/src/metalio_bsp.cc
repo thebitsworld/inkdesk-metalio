@@ -208,6 +208,10 @@ int64_t s_pulse_stats_since = 0;
 int s_pulse_scans = 0;
 int64_t s_pulse_plan_us = 0;
 int64_t s_pulse_rows = 0;
+// Totals since the last metalio_panel_pulse_begin (metalio_panel_pulse_stats).
+std::atomic<int> s_pulse_total_scans{0};
+std::atomic<int64_t> s_pulse_total_busy_us{0};
+std::atomic<int> s_pulse_total_frames{0};
 
 // EPDiy's back buffer (what the panel shows) must follow the pictures the
 // scanner drives, else a later differential or GL16 refresh starts from the
@@ -352,12 +356,14 @@ bool PulseBurstLocked() {
     int rows = 0;
     s_pulse_plan_us += PlanTimed(buf, &rows);
     bool more = false;
+    int64_t first_scan = 0; // busy time counts from the first scan (not the rails' power-up)
     if (rows > 0) {
         epd_set_mode(1);
         int scans = 0;
         while (rows > 0) {
             PaceUntil(s_pulse_last_scan + kPulsePeriodUs);
             s_pulse_last_scan = esp_timer_get_time();
+            if (!first_scan) first_scan = s_pulse_last_scan;
             pulse_scan_start(buf);
             ++scans;
             // Plan the next scan while this one runs (the other drive frame).
@@ -374,6 +380,7 @@ bool PulseBurstLocked() {
                 break;
             }
             ++s_pulse_scans;
+            s_pulse_total_scans.fetch_add(1);
             s_pulse_rows += rows;
             if (!go_on) {
                 more = s_pulse_on.load() && pulse_scan_moving();
@@ -385,6 +392,7 @@ bool PulseBurstLocked() {
         epd_set_mode(0);
     }
     s_last_refresh_us = esp_timer_get_time();
+    if (first_scan) s_pulse_total_busy_us.fetch_add(s_last_refresh_us - first_scan);
     ArmFastIdleTimer(); // rails down 0.5 s after the last push
     PulseStatsLocked(false);
     return more;
@@ -586,6 +594,9 @@ extern "C" esp_err_t metalio_panel_pulse_begin(int x, int y, int w, int h) {
     CopyFrontToBack(engine);
     s_pulse_stalls = 0;
     s_pulse_stats_since = 0;
+    s_pulse_total_scans = 0;
+    s_pulse_total_busy_us = 0;
+    s_pulse_total_frames = 0;
     s_pulse_on = true;
     return ESP_OK;
 }
@@ -597,6 +608,7 @@ extern "C" esp_err_t metalio_panel_pulse_frame(int x, int y, int w, int h) {
     if (!Overlap(r, pulse_scan_area(), &r)) return ESP_ERR_INVALID_ARG;
     pulse_scan_take(MetalioEpd_Hl()->front_fb, FbStride(), r, false);
     MarkBack(r);
+    s_pulse_total_frames.fetch_add(1);
     xTaskNotifyGive(s_pulse_task);
     return ESP_OK;
 }
@@ -610,6 +622,27 @@ extern "C" void metalio_panel_pulse_end(void) {
 
 extern "C" bool metalio_panel_pulse_active(void) {
     return s_pulse_on.load();
+}
+
+extern "C" metalio_pulse_stats_t metalio_panel_pulse_stats(void) {
+    metalio_pulse_stats_t st;
+    st.scans = s_pulse_total_scans.load();
+    st.busy_us = s_pulse_total_busy_us.load();
+    st.frames = s_pulse_total_frames.load();
+    st.stalls = s_pulse_stalls;
+    return st;
+}
+
+extern "C" esp_err_t metalio_panel_set_game_grays(int dark, int light) {
+    if (!s_status.epd) return ESP_ERR_INVALID_STATE;
+    const std::unique_lock<std::mutex> lock = LockPanel(); // the table is not in use meanwhile
+    if (!my_waveform_set_game_grays(dark, light)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "game grays %d/%d of %d", dark, light, my_waveform_game_swing());
+    return ESP_OK;
+}
+
+extern "C" int metalio_panel_game_swing(void) {
+    return my_waveform_game_swing();
 }
 
 extern "C" esp_err_t metalio_bsp_init(void) {

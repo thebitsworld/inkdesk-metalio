@@ -1,5 +1,7 @@
 #pragma once
 #include "epd_internals.h"
+#include <stdbool.h>
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +41,17 @@ const EpdWaveform* my_waveform_wipe_gl(int profile);
  * between. Used by the pulse scan (pulse_plan.h).
  */
 void my_waveform_game_charges(uint8_t charge_of_gray[16]);
+
+/** inkdesk: pushes of a full black/white swing in the game mode (CONFIG_METALIO_GAME_SWING_FRAMES). */
+int my_waveform_game_swing(void);
+
+/**
+ * inkdesk: the game mode's two gray charges (pushes from black), 0 < dark <
+ * light < swing; dark = -1 restores the default. Rebuilds the game table:
+ * never while a waveform runs (the BSP holds the panel mutex). False if out
+ * of range (nothing changed).
+ */
+bool my_waveform_set_game_grays(int dark, int light);
 
 #ifdef __cplusplus
 }

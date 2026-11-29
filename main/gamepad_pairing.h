@@ -16,6 +16,7 @@ struct Found {
     uint8_t addr[6] = {}; // NimBLE order (addr[5] is the most significant byte)
     uint8_t addr_type = 0;
     int rssi = -127;
+    bool hid = false;     // advertises the HID service or a HID appearance (else: a named device that may be one)
 };
 
 enum class Phase {
@@ -31,7 +32,10 @@ Phase GetPhase();
 /** Look for gamepads for `seconds` (reconnecting the remembered pad pauses meanwhile). */
 bool StartScan(int seconds);
 void StopScan();
-/** Gamepads seen by the scan so far, the strongest first. */
+/**
+ * Devices seen by the scan so far: those marked HID first, then every other
+ * named one (many pads advertise only a name); the strongest first in each.
+ */
 std::vector<Found> Results();
 
 /** Connect to `f`, pair (Just Works) and remember it; the remembered one before is forgotten. Async. */

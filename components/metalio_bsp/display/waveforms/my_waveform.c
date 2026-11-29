@@ -155,13 +155,35 @@ static int game_level(int gray) {
     return (gray * 3 + 7) / 15; // 0-2 black, 3-7 dark gray, 8-12 light gray, 13-15 white
 }
 
-// 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
+// inkdesk: gray charges chosen at run time (my_waveform_set_game_grays), -1: default.
+static int s_game_dark = -1, s_game_light = -1;
+
+// Default: 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
+// On the owner's unit that left both grays close to black (November 2026), hence the setting.
 static void game_charges(int charge[4]) {
     charge[0] = 0;
     charge[1] = (MY_GAME_FRAMES + 3) / 6;
     charge[2] = (MY_GAME_FRAMES + 1) / 3;
     charge[3] = MY_GAME_FRAMES;
+    if (s_game_dark > 0 && s_game_light > s_game_dark && s_game_light < MY_GAME_FRAMES) {
+        charge[1] = s_game_dark;
+        charge[2] = s_game_light;
+    }
     if (charge[2] <= charge[1]) charge[2] = charge[1] + 1;
+}
+
+static void game_build(void);
+
+int my_waveform_game_swing(void) {
+    return MY_GAME_FRAMES;
+}
+
+bool my_waveform_set_game_grays(int dark, int light) {
+    if (dark != -1 && !(dark > 0 && light > dark && light < MY_GAME_FRAMES)) return false;
+    s_game_dark = dark;
+    s_game_light = dark == -1 ? -1 : light;
+    game_build();
+    return true;
 }
 
 // inkdesk: the same ladder for the pulse scan (pulse_plan.h).

@@ -52,7 +52,7 @@ namespace {
 constexpr const char* kNvsNs = "gamepad";
 constexpr uint16_t kHidUuid = 0x1812;
 constexpr int kMaxSlots = 8;    // reports remembered per pad (map, id)
-constexpr int kMaxFound = 16;   // scan results kept
+constexpr int kMaxFound = 24;   // scan results kept
 constexpr int kReportShow = 20; // bytes of the last report kept for the screen
 
 using gamepad_pairing::Found;
@@ -532,10 +532,13 @@ int OnDisc(struct ble_gap_event* ev, void*) {
     }
     if (ev->type != BLE_GAP_EVENT_DISC) return 0;
     const ble_gap_disc_desc& d = ev->disc;
+    // A field NimBLE does not like stops the parse but keeps what came before
+    // it: use that rather than drop the packet (some pads send odd fields).
     ble_hs_adv_fields f;
-    if (ble_hs_adv_parse_fields(&f, d.data, d.length_data) != 0) return 0;
+    memset(&f, 0, sizeof(f));
+    ble_hs_adv_parse_fields(&f, d.data, d.length_data);
     bool hid = false;
-    for (int i = 0; i < f.num_uuids16; ++i) hid |= ble_uuid_u16(&f.uuids16[i].u) == kHidUuid;
+    for (int i = 0; f.uuids16 && i < f.num_uuids16; ++i) hid |= ble_uuid_u16(&f.uuids16[i].u) == kHidUuid;
     // Appearance 0x03C0..0x03C9: HID (keyboard, mouse, joystick, gamepad, …).
     if (f.appearance_is_present && (f.appearance >> 6) == 0x0F) hid = true;
     std::string name;
@@ -543,19 +546,36 @@ int OnDisc(struct ble_gap_event* ev, void*) {
 
     std::lock_guard<std::mutex> lock(s.mu);
     for (Found& r : s.found) {
-        if (memcmp(r.addr, d.addr.val, 6) == 0) { // seen: a scan response may bring the name
+        if (memcmp(r.addr, d.addr.val, 6) == 0) { // seen: a scan response may bring the name or the HID mark
             if (r.name.empty() && !name.empty()) r.name = name;
+            r.hid = r.hid || hid;
             r.rssi = d.rssi;
             return 0;
         }
     }
-    if (!hid || static_cast<int>(s.found.size()) >= kMaxFound) return 0;
+    // Many pads advertise only a name (and maker data), no HID service or
+    // appearance: list every named device too, HID ones first (Results).
+    // Nameless non-HID ones (phones, beacons) stay out.
+    if (!hid && name.empty()) return 0;
+    if (static_cast<int>(s.found.size()) >= kMaxFound) {
+        if (!hid) return 0;
+        // Full: a HID device takes the place of the weakest non-HID one.
+        auto weakest = s.found.end();
+        for (auto it = s.found.begin(); it != s.found.end(); ++it) {
+            if (!it->hid && (weakest == s.found.end() || it->rssi < weakest->rssi)) weakest = it;
+        }
+        if (weakest == s.found.end()) return 0;
+        s.found.erase(weakest);
+    }
     Found r;
     r.name = name;
+    r.hid = hid;
     memcpy(r.addr, d.addr.val, 6);
     r.addr_type = d.addr.type;
     r.rssi = d.rssi;
     s.found.push_back(r);
+    ESP_LOGI(TAG, "seen %s \"%s\" type %u rssi %d%s", gamepad_pairing::AddrText(r.addr).c_str(), name.c_str(),
+             static_cast<unsigned>(r.addr_type), r.rssi, hid ? " HID" : "");
     return 0;
 }
 
@@ -869,7 +889,10 @@ std::vector<Found> Results() {
         std::lock_guard<std::mutex> lock(s.mu);
         out = s.found;
     }
-    std::sort(out.begin(), out.end(), [](const Found& a, const Found& b) { return a.rssi > b.rssi; });
+    std::sort(out.begin(), out.end(), [](const Found& a, const Found& b) {
+        if (a.hid != b.hid) return a.hid;
+        return a.rssi > b.rssi;
+    });
     return out;
 }
 
