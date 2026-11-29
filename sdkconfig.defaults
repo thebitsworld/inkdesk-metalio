@@ -48,3 +48,28 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 
 # Updates without the cable: a new image stays only once it ran properly (main/updater.h).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Bluetooth gamepad for the Game Boy (main/gamepad.cc): the S31's own
+# controller, BLE only, NimBLE host as a central with one connection, HID
+# host over GATT (esp_hid), bonds kept in NVS. Started only on demand.
+# The peripheral role stays on: the GATT server needs it, and esp_hid's
+# NimBLE HID host is compiled only with CONFIG_BT_NIMBLE_HID_SERVICE, which
+# sits under the GATT server's "Services" menu. Nothing advertises.
+CONFIG_BT_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_MAX_BONDS=3
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_HANDLE_REPEAT_PAIRING_DELETION=y
+CONFIG_BT_NIMBLE_GATTC_AUTO_PAIR=y
+CONFIG_BT_NIMBLE_HID_SERVICE=y
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+CONFIG_BT_LE_EXT_ADV=n
+CONFIG_BT_LE_ENABLE_PERIODIC_ADV=n
+CONFIG_BT_LE_MAX_PERIODIC_SYNCS=0

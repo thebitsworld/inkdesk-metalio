@@ -62,6 +62,7 @@
 #include "link_radio.h"
 #include "lua_task.h"
 #include "recorder_view.h"
+#include "gb_app.h"
 #include "file_ops.h"
 #include "files_view.h"
 #include "gesture.h"
@@ -113,6 +114,7 @@ enum class Mode {
     Files,      // the file manager (Thêm › Quản lý tệp)
     Pokemon,    // Thêm › Pokémon: choosing the first companion, then its card
     Apps,       // Thêm › Ứng dụng: the Lua apps on the card (apps_app.h)
+    Game,       // Thêm › Game Boy (gb_app.h; owns the loop while open, standby through GbHost)
 };
 
 // Where the KOSync and OPDS screens go back to.
@@ -181,6 +183,7 @@ LastLift g_last_lift; // touch feed task only
 // samples: a press too. The chip repeats its last lift until the next touch,
 // so each lift counts once.
 void OnTouchContacts(int n, const int* ids, const int* lx, const int* ly, const bool* lifted) {
+    GbTouchContacts(n, ids, lx, ly, lifted); // the Game Boy's held buttons (nothing outside a game)
     uint32_t down = 0;
     for (int i = 0; i < n; ++i) {
         const uint32_t bit = 1u << (ids[i] & 0x0F);
@@ -401,6 +404,8 @@ public:
             break;
         case Mode::Apps:
             apps_app_.Touch(p.start_x, p.start_y, g);
+            break;
+        case Mode::Game: // GbApp::Run reads the touch itself
             break;
         case Mode::Desk:
             if (desk_.Touch(p.start_x, p.start_y, g, DeskData()) == DeskView::Event::kExit) GoTab(tab_);
@@ -1895,6 +1900,8 @@ public:
             if (k == kBoot) apps_app_.Back();
             else apps_app_.Key(k == kVolUp ? "up" : "down");
             break;
+        case Mode::Game: // GbApp::Run reads the keys itself
+            break;
         case Mode::Desk:
             if (k == kBoot) GoTab(tab_);
             else desk_.Touch(0, 0, k == kVolDown ? Gesture::kSwipeLeft : Gesture::kSwipeRight, DeskData());
@@ -2221,6 +2228,8 @@ private:
             break;
         case Mode::SyncChoice: // under the quick panel; the choice is not kept: the page, Wi-Fi off
             LeaveSync();
+            break;
+        case Mode::Game: // woken from standby inside the game: it draws itself (gb_app.cc)
             break;
         default:
             ShowLibrary();
@@ -2563,6 +2572,21 @@ private:
             mode_ = Mode::Apps;
             apps_app_.Open();
             break;
+        case ExploreView::Item::kGameBoy: {
+            if (!sd_ok_) {
+                DrawBanner("Cần thẻ nhớ: trò chơi nằm trong thư mục games trên thẻ");
+                break;
+            }
+            // Until the user leaves; standby, the power key and power off go
+            // through GbHost meanwhile (the .sav is written first).
+            mode_ = Mode::Game;
+            const GbApp::Exit exit = gb_app_.Run(sd_ok_);
+            mode_ = Mode::Explore;
+            NoteActivity();
+            if (exit == GbApp::Exit::kHome) GoTab(ui::Tab::kToday);
+            else ShowExplore();
+            break;
+        }
         case ExploreView::Item::kRecorder: {
             // Until the user leaves, or it was left idle for the standby time: then
             // the activity stays as old as it is, and MaybeStandby rests at once.
@@ -3175,6 +3199,22 @@ private:
     };
     PokemonHost pokemon_host_{*this};
     PokemonApp pokemon_app_{pokemon_host_};
+
+    // Thêm › Game Boy (gb_app.h) and what it asks of the app.
+    struct GbHost : GbApp::Host {
+        explicit GbHost(App& a) : app(a) {}
+        void Standby() override { app.Standby(); }
+        void PowerClick() override { app.OnPowerClick(); }
+        void BeforePowerOff() override { app.BeforePowerOff(); }
+        void WifiOff() override {
+            app.server_.Stop();
+            app.StopWifi();
+            app.UpdateStatusLine();
+        }
+        App& app;
+    };
+    GbHost gb_host_{*this};
+    GbApp gb_app_{gb_host_};
 
     // Thêm › Ứng dụng (apps_app.h) and what it asks of the app: Lua on its own
     // stack in PSRAM (lua_task.h), the radio for two-device play.

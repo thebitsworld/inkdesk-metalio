@@ -70,6 +70,64 @@ public:
     }
 };
 
+// inkdesk: fast session (metalio_panel_fast_begin/_end). Inside a session the
+// TPS65185 rails stay up between refreshes, saving its ~150 ms power-up
+// (wake, PWRUP and PG waits on I2C) per game update. Everything below is
+// guarded by s_panel_mutex.
+constexpr int64_t kFastIdleUs = 500 * 1000;           // rails off after this long without a refresh
+constexpr int64_t kFastRailsMaxUs = 60LL * 1000 * 1000; // and power-cycled at least this often
+bool s_fast_session = false;
+bool s_rails_on = false; // left powered after a refresh (only inside a session)
+int64_t s_rails_on_since = 0;
+int64_t s_last_refresh_us = 0;
+esp_timer_handle_t s_fast_idle_timer = nullptr;
+int s_game_count = 0; // timing summary of game refreshes
+int64_t s_game_total_us = 0;
+int64_t s_game_max_us = 0;
+
+void RailsHold(bool on) {
+#if CONFIG_PM_ENABLE
+    // No light sleep or clock change while the rails are up between refreshes.
+    if (on) {
+        if (s_pm_cpu) esp_pm_lock_acquire(s_pm_cpu);
+        if (s_pm_sleep) esp_pm_lock_acquire(s_pm_sleep);
+    } else {
+        if (s_pm_sleep) esp_pm_lock_release(s_pm_sleep);
+        if (s_pm_cpu) esp_pm_lock_release(s_pm_cpu);
+    }
+#else
+    (void)on;
+#endif
+}
+
+// Rails kept up by a session go down (panel mutex held).
+void RailsOffLocked() {
+    if (!s_rails_on) return;
+    epd_poweroff();
+    s_rails_on = false;
+    RailsHold(false);
+}
+
+void ArmFastIdleTimer() {
+    if (!s_fast_idle_timer) return;
+    esp_timer_stop(s_fast_idle_timer); // not running is fine
+    esp_timer_start_once(s_fast_idle_timer, kFastIdleUs);
+}
+
+// esp_timer task: a session whose app stopped refreshing (paused game, menu)
+// must not leave the rails up.
+void FastIdleTimerCb(void*) {
+    std::unique_lock<std::mutex> lock(s_panel_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return; // a refresh is running; it re-arms the timer when done
+    if (!s_rails_on) return;
+    const int64_t idle = esp_timer_get_time() - s_last_refresh_us;
+    if (idle + 2000 < kFastIdleUs) {
+        esp_timer_start_once(s_fast_idle_timer, kFastIdleUs - idle);
+        return;
+    }
+    RailsOffLocked();
+}
+
 // inkdesk: the canvas can be turned a quarter either way (Desk's landscape
 // face): 0 portrait, 1 landscape turned clockwise, 2 portrait upside
 // down, 3 landscape counter-clockwise.
@@ -124,6 +182,7 @@ EpdDrawMode ModeFor(metalio_refresh_t kind) {
     switch (kind) {
     case METALIO_REFRESH_GRAY: return MODE_GL16;
     case METALIO_REFRESH_FAST: return MODE_DU;
+    case METALIO_REFRESH_GAME: return MODE_DU4; // four-level DU ladder (my_waveform.c game_build)
     default: return MODE_GC16;
     }
 }
@@ -143,14 +202,24 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
     PanelPowerHold power_hold;
     const int64_t start = esp_timer_get_time();
 
-    metalio_touch_set_feed_paused(true); // TPS power-up shares the I2C bus with touch
-    epd_poweron();
+    // Session rails: power-cycle after kFastRailsMaxUs continuous, or if the TPS dropped out.
+    if (s_rails_on && (start - s_rails_on_since >= kFastRailsMaxUs || !epd_board_metalio_eink4_plus_tps_ok())) {
+        RailsOffLocked();
+    }
+    const bool rails_were_on = s_rails_on;
+    if (!rails_were_on) {
+        metalio_touch_set_feed_paused(true); // TPS power-up shares the I2C bus with touch
+        epd_poweron();
+        metalio_touch_set_feed_paused(false);
+    }
     if (s_first_frame) epd_lcd_prime_white_border(true);
-    metalio_touch_set_feed_paused(false);
 
     EpdDrawError result = EPD_DRAW_SUCCESS;
     if (!epd_board_metalio_eink4_plus_tps_ok()) {
         result = EPD_DRAW_EMPTY_LINE_QUEUE;
+    } else if (kind == METALIO_REFRESH_CLEAN && area != nullptr && !s_first_frame) {
+        // Area clean (game area): GC16 flash of every pixel in the area only.
+        result = epd_hl_update_area_full(hl, MODE_GC16, kTemperatureC, *area);
     } else if (kind == METALIO_REFRESH_CLEAN || s_first_frame) {
         // The panel state is unknown at boot: clear it before trusting the back buffer.
         result = epd_clear_checked();
@@ -182,11 +251,42 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
         epd_lcd_prime_white_border(false);
         if (result == EPD_DRAW_SUCCESS) s_first_frame = false;
     }
-    epd_poweroff();
+    const int64_t end = esp_timer_get_time();
+    s_last_refresh_us = end;
+    if (s_fast_session && result == EPD_DRAW_SUCCESS && epd_board_metalio_eink4_plus_tps_ok()) {
+        if (!s_rails_on) { // powered by this refresh: keep the rails up for the next one
+            RailsHold(true);
+            s_rails_on = true;
+            s_rails_on_since = start;
+        }
+        ArmFastIdleTimer();
+    } else {
+        epd_poweroff();
+        if (s_rails_on) {
+            s_rails_on = false;
+            RailsHold(false);
+        }
+    }
 
-    ESP_LOGI(TAG, "refresh kind=%d mode=0x%x %s in %lld ms -> 0x%x", static_cast<int>(kind),
-             static_cast<unsigned>(mode), area ? "area" : "screen",
-             static_cast<long long>((esp_timer_get_time() - start) / 1000), static_cast<unsigned>(result));
+    const int64_t took = end - start;
+    if (kind == METALIO_REFRESH_GAME) {
+        // At several updates a second a line per refresh would cost UART time: summarise.
+        ++s_game_count;
+        s_game_total_us += took;
+        s_game_max_us = std::max(s_game_max_us, took);
+        if (s_game_count >= 50 || result != EPD_DRAW_SUCCESS) {
+            ESP_LOGI(TAG, "game refresh x%d avg %lld ms max %lld ms (session=%d rails=%d) -> 0x%x", s_game_count,
+                     static_cast<long long>(s_game_total_us / s_game_count / 1000),
+                     static_cast<long long>(s_game_max_us / 1000), s_fast_session, s_rails_on,
+                     static_cast<unsigned>(result));
+            s_game_count = 0;
+            s_game_total_us = s_game_max_us = 0;
+        }
+    } else {
+        ESP_LOGI(TAG, "refresh kind=%d mode=0x%x %s in %lld ms%s -> 0x%x", static_cast<int>(kind),
+                 static_cast<unsigned>(mode), area ? "area" : "screen", static_cast<long long>(took / 1000),
+                 rails_were_on ? " (rails up)" : "", static_cast<unsigned>(result));
+    }
     return result == EPD_DRAW_SUCCESS ? ESP_OK : ESP_FAIL;
 }
 
@@ -195,6 +295,32 @@ esp_err_t Refresh(metalio_refresh_t kind, const EpdRect* area) {
 // inkdesk: metalio_standby.cc parks and restores the panel under the same lock.
 std::mutex& MetalioPanelMutex() {
     return s_panel_mutex;
+}
+
+// inkdesk: standby ends a fast session before it parks the TPS (panel mutex held).
+void MetalioPanelFastEndLocked() {
+    s_fast_session = false;
+    if (s_fast_idle_timer) esp_timer_stop(s_fast_idle_timer);
+    RailsOffLocked();
+}
+
+extern "C" esp_err_t metalio_panel_fast_begin(void) {
+    if (!s_status.epd) return ESP_ERR_INVALID_STATE;
+    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    if (metalio_standby_active()) return ESP_ERR_INVALID_STATE;
+    if (!s_fast_idle_timer) return ESP_ERR_NO_MEM; // no idle guard, no session
+    s_fast_session = true; // rails come up with the next refresh
+    return ESP_OK;
+}
+
+extern "C" void metalio_panel_fast_end(void) {
+    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    MetalioPanelFastEndLocked();
+}
+
+extern "C" bool metalio_panel_fast_active(void) {
+    std::lock_guard<std::mutex> lock(s_panel_mutex);
+    return s_fast_session;
 }
 
 extern "C" esp_err_t metalio_bsp_init(void) {
@@ -206,6 +332,14 @@ extern "C" esp_err_t metalio_bsp_init(void) {
     esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "panel_cpu", &s_pm_cpu);
     esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "panel_awake", &s_pm_sleep);
 #endif
+    const esp_timer_create_args_t idle_args = {
+        .callback = &FastIdleTimerCb,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "panel_fast_idle",
+        .skip_unhandled_events = true,
+    };
+    if (esp_timer_create(&idle_args, &s_fast_idle_timer) != ESP_OK) s_fast_idle_timer = nullptr;
     s_status.epd = MetalioEpd_Init();
     if (!s_status.epd) {
         ESP_LOGE(TAG, "panel init failed");
@@ -334,5 +468,9 @@ extern "C" int metalio_panel_vcom(void) {
 }
 
 extern "C" void metalio_bsp_power_off_pulse(void) {
+    if (s_status.epd) { // rails down through the TPS sequence, not by losing power
+        std::lock_guard<std::mutex> lock(s_panel_mutex);
+        MetalioPanelFastEndLocked();
+    }
     epd_board_metalio_eink4_plus_pwr_key_pulse_train();
 }
