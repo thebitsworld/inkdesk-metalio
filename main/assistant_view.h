@@ -40,6 +40,8 @@ private:
     void RefreshState();
     void RefreshConversation(bool final);
     void RefreshMic();
+    /** Audio is going (mic or answer): quick refreshes only. */
+    bool Live() const;
     bool StartSession();
     void SetTalk(bool down);
 

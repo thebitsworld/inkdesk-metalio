@@ -18,7 +18,9 @@
 
 namespace {
 
-constexpr size_t kXiaozhiMaxText = 3000; // bytes of a typed question sent to xiaozhi
+// A typed question goes to xiaozhi as if it had been heard: one line, short
+// (its server is built for spoken sentences).
+constexpr size_t kXiaozhiMaxText = 1500;
 
 // Push all of `pcm` into `ring`, waiting for room (the speaker drains it).
 bool PushAll(PcmRing* ring, const int16_t* pcm, size_t n, const std::atomic<bool>* cancel) {
@@ -82,13 +84,21 @@ public:
         xiaozhi::Link link;
         std::string error;
         if (!xiaozhi::Open(st.config, &link, &error)) return error;
-        std::string question = messages.empty() ? std::string() : messages.back().text;
+        std::string question;
+        for (const char c : messages.empty() ? std::string() : messages.back().text) {
+            if (c == '\n' || c == '\r' || c == '\t') {
+                if (!question.empty() && question.back() != ' ') question += ' ';
+            } else if (c != '"') {
+                question += c;
+            }
+        }
         if (question.size() > kXiaozhiMaxText) {
             size_t n = kXiaozhiMaxText;
             while (n > 0 && (static_cast<unsigned char>(question[n]) & 0xC0) == 0x80) --n;
             question.resize(n);
         }
-        link.ws.SendText(XzDetect(link.session_id, question));
+        const bool sent = link.ws.SendText(XzDetect(link.session_id, question));
+        ESP_LOGI(TAG, "xiaozhi text question: %u bytes %s", static_cast<unsigned>(question.size()), sent ? "sent" : "NOT sent");
         std::unique_ptr<OpusDecoderWrapper> decoder;
         if (audio) decoder = std::make_unique<OpusDecoderWrapper>(link.server_rate, 1, link.server_frame_ms);
         Resampler down(link.server_rate, 16000);
@@ -122,6 +132,7 @@ public:
             }
             XzMessage x;
             if (!XzParse(m.data, &x)) continue;
+            if (x.type != "mcp") ESP_LOGI(TAG, "xiaozhi: %s %s", x.type.c_str(), x.state.c_str());
             if (x.type == "tts") {
                 if (x.state == "sentence_start" && !x.text.empty()) {
                     on_text(x.text + " ");
@@ -146,6 +157,7 @@ public:
                 }
             }
         }
+        if (!error.empty()) ESP_LOGW(TAG, "xiaozhi text answer failed: %s", error.c_str());
         link.ws.Close();
         return error;
     }
@@ -306,9 +318,9 @@ void AiTextJob::Run(std::unique_ptr<AiProvider> provider, std::string system, st
         snap_.done = true;
         ++snap_.version;
     }
-    ESP_LOGI(TAG, "%s answered in %d ms: %u bytes%s", AiVendorId(provider->Vendor()),
+    ESP_LOGI(TAG, "%s answered in %d ms: %u bytes%s%s", AiVendorId(provider->Vendor()),
              static_cast<int>((esp_timer_get_time() - t0) / 1000), static_cast<unsigned>(raw.size()),
-             error.empty() ? "" : " (error)");
+             error.empty() ? "" : "; error: ", error.c_str()); // the reason only: never a key
 }
 
 AiTextJob::Snapshot AiTextJob::Get() const {

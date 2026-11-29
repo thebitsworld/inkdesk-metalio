@@ -22,7 +22,11 @@ using State = AiVoice::State;
 namespace {
 
 constexpr int64_t kHoldUs = 450 * 1000;    // held this long: talking (the vendor: ~500 ms)
-constexpr int64_t kRedrawUs = 1000 * 1000; // the conversation at most this often while it changes
+// A panel refresh holds both cores for ~0.4-0.7 s (the epd_prep tasks), which
+// starves the voice task: while the mic is on nothing but the button is
+// redrawn, and while the answer plays the text follows every few seconds
+// with the quick (black and white) refresh; the clean one comes after.
+constexpr int64_t kRedrawUs = 4000 * 1000;
 constexpr UiSize kText = UiSize::kBody;
 
 const char* StateText(State s) {
@@ -121,7 +125,8 @@ void AssistantView::Run(const Hooks& hooks) {
                 DrawState();
                 DrawButton();
                 RefreshState();
-                metalio_panel_refresh_area(METALIO_REFRESH_GRAY, button_.x - 6, button_.y - 6, button_.w + 12, button_.h + 12);
+                metalio_panel_refresh_area(Live() ? METALIO_REFRESH_FAST : METALIO_REFRESH_GRAY, button_.x - 6,
+                                           button_.y - 6, button_.w + 12, button_.h + 12);
             }
             if (lines_changed) {
                 if (view_.state != State::kActivation) page_from_end_ = 0; // follow the latest
@@ -129,7 +134,8 @@ void AssistantView::Run(const Hooks& hooks) {
             }
         }
         const bool busy = view_.state == State::kThinking || view_.state == State::kSpeaking;
-        if (convo_pending && (!busy || esp_timer_get_time() - convo_at >= kRedrawUs)) {
+        if (convo_pending && !talking_ && view_.state != State::kListening &&
+            (!busy || esp_timer_get_time() - convo_at >= kRedrawUs)) {
             convo_pending = false;
             convo_at = esp_timer_get_time();
             DrawConversation();
@@ -325,8 +331,14 @@ void AssistantView::DrawButton() {
                {button_.x + 120, button_.y, button_.w - 140, button_.h}, false, ink, paper);
 }
 
+bool AssistantView::Live() const {
+    return talking_ || view_.state == State::kListening || view_.state == State::kThinking ||
+           view_.state == State::kSpeaking;
+}
+
 void AssistantView::RefreshState() {
-    metalio_panel_refresh_area(METALIO_REFRESH_GRAY, state_.x, state_.y, state_.w, state_.h);
+    metalio_panel_refresh_area(Live() ? METALIO_REFRESH_FAST : METALIO_REFRESH_GRAY, state_.x, state_.y, state_.w,
+                               state_.h);
 }
 
 void AssistantView::RefreshConversation(bool final) {
@@ -336,5 +348,5 @@ void AssistantView::RefreshConversation(bool final) {
 void AssistantView::RefreshMic() {
     StatusBar();
     const Rect m = MicMark();
-    metalio_panel_refresh_area(METALIO_REFRESH_GRAY, m.x - 4, 0, m.w + 8, kStatusH);
+    metalio_panel_refresh_area(METALIO_REFRESH_FAST, m.x - 4, 0, m.w + 8, kStatusH); // quick: the mic is on
 }

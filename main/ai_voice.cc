@@ -26,6 +26,12 @@ namespace {
 constexpr int kFrame = 960;              // 60 ms at 16 kHz: one Opus frame, one uplink piece
 constexpr int kMaxTalkSamples = 16000 * 30; // a held button is cut after 30 s
 constexpr size_t kMaxLines = 40;
+// The answer's voice arrives in bursts, and a panel refresh holds both cores
+// for ~0.7 s: playback starts only with this much queued (or the whole answer
+// in), and when the queue runs dry mid-answer it waits for kRebuffer again.
+// What is written goes into the BSP's 2 s queue, which plays on through a refresh.
+constexpr size_t kPrebuffer = 16000 * 8 / 10; // 0.8 s
+constexpr size_t kRebuffer = 16000 * 4 / 10;  // 0.4 s
 constexpr const char* kGeminiLiveUrl =
     "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
@@ -701,6 +707,9 @@ void AiVoice::Run() {
     int frames_sent = 0;
     int64_t talk_at = 0, last_iter = 0, worst_gap = 0, worst_send = 0;
     size_t played = 0;
+    bool buffering = true;
+    size_t need = kPrebuffer;
+    int underruns = 0;
     std::vector<int16_t> frame(kFrame);
     int16_t out[480];
     size_t out_n = 0, out_at = 0; // popped from the ring, not yet written
@@ -710,6 +719,8 @@ void AiVoice::Run() {
         if (want && !talking) { // the button went down: talk over anything playing
             sh.ring.Clear();
             out_n = out_at = 0;
+            buffering = true;
+            need = kPrebuffer;
             metalio_audio_play_flush();
             s->Abort();
             sh.NewTurn();
@@ -760,7 +771,14 @@ void AiVoice::Run() {
         while (sh.PopResult(&r)) s->ToolResult(r.call, r.text, r.error);
         // The answer's voice to the speaker, without waiting (the mic is read in this loop too).
         bool wrote = false;
-        while (!talking) {
+        if (buffering && (sh.ring.Size() >= need || (s->TurnDone() && sh.ring.Size() > 0))) buffering = false;
+        if (!buffering && !talking && out_at == out_n && sh.ring.Size() == 0 && !s->TurnDone() && amp_on &&
+            metalio_audio_play_pending() < 16000 / 10) {
+            buffering = true; // ran dry mid-answer: gather some again before going on
+            need = kRebuffer;
+            ++underruns;
+        }
+        while (!talking && !buffering) {
             if (out_at == out_n) {
                 out_n = sh.ring.Pop(out, sizeof(out) / sizeof(out[0]));
                 out_at = 0;
@@ -786,9 +804,12 @@ void AiVoice::Run() {
         } else if (amp_on) {
             if (quiet_since == 0) quiet_since = Now();
             if (Now() - quiet_since > 400 * 1000) { // played out: the amplifier off until the next answer
-                ESP_LOGI(TAG, "played %u ms of answer (volume %d%%)", static_cast<unsigned>(played / 16),
-                         metalio_audio_volume());
+                ESP_LOGI(TAG, "played %u ms of answer (volume %d%%, ran dry %d times)", static_cast<unsigned>(played / 16),
+                         metalio_audio_volume(), underruns);
                 played = 0;
+                underruns = 0;
+                buffering = true;
+                need = kPrebuffer;
                 metalio_audio_play_finish(100);
                 amp_on = false;
             }
