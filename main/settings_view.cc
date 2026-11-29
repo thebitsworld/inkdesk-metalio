@@ -32,6 +32,7 @@ const Entry kEntries[] = {
     {nullptr, "Đèn nền", 4, SettingsView::Event::kNone},
     {nullptr, "Nghỉ và tắt máy", 5, SettingsView::Event::kNone},
     {"KẾT NỐI VÀ HỆ THỐNG", "Wi-Fi", -1, SettingsView::Event::kWifi},
+    {nullptr, "Trợ lý AI", -1, SettingsView::Event::kAi},
     {nullptr, "Đồng bộ KOReader", -1, SettingsView::Event::kSync},
     {nullptr, "Thư viện mạng", -1, SettingsView::Event::kOpds},
     {nullptr, "Ngày giờ", -1, SettingsView::Event::kClock},
@@ -202,6 +203,7 @@ void SettingsView::DrawTop() {
             switch (e.screen) {
             case Event::kWifi: value = status_.wifi; break;
             case Event::kSync: value = status_.sync; break;
+            case Event::kAi: value = status_.ai; break;
             case Event::kOpds: value = status_.opds; break;
             case Event::kClock: value = status_.clock; break;
             case Event::kUpdate: value = status_.version; break;

@@ -35,11 +35,12 @@ public:
         kHaptic,    // the key tick's strength changed
         kUpdate,    // the firmware update screen
         kTouchHaptic, // the touch tick's strength changed
+        kAi,          // Trợ lý AI (its own screen)
     };
 
     /** States shown on the first level (the app knows them). */
     struct Status {
-        std::string wifi, sync, opds, clock, desk_city, desk_agent, version;
+        std::string wifi, sync, opds, clock, desk_city, desk_agent, version, ai;
     };
     void SetStatus(const Status& s) { status_ = s; }
     /** VCOM read from the unit (mV) or 0: the black depth is then fixed. */

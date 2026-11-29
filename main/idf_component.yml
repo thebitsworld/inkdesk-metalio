@@ -3,3 +3,5 @@ dependencies:
   # component and version range as CloudZao v2.0.83. Smoke-tested by
   # audio_test.cc (the "Ghi âm" screen).
   78/esp-opus-encoder: "~2.4.1"
+  # WebSocket for the assistant: xiaozhi, Gemini Live, ChatGPT Realtime.
+  espressif/esp_websocket_client: "^1.5.0"

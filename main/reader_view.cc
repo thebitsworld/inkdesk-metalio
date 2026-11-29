@@ -66,6 +66,8 @@ constexpr int kCornerW = 110, kCornerH = 100;
 constexpr int kMenuMarkX = kW - kChromeX - 44;
 constexpr int kMenuSearchX = kMenuMarkX - 64;
 constexpr int kMenuSyncX = kMenuSearchX - 64;
+// "AI" (Giải thích / Dịch / Tóm tắt the page) left of the search or sync icon.
+int MenuAiX(bool sync) { return (sync ? kMenuSyncX : kMenuSearchX) - 70; }
 
 // A ribbon hanging from y: a band with a notch cut at its foot.
 void DrawRibbon(int x, int y, int w, int h, bool filled) {
@@ -136,6 +138,7 @@ int BarButtons(bool can_remove, BarButton* out) {
     out[n++] = {"Tra từ", ReaderView::SelectionAction::Lookup};
     out[n++] = {"Tô sáng", ReaderView::SelectionAction::Highlight};
     out[n++] = {"Ghi chú", ReaderView::SelectionAction::Note};
+    out[n++] = {"Hỏi AI", ReaderView::SelectionAction::Ai};
     if (can_remove) out[n++] = {"Xoá", ReaderView::SelectionAction::Remove};
     out[n++] = {"Huỷ", ReaderView::SelectionAction::Cancel};
     return n;
@@ -266,7 +269,7 @@ void ReaderView::Show(metalio_refresh_t refresh, bool push) {
     progress_pct_ = std::min(pct, 100u);
     if (selecting_) {
         // Action bar instead of the footer: one cell per button.
-        BarButton buttons[5];
+        BarButton buttons[6];
         const int n = BarButtons(can_remove_, buttons);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, METALIO_LOGICAL_H - kBarTop, 15);
         metalio_panel_fill_rect(0, kBarTop, METALIO_LOGICAL_W, 3, 0);
@@ -377,7 +380,10 @@ void ReaderView::DrawMenu(unsigned pct) {
     }
     DrawSearchIcon(kMenuSearchX + 20, kMenuChapterBase - 14);
     if (sync_enabled_) DrawSyncIcon(kMenuSyncX + 20, kMenuChapterBase - 14);
-    const int right_x = (sync_enabled_ ? kMenuSyncX : kMenuSearchX) - 16 - rw;
+    const int ai_x = MenuAiX(sync_enabled_);
+    ui::RoundFrame({ai_x, kMenuChapterBase - 36, 56, 40}, 10, 2, ui::kBlack);
+    ui::TextCenter(UiSize::kSmallBold, "AI", ai_x + 28, kMenuChapterBase - 7);
+    const int right_x = ai_x - 16 - rw;
     ui_.DrawLine(right, right_x, kMenuChapterBase);
     const TocEntry* chapter = CurrentChapter();
     const std::string title = EllipsizeLine(ui_, chapter ? chapter->label : book_->Title(), right_x - 24 - kChromeX);
@@ -633,6 +639,9 @@ ReaderView::MenuResult ReaderView::MenuTouch(int x, int y) {
         } else if (sync_enabled_ && x >= kMenuSyncX - 16) {
             menu_open_ = false;
             return MenuResult::Sync;
+        } else if (x >= MenuAiX(sync_enabled_) - 12) {
+            menu_open_ = false;
+            return MenuResult::Ai;
         }
         return MenuResult::Stay;
     }
@@ -862,7 +871,7 @@ void ReaderView::ShowSelection(size_t begin, size_t end, bool can_remove) {
 
 ReaderView::SelectionAction ReaderView::SelectionHit(int x, int y) const {
     if (!selecting_ || y < kBarTop) return SelectionAction::None;
-    BarButton buttons[5];
+    BarButton buttons[6];
     const int n = BarButtons(can_remove_, buttons);
     const int i = std::min(n - 1, std::max(0, x * n / METALIO_LOGICAL_W));
     return buttons[i].action;

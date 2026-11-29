@@ -1,0 +1,74 @@
+#pragma once
+
+// The assistant's settings, in NVS namespace "ai" (plain NVS: encrypting it
+// needs eFuses, which inkdesk never writes). The keys of Gemini, ChatGPT and
+// Claude are kept here only: never logged, never in a URL or a file on the
+// card; the screen shows their last four characters (AiKeyTail).
+// Thread-safe: the Wi-Fi page (book_server.cc) writes keys from its task.
+
+#include <mutex>
+#include <string>
+
+#include "ai_proto.h"
+
+class AiConfig {
+public:
+    static AiConfig& Get();
+    void Load();
+
+    /** The assistant used by the reader and the Trợ lý screen (default xiaozhi). */
+    AiVendor Provider() const;
+    void SetProvider(AiVendor v);
+
+    bool HasKey(AiVendor v) const;
+    std::string Key(AiVendor v) const;
+    /** Saved as given after AiCleanKey; false if it is not a plausible key. */
+    bool SetKey(AiVendor v, const std::string& key);
+    void ClearKey(AiVendor v);
+    std::string KeyTail(AiVendor v) const;
+
+    /** Text model ("" = AiDefaultModel). */
+    std::string Model(AiVendor v) const;
+    void SetModel(AiVendor v, const std::string& model);
+    /** Live voice model of Gemini / ChatGPT ("" = AiDefaultVoiceModel). */
+    std::string VoiceModel(AiVendor v) const;
+    void SetVoiceModel(AiVendor v, const std::string& model);
+
+    /** Who lends Claude a voice: kGemini, kChatGpt, or kXiaozhi for none. Only a vendor with a key counts. */
+    AiVendor ClaudeVoice() const;
+    void SetClaudeVoice(AiVendor v);
+
+    /** Read text answers aloud (with the provider's voice, or Claude's borrowed one). */
+    bool ReadAloud() const;
+    void SetReadAloud(bool on);
+
+    /** xiaozhi's OTA (configuration) address; "" = the public server. */
+    std::string XiaozhiServer() const;
+    void SetXiaozhiServer(const std::string& url);
+    /** Client-Id sent to xiaozhi, made once (a random UUID). */
+    std::string XiaozhiUuid();
+    /** Bound to an account at xiaozhi.me (seen once without an activation code). */
+    bool XiaozhiActivated() const;
+    void SetXiaozhiActivated(bool on);
+
+    /** Something changed (keys arriving from the web page), counted up. */
+    int Version() const;
+
+private:
+    AiConfig() = default;
+    std::string GetStr(const char* key) const; // under mu_
+    void PutStr(const char* key, const std::string& value);
+    void PutU8(const char* key, int value);
+
+    mutable std::mutex mu_;
+    bool loaded_ = false;
+    int provider_ = 0;
+    int claude_voice_ = 0;
+    bool read_aloud_ = false;
+    bool activated_ = false;
+    int version_ = 0;
+    std::string keys_[static_cast<int>(AiVendor::kCount)];
+    std::string models_[static_cast<int>(AiVendor::kCount)];
+    std::string voice_models_[static_cast<int>(AiVendor::kCount)];
+    std::string server_, uuid_;
+};

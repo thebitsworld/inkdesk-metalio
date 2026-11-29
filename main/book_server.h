@@ -23,6 +23,14 @@ public:
     uint64_t Bytes() const; // under the server's lock (written by its task)
     /** The file that must not be deleted or renamed (the open book, full path); "" none. */
     void SetProtected(const std::string& abs_path);
+    /**
+     * The "Trợ lý AI" page (/ai) for pasting keys: served while `code` is
+     * set, and a key is taken only with that code (the device's QR code
+     * carries it). "" closes the page.
+     */
+    void SetAiPairing(const std::string& code);
+    /** Vendors whose key arrived since SetAiPairing (newest last). */
+    std::vector<std::string> AiReceived() const;
 
 private:
     void* handle_ = nullptr;

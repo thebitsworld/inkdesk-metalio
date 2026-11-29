@@ -48,3 +48,7 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 
 # Updates without the cable: a new image stays only once it ran properly (main/updater.h).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# The assistant's TLS (two connections at once: an answer and its voice)
+# allocates in PSRAM, as the vendor firmware does; internal RAM stays for Wi-Fi.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

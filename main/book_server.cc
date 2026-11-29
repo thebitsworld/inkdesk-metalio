@@ -1,5 +1,6 @@
 #include "book_server.h"
 
+#include "ai_config.h"
 #include "file_ops.h"
 #include "metalio_bsp.h"
 #include "net_util.h"
@@ -24,6 +25,8 @@ std::vector<std::string> g_received;
 uint64_t* g_bytes = nullptr;
 std::string g_protected; // full path of the open book
 std::string g_hostname;  // the device's DHCP name, an allowed Host
+std::string g_ai_code;   // the pairing code of the "Trợ lý AI" page ("" while it is closed)
+std::vector<std::string> g_ai_received; // vendors whose key arrived
 
 std::string UrlDecode(const std::string& s) {
     std::string out;
@@ -166,6 +169,86 @@ ls('/');</script></body></html>)HTML";
 esp_err_t GetPage(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, kPage, HTTPD_RESP_USE_STRLEN);
+}
+
+// "Trợ lý AI": paste a key from a phone (the device's QR code opens
+// /ai?c=<code>). The key travels in the POST body only, never in a URL, and
+// is neither logged nor written to the card.
+const char kAiPage[] = R"HTML(<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>inkdesk · Trợ lý AI</title>
+<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:16px auto;padding:0 14px;color:#111}
+h1{font-size:20px}label{display:block;margin:14px 0 4px;font-weight:600}select,input{width:100%;box-sizing:border-box;
+font-size:16px;padding:9px;border:2px solid #111;border-radius:10px}button{margin-top:18px;font-size:16px;padding:10px 20px;
+border:0;border-radius:20px;background:#111;color:#fff}#log{margin-top:14px;font-size:15px}small{color:#555}</style></head>
+<body><h1>inkdesk · Trợ lý AI</h1><p><small>Dán key của bạn. Key chỉ lưu trong máy đọc sách (không ghi ra thẻ nhớ); màn hình chỉ hiện 4 ký tự cuối.</small></p>
+<label>Hãng</label><select id="v"><option value="gemini">Gemini (Google AI Studio)</option>
+<option value="openai">ChatGPT (OpenAI)</option><option value="claude">Claude (Anthropic)</option></select>
+<label>Key</label><input id="k" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Dán key vào đây">
+<label>Mô hình <small>(để trống: mặc định, bản nhanh và rẻ)</small></label><input id="m" autocapitalize="off" spellcheck="false">
+<button onclick="go()">Lưu vào máy</button><p id="log"></p>
+<script>const c=new URLSearchParams(location.search).get('c')||'';
+async function go(){const k=document.getElementById('k').value.trim();if(!k){log('Chưa dán key');return}
+const b='c='+encodeURIComponent(c)+'&v='+document.getElementById('v').value+'&k='+encodeURIComponent(k)+'&m='+encodeURIComponent(document.getElementById('m').value.trim());
+const r=await fetch('/api/ai',{method:'POST',headers:{'X-Inkdesk':'1','Content-Type':'application/x-www-form-urlencoded'},body:b});
+log(await r.text());if(r.ok)document.getElementById('k').value=''}
+function log(s){document.getElementById('log').textContent=s}</script></body></html>)HTML";
+
+esp_err_t GetAiPage(httpd_req_t* req) {
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        if (g_ai_code.empty()) return Fail(req, HTTPD_404_NOT_FOUND, "Mở Cài đặt › Trợ lý AI › Dán key trên máy trước");
+    }
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, kAiPage, HTTPD_RESP_USE_STRLEN);
+}
+
+// A form field of an urlencoded body, decoded.
+std::string FormField(const std::string& body, const char* key) {
+    const std::string k = std::string(key) + "=";
+    size_t at = 0;
+    while (at < body.size()) {
+        size_t end = body.find('&', at);
+        if (end == std::string::npos) end = body.size();
+        if (body.compare(at, k.size(), k) == 0) return UrlDecode(body.substr(at + k.size(), end - at - k.size()));
+        at = end + 1;
+    }
+    return {};
+}
+
+esp_err_t PostAi(httpd_req_t* req) {
+    if (!FromOurPage(req)) return Fail(req, HTTPD_403_FORBIDDEN, "forbidden");
+    if (req->content_len == 0 || req->content_len > 2048) return Fail(req, HTTPD_400_BAD_REQUEST, "bad request");
+    std::string body(req->content_len, ' ');
+    size_t got = 0;
+    while (got < body.size()) {
+        const int n = httpd_req_recv(req, body.data() + got, body.size() - got);
+        if (n <= 0) return Fail(req, HTTPD_400_BAD_REQUEST, "bad request");
+        got += static_cast<size_t>(n);
+    }
+    std::string code;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        code = g_ai_code;
+    }
+    const std::string sent = FormField(body, "c");
+    // Compared in full whatever the first difference (no timing hint).
+    bool same = !code.empty() && sent.size() == code.size();
+    for (size_t i = 0; same && i < code.size(); ++i) same &= sent[i] == code[i];
+    unsigned diff = 0;
+    for (size_t i = 0; i < std::min(sent.size(), code.size()); ++i) diff |= static_cast<unsigned char>(sent[i] ^ code[i]);
+    if (!same || diff != 0) return Fail(req, HTTPD_403_FORBIDDEN, "Mã không đúng: quét lại mã QR trên máy");
+    AiVendor v;
+    if (!AiVendorFromId(FormField(body, "v"), &v) || v == AiVendor::kXiaozhi) return Fail(req, HTTPD_400_BAD_REQUEST, "Hãng lạ");
+    AiConfig& cfg = AiConfig::Get();
+    if (!cfg.SetKey(v, FormField(body, "k"))) return Fail(req, HTTPD_400_BAD_REQUEST, "Key không hợp lệ (dán đủ, không có dấu cách)");
+    const std::string model = FormField(body, "m");
+    if (!model.empty()) cfg.SetModel(v, model);
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_ai_received.push_back(AiVendorName(v));
+    }
+    return httpd_resp_sendstr(req, (std::string("Đã lưu key ") + AiVendorName(v) + " (" + cfg.KeyTail(v) + ")").c_str());
 }
 
 esp_err_t GetList(httpd_req_t* req) {
@@ -328,6 +411,8 @@ bool BookServer::Start() {
         {"/api/delete", HTTP_POST, PostDelete},
         {"/api/rename", HTTP_POST, PostRename},
         {"/api/mkdir", HTTP_POST, PostMkdir},
+        {"/ai", HTTP_GET, GetAiPage},
+        {"/api/ai", HTTP_POST, PostAi},
     };
     for (const auto& r : routes) {
         httpd_uri_t u = {};
@@ -360,6 +445,17 @@ uint64_t BookServer::Bytes() const {
 std::vector<std::string> BookServer::Received() const {
     std::lock_guard<std::mutex> lock(g_mu);
     return g_received;
+}
+
+void BookServer::SetAiPairing(const std::string& code) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_ai_code = code;
+    g_ai_received.clear();
+}
+
+std::vector<std::string> BookServer::AiReceived() const {
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_ai_received;
 }
 
 void BookServer::SetProtected(const std::string& abs_path) {
