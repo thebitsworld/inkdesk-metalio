@@ -137,14 +137,18 @@ bool DecodeJpeg(const uint8_t* data, size_t size, int max_w, int max_h, GrayImag
         int tw, th;
         FitSize(jd.width, jd.height, max_w, max_h, &tw, &th);
         // TJpgDec can descale by 1/2, 1/4, 1/8 while decoding: take the
-        // strongest that still leaves at least the target size.
+        // strongest that still leaves at least the target size. A descaled
+        // image is width >> scale wide, rounded down: TJpgDec drops the right
+        // and bottom pixels that do not fill a whole output pixel (a rounded-up
+        // size left a column and row the scaler counted but never filled: a
+        // dark edge).
         uint8_t scale = 0;
-        while (scale < 3 && ((jd.width + (2u << scale) - 1) >> (scale + 1)) >= static_cast<unsigned>(tw) &&
-               ((jd.height + (2u << scale) - 1) >> (scale + 1)) >= static_cast<unsigned>(th)) {
+        while (scale < 3 && (static_cast<unsigned>(jd.width) >> (scale + 1)) >= static_cast<unsigned>(tw) &&
+               (static_cast<unsigned>(jd.height) >> (scale + 1)) >= static_cast<unsigned>(th)) {
             ++scale;
         }
-        const int sw = (jd.width + (1 << scale) - 1) >> scale;
-        const int sh = (jd.height + (1 << scale) - 1) >> scale;
+        const int sw = jd.width >> scale;
+        const int sh = jd.height >> scale;
         if (!down.Init(sw, sh, tw, th)) {
             *error = "out of memory";
         } else if ((r = jd_decomp(&jd, JpegOutput, scale)) != JDR_OK) {

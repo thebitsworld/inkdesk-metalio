@@ -1444,8 +1444,9 @@ BattleTurnResult PokemonService::resolveBattleTurn(BattleCombatant& player, Batt
                     opponentCanBeForcedOut);
 }
 
-BattleTurnResult PokemonService::resolveOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent) {
-  return stepOpponentOnlyTurn(player, opponent, random_);
+BattleTurnResult PokemonService::resolveOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent,
+                                                         const bool wildEncounter) {
+  return stepOpponentOnlyTurn(player, opponent, random_, wildEncounter);
 }
 
 BattleTurnResult PokemonService::resolvePlayerOnlyTurn(BattleCombatant& player, BattleCombatant& opponent,

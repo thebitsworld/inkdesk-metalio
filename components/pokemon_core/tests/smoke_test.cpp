@@ -165,6 +165,24 @@ int main() {
   turn = stepBattle(quick, pidgey, 0, zero, /*wildEncounter=*/true);
   CHECK(turn.playerFirst && turn.opponent.event == BattleLogEvent::ForcedSwitch);
   CHECK(quick.currentHp == 1 && turn.outcome == BattleOutcome::InProgress);
+  //    The same after a turn of the wild Pokemon's own (a ball that missed, a
+  //    switch, an item): no tick after it left - that one fainted the player's
+  //    Pokemon, saved at 0 HP, in a battle already over.
+  for (const uint8_t leaveMove : {uint8_t{100}, uint8_t{18}}) {  // Teleport, Whirlwind
+    BattleCombatant sick = combatant(19, 5, 33);
+    sick.status = Ailment::Poison;
+    sick.currentHp = 1;
+    BattleCombatant leaver = combatant(63, 30, leaveMove);
+    turn = stepOpponentOnlyTurn(sick, leaver, zero, /*wildEncounter=*/true);
+    CHECK(turn.opponent.event == BattleLogEvent::Teleported || turn.opponent.event == BattleLogEvent::ForcedSwitch);
+    CHECK(sick.currentHp == 1 && turn.outcome == BattleOutcome::InProgress);
+    BattleCombatant sick2 = combatant(19, 5, 33);  // a trainer's: the turn ends as usual
+    sick2.status = Ailment::Poison;
+    sick2.currentHp = 1;
+    BattleCombatant leaver2 = combatant(63, 30, leaveMove);
+    turn = stepOpponentOnlyTurn(sick2, leaver2, zero);
+    CHECK(sick2.currentHp == 0 && turn.outcome == BattleOutcome::OpponentWon);
+  }
 
   // 10. In a trainer battle, a Pokemon blown away by Roar/Whirlwind before it
   //     acted no longer makes its move - on either side.

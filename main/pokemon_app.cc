@@ -201,8 +201,16 @@ void PokemonApp::Close() {
     closed_ = true;
 }
 
+void PokemonApp::ClearReceived() {
+    const ServiceStatus st = Game().clearReceivedItems();
+    // A card that reads but will not take a write: the list stays saved, and showing it again on every way out
+    // of the message (OK, Back, the main screen) would leave no way out of the game at all.
+    if (st != ServiceStatus::Ok && st != ServiceStatus::NotApplicable) received_unclearable_ = true;
+}
+
 void PokemonApp::Open() {
     closed_ = false;
+    received_unclearable_ = false;
     battle_.reset(); // a battle left mid-way (the quick panel, USB) is over: it is not on screen any more
     prefs_ = LoadPrefs();
     const ServiceStatus st = Game().loadSnapshot(snap_);
@@ -253,7 +261,7 @@ void PokemonApp::ShowNext() {
     }
     bool received = false;
     for (uint8_t n : snap_.state.receivedItems) received = received || n > 0;
-    if (!received && pendingEventFront(snap_.state)) ShowEvent();
+    if ((!received || received_unclearable_) && pendingEventFront(snap_.state)) ShowEvent();
     else ShowHub(); // lists the items received first
 }
 
@@ -320,7 +328,7 @@ void PokemonApp::ShowHub() {
     // Items that arrived while reading are listed once.
     bool any = false;
     for (uint8_t n : snap_.state.receivedItems) any = any || n > 0;
-    if (any) {
+    if (any && !received_unclearable_) {
         ShowNotice();
         return;
     }
@@ -1167,7 +1175,7 @@ void PokemonApp::Back() {
     case Screen::MoveLearn: page_ = 0; ShowHub(); break;
     case Screen::Message:
         if (clear_received_) { // the items notice: seen, even if left with BOOT
-            Game().clearReceivedItems();
+            ClearReceived();
             clear_received_ = false;
         }
         AfterMessage();
@@ -1281,7 +1289,7 @@ void PokemonApp::Touch(int x, int y, Gesture g) {
     case Screen::Message:
         if (hit.kind != PokemonView::Kind::kOption) return;
         if (clear_received_) {
-            Game().clearReceivedItems();
+            ClearReceived();
             clear_received_ = false;
         }
         AfterMessage();

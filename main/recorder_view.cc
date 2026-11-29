@@ -51,7 +51,7 @@ void PutLe(FILE* f, uint32_t v, int bytes) {
 
 } // namespace
 
-void RecorderView::Run(bool sd_ok) {
+bool RecorderView::Run(bool sd_ok) {
     sd_ok_ = sd_ok;
     audio_ok_ = false;
     state_ = State::kIdle;
@@ -83,9 +83,14 @@ void RecorderView::Run(bool sd_ok) {
 
     bool was_down[3] = {MetalioKeys_IsDown(0), MetalioKeys_IsDown(1), MetalioKeys_IsDown(2)};
     bool leave = false;
+    bool idle = false;
+    // The app's standby timer does not run in here: left alone, the screen
+    // would keep the I2S path (and its PM lock) up until the battery is flat.
+    int64_t last_input = esp_timer_get_time();
     while (!leave) {
         metalio_touch_point_t p;
         if (metalio_touch_read(&p)) {
+            last_input = esp_timer_get_time();
             if (p.raw_y >= kTouchKeyY) { // a touch key: the left one goes back
                 WaitRelease();
                 leave = p.raw_x < 150;
@@ -108,17 +113,28 @@ void RecorderView::Run(bool sd_ok) {
         for (int k = 0; k < 3; ++k) {
             const bool down = MetalioKeys_IsDown(k);
             if (down && !was_down[k]) {
+                last_input = esp_timer_get_time();
                 if (k == 0) leave = true; // BOOT: back
                 else StepVolume(k == 1 ? 1 : -1);
             }
             was_down[k] = down;
         }
-        if (MetalioKeys_HasPowerClick()) leave = true; // the app rests on it
+        // The power key as soon as it goes down: its click (rest) and its long
+        // press (power off) are latched by the key task and handled by the
+        // app once we are out; waiting here for the click would ignore a hold.
+        if (MetalioKeys_HasPowerClick() || MetalioKeys_IsDown(3)) leave = true;
+        if (!leave && esp_timer_get_time() - last_input >= Settings::Get().StandbyAfterUs()) {
+            ESP_LOGI(TAG, "idle: leaving");
+            leave = idle = true;
+        }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     metalio_audio_close();
     heap_caps_free(clip_);
     clip_ = nullptr;
+    // BOOT still down would reach the app's key loop as a fresh press.
+    for (int i = 0; i < 100 && MetalioKeys_IsDown(0); ++i) vTaskDelay(pdMS_TO_TICKS(20));
+    return idle;
 }
 
 void RecorderView::DrawAll() {
@@ -301,11 +317,26 @@ void RecorderView::Play() {
     bool stopped = false;
     int64_t next_live = esp_timer_get_time() + kLiveEveryUs;
     metalio_touch_point_t p;
+    // The queue only drains while the chip clocks I2S: if it stops (the chip
+    // reset), give up instead of waiting here for a touch.
+    int last_played = -1; // sent minus still queued: grows while the DMA takes samples
+    int64_t last_progress = esp_timer_get_time();
     while (sent < samples_ || metalio_audio_play_pending() > 0) {
         if (sent < samples_) sent += static_cast<int>(metalio_audio_write(clip_ + sent, samples_ - sent, 0));
         if (metalio_touch_read(&p)) { // a touch stops it
             metalio_audio_play_flush();
             WaitRelease();
+            stopped = true;
+            break;
+        }
+        const size_t pending = metalio_audio_play_pending();
+        const int played = sent - static_cast<int>(pending);
+        if (played != last_played) {
+            last_played = played;
+            last_progress = esp_timer_get_time();
+        } else if (esp_timer_get_time() - last_progress > 1000 * 1000) {
+            ESP_LOGW(TAG, "playback stalled (%u queued): no I2S clock", static_cast<unsigned>(pending));
+            metalio_audio_play_flush();
             stopped = true;
             break;
         }
@@ -360,7 +391,8 @@ bool RecorderView::SaveWav(std::string* path) {
     PutLe(f, 16, 2);       // bits per sample
     fwrite("data", 1, 4, f);
     PutLe(f, data, 4);
-    const bool ok = fwrite(clip_, 2, samples_, f) == static_cast<size_t>(samples_); // little-endian already
+    // ferror: the header's fputc / fwrite results are not checked one by one.
+    const bool ok = fwrite(clip_, 2, samples_, f) == static_cast<size_t>(samples_) && !ferror(f); // little-endian already
     const bool closed = fclose(f) == 0;
     if (!ok || !closed) {
         ESP_LOGW(TAG, "write failed: %s", name);

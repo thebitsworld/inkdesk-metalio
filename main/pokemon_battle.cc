@@ -471,9 +471,8 @@ void PokemonBattle::Fight(int slot) {
 
 void PokemonBattle::AfterTurn(const BattleTurnResult& r) {
     if (r.opponent.event == BattleLogEvent::Teleported) { // only in the wild (SettleForBattleKind): it flees
-        // Ahead of the outcome: after its Teleport in a turn of its own (a ball, a switch, an item) the end-of-turn
-        // poison tick can still faint the player's Pokémon, and that must not force a switch into a battle against
-        // a Pokémon that has already left.
+        // Ahead of the outcome: whatever else the turn says, a Pokémon that has already left is not fought on (the
+        // engine skips the end-of-turn tick after it, in a turn of its own too - stepOpponentOnlyTurn's wildEncounter).
         uint32_t c = 0;
         game_.resolveEncounter(EncounterChoice::Pass, c);
         Refresh();
@@ -668,7 +667,7 @@ void PokemonBattle::Throw(BallKind ball) {
     SavePlayer();
     Refresh();
     if (!caught) {
-        BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
+        BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_, kind_ == Kind::Wild);
         SettleForBattleKind(r);
         SavePlayer();
         const std::string o = Action(opponent_, player_, r.opponent);
@@ -719,7 +718,7 @@ void PokemonBattle::Run() {
         Finish(End::Ran, "Bạn đã chạy thoát an toàn.");
         return;
     }
-    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
+    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_, kind_ == Kind::Wild);
     SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);
@@ -742,7 +741,7 @@ bool PokemonBattle::Switch(int slot) {
         log_ = go;
         return true;
     }
-    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
+    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_, kind_ == Kind::Wild);
     SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);
@@ -753,7 +752,7 @@ bool PokemonBattle::Switch(int slot) {
 
 // The player used its turn on something else (an item): the opponent acts alone.
 void PokemonBattle::OpponentTurnAfter(const std::string& line) {
-    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_);
+    BattleTurnResult r = game_.resolveOpponentOnlyTurn(player_, opponent_, kind_ == Kind::Wild);
     SettleForBattleKind(r);
     SavePlayer();
     const std::string o = Action(opponent_, player_, r.opponent);

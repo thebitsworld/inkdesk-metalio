@@ -105,7 +105,7 @@ StaticSemaphore_t s_done_storage;
 SemaphoreHandle_t s_done = nullptr;
 Queue s_capture, s_play;
 
-std::atomic<bool> s_open{false}, s_stop{false}, s_capturing{false}, s_pa_on{false}, s_flush{false};
+std::atomic<bool> s_open{false}, s_stop{false}, s_capturing{false}, s_pa_on{false}, s_pa_known{false}, s_flush{false};
 std::atomic<uint32_t> s_blocks{0};          // DMA blocks read since open
 std::atomic<size_t> s_dropped{0};
 std::atomic<int> s_peak_play{0}, s_peak_cap{0}; // since the last metalio_audio_level()
@@ -171,10 +171,14 @@ void IoTask(void*) {
 }
 
 void SetPa(bool on) {
-    if (s_pa_on.load() == on) return;
+    if (s_pa_known.load() && s_pa_on.load() == on) return;
     const esp_err_t err = epd_board_metalio_eink4_plus_pa_set(on);
-    if (err == ESP_OK) s_pa_on.store(on);
-    else ESP_LOGW(TAG, "amplifier %s failed: %s", on ? "on" : "off", esp_err_to_name(err));
+    // A failed write leaves the pin unknown (the expander keeps the wanted
+    // level and applies it with its next write), so the next call of either
+    // kind goes to the expander again instead of trusting s_pa_on.
+    s_pa_on.store(on);
+    s_pa_known.store(err == ESP_OK);
+    if (err != ESP_OK) ESP_LOGW(TAG, "amplifier %s failed: %s", on ? "on" : "off", esp_err_to_name(err));
 }
 
 // Everything open() may have made, in reverse; s_api held.

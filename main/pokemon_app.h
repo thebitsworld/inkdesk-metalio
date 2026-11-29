@@ -118,6 +118,7 @@ private:
     void ShowMoveLearn();
     void Show(const std::string& title, const std::string& text, Screen next); // a message, then `next`
     void AfterMessage(); // the message is closed: on to `message_next_`
+    void ClearReceived(); // the items notice was seen: clear the list (remembered when the card would not take it)
     void ShowBattle(bool full = false);
     void ShowBattleEnd();
     void ShowNotice();
@@ -187,6 +188,7 @@ private:
     std::vector<uint8_t> bag_items_;       // the items listed in the bag / offered in a battle
     int battle_bag_page_ = 0;              // the page of the battle bag, when its items need more buttons than fit
     bool clear_received_ = false;          // the message on screen lists items to clear on OK
+    bool received_unclearable_ = false;    // clearing that list failed since Open(): it is not shown again
     uint8_t battle_item_ = 0;              // the medicine being used in a battle
     int battle_target_ = 0;                // the party member it goes to
     bool import_from_choose_ = false;      // the save import was asked from the first-companion (or save error) screen

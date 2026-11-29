@@ -2355,7 +2355,8 @@ BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, 
   return result;
 }
 
-BattleTurnResult stepOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent, const RandomSource& random) {
+BattleTurnResult stepOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent, const RandomSource& random,
+                                      const bool wildEncounter) {
   BattleTurnResult result{};
   if (player.currentHp == 0 || opponent.currentHp == 0) {
     result.outcome = player.currentHp == 0 ? BattleOutcome::OpponentWon : BattleOutcome::PlayerWon;
@@ -2384,6 +2385,14 @@ BattleTurnResult stepOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& 
     // matching stepBattle()'s mutual-KO ruling.
     if (opponent.currentHp == 0) faintCombatant(opponent, player, result.opponent.event);
     result.outcome = BattleOutcome::OpponentWon;
+    return result;
+  }
+  // The wild Pokemon teleported away, or blew the player out of the battle:
+  // over on the spot, as in stepBattle() - no poison/burn/Leech Seed tick
+  // after it has left (one could faint the player's Pokemon, saved as such,
+  // in a battle that already ended).
+  if (wildEncounter && (result.opponent.event == BattleLogEvent::Teleported ||
+                        result.opponent.event == BattleLogEvent::ForcedSwitch)) {
     return result;
   }
 
