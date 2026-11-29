@@ -53,8 +53,24 @@ public:
             if (!d.error.empty()) stream_error = d.error;
             return d.error.empty();
         };
-        const AiHttpResult r =
-            AiHttp(req, [&](const char* data, size_t len) { return sse.Feed(data, len, on_event); }, cancel);
+        bool streamed = false;
+        AiHttpResult r;
+        // Busy (503, 500, 429 "high demand", seen on Gemini): tried again twice, a few seconds apart.
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (attempt > 0) {
+                ESP_LOGW(TAG, "%s busy (%d), again in %d s", AiVendorId(v_), r.status, 2 * attempt);
+                for (int i = 0; i < 20 * attempt; ++i) {
+                    if (cancel && cancel->load()) return {};
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+            }
+            r = AiHttp(req, [&](const char* data, size_t len) {
+                streamed = true;
+                return sse.Feed(data, len, on_event);
+            }, cancel);
+            const bool busy = r.status == 503 || r.status == 500 || r.status == 429;
+            if (!busy || streamed) break;
+        }
         if (r.status == -1) return {};
         if (r.status >= 200 && r.status < 300) sse.Finish(on_event);
         if (r.status <= 0) return r.error;

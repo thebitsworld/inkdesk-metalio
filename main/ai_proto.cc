@@ -128,7 +128,8 @@ const char* AiDefaultModel(AiVendor v) {
 
 std::vector<std::string> AiModelChoices(AiVendor v) {
     switch (v) {
-    case AiVendor::kGemini: return {"gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-2.5-flash"};
+    // 2.5 is closed to new keys (Google points to 3.8 Flash and 3.5 Flash-Lite).
+    case AiVendor::kGemini: return {"gemini-3.8-flash", "gemini-3.5-flash-lite"};
     case AiVendor::kChatGpt: return {"gpt-5-mini", "gpt-5-nano", "gpt-5", "gpt-4.1-mini"};
     case AiVendor::kClaude: return {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"};
     default: return {};
@@ -238,7 +239,7 @@ std::string AiPlainText(const std::string& s) {
 
 std::vector<std::string> AiVoiceModelChoices(AiVendor v) {
     switch (v) {
-    case AiVendor::kGemini: return {AiDefaultVoiceModel(v), "gemini-live-2.5-flash-preview"};
+    case AiVendor::kGemini: return {AiDefaultVoiceModel(v)};
     case AiVendor::kChatGpt: return {AiDefaultVoiceModel(v), "gpt-realtime-mini"};
     default: return {};
     }

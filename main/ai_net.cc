@@ -18,6 +18,11 @@ namespace {
 
 constexpr int kConnectMs = 15000;
 constexpr int kReadSliceMs = 300; // a read waits this long, then the cancel flag is checked
+// The first bytes of an answer: a model that thinks first (effort Vừa / Cao)
+// may say nothing for a while (seen: over 15 s on gemini-3.8-flash). Waited
+// for in slices, so a cancel is seen.
+constexpr int kHeaderSliceMs = 2000;
+constexpr int kHeaderWaitMs = 90000;
 constexpr size_t kMaxErrorBody = 8 * 1024;
 constexpr size_t kMaxWsQueue = 4 * 1024 * 1024; // queued messages, bytes (PSRAM)
 constexpr size_t kMaxWsMessage = 1024 * 1024;
@@ -89,8 +94,18 @@ AiHttpResult AiHttp(const AiRequest& r, const std::function<bool(const char*, si
         }
         sent += static_cast<size_t>(n);
     }
-    if (esp_http_client_fetch_headers(c.get()) < 0) {
-        res.error = "Máy chủ không trả lời";
+    esp_http_client_set_timeout_ms(c.get(), kHeaderSliceMs);
+    int64_t got = -ESP_ERR_HTTP_EAGAIN;
+    for (int waited = 0; got == -ESP_ERR_HTTP_EAGAIN && waited < kHeaderWaitMs; waited += kHeaderSliceMs) {
+        if (cancel && cancel->load()) {
+            esp_http_client_close(c.get());
+            res.status = -1;
+            return res;
+        }
+        got = esp_http_client_fetch_headers(c.get());
+    }
+    if (got < 0) {
+        res.error = got == -ESP_ERR_HTTP_EAGAIN ? "Máy chủ không trả lời sau 90 giây" : "Máy chủ không trả lời";
         esp_http_client_close(c.get());
         return res;
     }
