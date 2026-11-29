@@ -2,9 +2,12 @@
 // (local amplifier + microphone). After CloudZao v2.0.83 (MIT)
 // common/audio/bluetooth/bt_audio_codec.cc and bluetooth_audio.cc:
 //   - I2S duplex, ESP as slave (the chip drives BCLK/WS), 16 kHz, Philips,
-//     32-bit stereo slots; no bclk_div (the vendor warns against it).
+//     32-bit stereo slots. bclk_div 8: the driver's slave minimum (it raised
+//     the vendor's unset value to 8 with a warning; same clocking).
 //   - Capture: the left slot is the microphone (the vendor's channel 0; the
 //     right one is its playback reference), 32-bit >> 12, clipped to 16 bit.
+//     Checked on the device 29 Nov 2026: speech peaks 2300..16800 on the
+//     left, 0 on the right; 160000 samples in 10.13 s, none dropped.
 //   - Playback: each mono sample into both slots, scaled by (volume/100)^2
 //     << 16 (the AT volume command is unconfirmed: software volume).
 //   - PA_EN (TCA P0.4) only while playing; the shared P14 rail stays on as
@@ -216,6 +219,9 @@ esp_err_t StartI2s() {
     std.clk_cfg.ext_clk_freq_hz = 0;
 #endif
     std.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+#if SOC_I2S_HW_VERSION_2
+    std.clk_cfg.bclk_div = 8; // slave: the driver's minimum (it sets 8 itself, with a warning)
+#endif
     std.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
     std.gpio_cfg.mclk = I2S_GPIO_UNUSED;
     std.gpio_cfg.bclk = AUDIO_I2S_BCLK;

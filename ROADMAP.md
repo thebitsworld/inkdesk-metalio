@@ -174,9 +174,10 @@ Mic/speaker and the text half of the assistant can start in parallel.
 - [x] Opus codec (`78/esp-opus-encoder`, as the vendor) for xiaozhi.
 - [x] A "Ghi âm" test (hold to record 10 s, release to play, WAV to SD) and a
       mic-on mark in the status bar whenever it captures.
-      Built 29 Nov 2026 (branch claude/feat-audio-912ca1); still to check on
-      the device: the mode-1 reply, which I2S slot is the mic, sound with no
-      hum during panel refreshes, standby and the idle current.
+      Built and tried on the device 29 Nov 2026 (branch claude/feat-audio-912ca1):
+      mic on the left slot, 16 kHz with no samples dropped, playback clear
+      with no hum during panel refreshes, Opus 13 ms to encode a 60 ms frame,
+      standby entered after closing. Not measured: the idle current.
 
 **Assistant (3-5 weeks)**
 - [ ] `AiProvider` interface: text ask (streamed when possible) and a voice
