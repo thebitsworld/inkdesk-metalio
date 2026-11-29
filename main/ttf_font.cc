@@ -69,17 +69,37 @@ bool LoadFont(const std::string& path, FontFile* out, std::string* error) {
     const size_t size = static_cast<size_t>(n);
     const int offset = size >= 16 ? stbtt_GetFontOffsetForIndex(d, 0) : -1;
     bool tables_ok = offset >= 0 && static_cast<size_t>(offset) <= size && size - offset >= 12;
+    uint32_t loca_len = 0, glyf_len = 0;
     if (tables_ok) {
         const size_t count = ttUSHORT(d + offset + 4);
         tables_ok = (size - offset - 12) / 16 >= count;
         for (size_t i = 0; tables_ok && i < count; ++i) {
             uint8_t* rec = d + offset + 12 + 16 * i;
             tables_ok = static_cast<uint64_t>(ttULONG(rec + 8)) + ttULONG(rec + 12) <= size;
+            if (memcmp(rec, "loca", 4) == 0) loca_len = ttULONG(rec + 12);
+            if (memcmp(rec, "glyf", 4) == 0) glyf_len = ttULONG(rec + 12);
         }
     }
     if (!tables_ok || !stbtt_InitFont(&out->info, d, offset)) {
         *error = "không phải phông TrueType/OpenType: " + path;
         return false;
+    }
+    // Glyph outlines are found through 'loca', which stb_truetype reads for
+    // any glyph index below numGlyphs and follows into 'glyf' unchecked: a
+    // short 'loca' or an entry past 'glyf' would read outside the file.
+    if (out->info.loca != 0 && out->info.glyf != 0) {
+        const size_t entry = out->info.indexToLocFormat ? 4 : 2;
+        const size_t glyphs = static_cast<size_t>(std::max(0, out->info.numGlyphs));
+        bool loca_ok = loca_len / entry >= glyphs + 1;
+        for (size_t g = 0; loca_ok && g <= glyphs; ++g) {
+            uint8_t* e = d + out->info.loca + g * entry;
+            const uint64_t at = entry == 4 ? ttULONG(e) : 2ull * ttUSHORT(e);
+            loca_ok = at <= glyf_len;
+        }
+        if (!loca_ok) {
+            *error = "phông bị hỏng (bảng loca): " + path;
+            return false;
+        }
     }
     return true;
 }

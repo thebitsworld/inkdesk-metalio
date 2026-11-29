@@ -202,6 +202,7 @@ bool HttpDownload(const std::string& url, const HttpHeaders& headers, const std:
     }
     std::unique_ptr<char, decltype(&free)> buf(static_cast<char*>(heap_caps_malloc(16 * 1024, MALLOC_CAP_SPIRAM)), &free);
     bool ok = buf != nullptr;
+    if (!ok) *error = "no memory";
     size_t done = 0, shown = 0;
     while (ok) {
         const int n = esp_http_client_read(c.get(), buf.get(), 16 * 1024);
@@ -221,6 +222,12 @@ bool HttpDownload(const std::string& url, const HttpHeaders& headers, const std:
             shown = done;
             progress(done, total > 0 ? static_cast<size_t>(total) : 0);
         }
+    }
+    // Chunked (no length to compare): a connection closed cleanly mid-way reads
+    // as the end (0), and half a book or firmware would be kept as whole.
+    if (ok && esp_http_client_is_chunked_response(c.get()) && !esp_http_client_is_complete_data_received(c.get())) {
+        *error = "incomplete";
+        ok = false;
     }
     esp_http_client_close(c.get());
     if (fclose(f) != 0) ok = false;

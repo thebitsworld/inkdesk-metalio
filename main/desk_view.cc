@@ -588,7 +588,9 @@ DeskView::Event DeskView::Touch(int x, int y, Gesture g, const Data& d) {
         x = kW - 1 - x;
         y = kH - 1 - y;
         if (g == Gesture::kSwipeLeft) g = Gesture::kSwipeRight;
-        else if (g == Gesture::kSwipeRight) g = Gesture::kSwipeLeft;
+        else if (g == Gesture::kSwipeRight || g == Gesture::kEdgeBack) g = Gesture::kSwipeLeft; // from the right edge as held
+    } else if (g == Gesture::kEdgeBack) {
+        return Event::kExit; // back from any page, as on the other screens (the month, the PC, Pomodoro)
     }
     if (g == Gesture::kSwipeLeft || g == Gesture::kSwipeRight) {
         const int n = static_cast<int>(Page::kCount);

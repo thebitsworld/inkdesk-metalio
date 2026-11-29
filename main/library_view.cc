@@ -99,7 +99,8 @@ bool LibraryView::Passes(const Entry& e, Filter f) const {
     if (!folded_query_.empty() && e.folded.find(folded_query_) == std::string::npos) return false;
     switch (f) {
     case Filter::kAll: return true;
-    case Filter::kReading: return e.progress > 0 && e.progress < kFinished;
+    // 0 is a book opened and still on its first page ("1%"): being read, not new.
+    case Filter::kReading: return e.progress >= 0 && e.progress < kFinished;
     case Filter::kUnread: return e.progress < 0;
     case Filter::kFinished: return e.progress >= kFinished;
     }

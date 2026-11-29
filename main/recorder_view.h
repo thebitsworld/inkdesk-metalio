@@ -8,8 +8,9 @@
 // the screen also runs the Opus smoke test (opus_check.h).
 //
 // Run() owns the touch and keys until the user leaves (back button, BOOT,
-// the left touch key, or the power key, whose click is left for the app),
-// like the touch-key loop in app_main; the audio path is off again after.
+// the left touch key, or the power key, whose click / long press is left for
+// the app), or the standby delay passes with no input; like the touch-key
+// loop in app_main. The audio path is off again after.
 
 #include <cstdint>
 #include <string>
@@ -18,7 +19,8 @@
 
 class RecorderView {
 public:
-    void Run(bool sd_ok);
+    /** True when it left on its own after the standby delay with no input. */
+    bool Run(bool sd_ok);
 
 private:
     enum class State { kIdle, kRecording, kPlaying };

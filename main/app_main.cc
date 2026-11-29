@@ -2916,11 +2916,14 @@ private:
         case ExploreView::Item::kAssistant:
             OpenAssistant(false);
             break;
-        case ExploreView::Item::kRecorder:
-            recorder_.Run(sd_ok_); // until the user leaves; no standby meanwhile
-            NoteActivity();
+        case ExploreView::Item::kRecorder: {
+            // Until the user leaves, or it was left idle for the standby time: then
+            // the activity stays as old as it is, and MaybeStandby rests at once.
+            const bool idle = recorder_.Run(sd_ok_);
+            if (!idle) NoteActivity();
             ShowExplore();
             break;
+        }
         case ExploreView::Item::kNone:
             break;
         }
@@ -3136,6 +3139,15 @@ private:
     // Every pass of the main loop: the Pomodoro, and Desk's minute.
     void PollDesk() {
         desk::Pomodoro& pomodoro = DeskService::Get().Pomodoro();
+        // "Hôm nay: N vòng" counts today only: clear it when the local date changes.
+        if (MetalioRtc_TimeValid()) {
+            const time_t t = time(nullptr);
+            struct tm local = {};
+            localtime_r(&t, &local);
+            const int day = (local.tm_year + 1900) * 400 + local.tm_yday;
+            if (pomodoro_day_ >= 0 && day != pomodoro_day_) pomodoro.newDay();
+            pomodoro_day_ = day;
+        }
         if (pomodoro.update(DeskService::Seconds()) == desk::Pomodoro::Event::PhaseEnded) {
             ESP_LOGI(TAG, "pomodoro: %s", desk::pomodoroPhaseLabel(pomodoro.phase()));
             for (int i = 0; i < 3; ++i) {
@@ -3281,8 +3293,10 @@ private:
             const bool ok = HttpDownload(url, {}, updater::CardFile(), [&](size_t done, size_t total) {
                 NoteActivity();
                 const int pct = total ? static_cast<int>(done * 100 / total) : -1;
-                if (pct / 10 == shown / 10 && pct >= 0) return;
-                shown = pct;
+                // Every 10%, or every 256 KB without a length (not each 64 KB block: a refresh each).
+                const int step = pct >= 0 ? pct / 10 : static_cast<int>(done / (256 * 1024));
+                if (step == shown) return;
+                shown = step;
                 char t[48];
                 if (pct >= 0) snprintf(t, sizeof(t), "Đang tải… %d%%", pct);
                 else snprintf(t, sizeof(t), "Đang tải… %u KB", static_cast<unsigned>(done / 1024));
@@ -3488,6 +3502,7 @@ private:
     std::string update_selected_;     // the one to install
     FilesView files_;
     int64_t desk_minute_ = -1;      // the minute Desk shows
+    int pomodoro_day_ = -1;         // the local date of the Pomodoro's "today" totals
     int64_t desk_turn_check_ = 0;   // esp_timer time of the last orientation check
     int desk_turn_seen_ = 0;        // the orientation that check saw
     int64_t desk_pc_at_ = 0;        // esp_timer time of the last PC poll

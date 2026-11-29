@@ -408,6 +408,8 @@ SettingsView::Event SettingsView::Touch(int x, int y, Gesture g) {
             Back();
             return Event::kNone;
         }
+        // A tap chooses: a swipe that starts on a choice is not one.
+        if (g != Gesture::kTap && g != Gesture::kLongPress) return Event::kNone;
         const int i = sheet_.Hit(x, y);
         if (i < 0) return Event::kNone;
         Settings::Get().Set(it.s, i);

@@ -41,7 +41,9 @@ constexpr const char* kCacheDir = INKDESK_CACHE_DIR; // normalised text of each 
 //     noted in the index ("cover" line); the text is the same as v7.
 // v9: TOC anchors in picture-only chapters moved past the added '!' bytes;
 //     the text is the same as v8.
-constexpr int kCacheVersion = 9;
+// v10: downscaled JPEG pictures no longer get a dark last row/column; the
+//     text is the same as v9.
+constexpr int kCacheVersion = 10;
 // TXT caches have their own version (EPUB caches stay valid when only TXT changes).
 // v8: old Vietnamese encodings (Windows-1258, TCVN3, VNI) decoded; UTF-8 text unchanged.
 // v9: TCVN3 capitals in the control range (0x01 = Ú ...) decoded; other text unchanged.

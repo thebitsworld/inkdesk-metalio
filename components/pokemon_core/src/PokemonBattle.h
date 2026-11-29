@@ -597,8 +597,11 @@ BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, 
 // comparison, so only the opponent acts here (`result.player` stays
 // acted=false/None, matching what a caller already fainted looks like in
 // stepBattle()); end-of-turn status damage still applies to both sides
-// exactly as it does after a normal stepBattle() turn.
-BattleTurnResult stepOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent, const RandomSource& random);
+// exactly as it does after a normal stepBattle() turn - except, with
+// `wildEncounter`, after the wild Pokemon's Teleport or Roar/Whirlwind: the
+// encounter is over on the spot, the same as in stepBattle().
+BattleTurnResult stepOpponentOnlyTurn(BattleCombatant& player, BattleCombatant& opponent, const RandomSource& random,
+                                      bool wildEncounter = false);
 
 // The mirror image of stepOpponentOnlyTurn(): the OPPONENT spent its whole
 // turn on something other than a move (a trainer AI using a healing item or
