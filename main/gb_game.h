@@ -50,6 +50,13 @@ public:
     // When the game area is cleaned: Settings "Làm sạch hình game" (gb_game.cc CleanDue).
     static constexpr int64_t kFpsEveryUs = 3LL * 1000 * 1000;    // the pictures-a-second line, this often
     static constexpr int kFpsH = 44;                             // its strip at the bottom of the screen
+    // Picture styles (Settings "Kiểu hình game"): four grays on the game ladder
+    // (METALIO_REFRESH_GAME), or black and white dots on the panel's own DU
+    // (METALIO_REFRESH_FAST). Partial updates leave the in-between grays a
+    // little off each time and that adds up (the old picture showed through
+    // within a few updates on the owner's unit); black and white saturate.
+    static constexpr int kStyleGrays = 0;
+    static constexpr int kStyleDots = 1;
     static constexpr int64_t kMinDisplayUs = 150 * 1000;         // at most ~6.5 pictures a second
     static constexpr int64_t kMinPulseUs = 16 * 1000;            // pulse scan: every emulated frame (~60 a second)
     static constexpr size_t kMaxRomBytes = 8u * 1024 * 1024;     // the largest the cores know (header code 8)
@@ -146,6 +153,7 @@ private:
     std::atomic<bool> pulse_used_{false}; // the drawer started the pulse scan this stretch
     int64_t resumed_at_ = 0;
     Stats stats_;
+    std::atomic<int> style_{kStyleDots}; // set by DrawScreen (tasks paused), read by Blit and the drawer
     // The drawer's pictures-a-second line: counters at its last update.
     uint32_t fps_frames_ = 0, fps_pictures_ = 0;
     int fps_scans_ = 0;

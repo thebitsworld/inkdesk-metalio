@@ -32,16 +32,22 @@ std::atomic<uint8_t> g_touch_buttons{0};
 
 // Luma -> the 4 rows (logical x offset in the block) of 2 framebuffer bytes
 // (4 pixels along logical y, two a byte, the even one low): gb_layout.h's grays.
-uint8_t g_block[256][4][2];
+// [0]: four levels; [1]: black and white dots (GbGame::kStyleDots).
+uint8_t g_block[2][256][4][2];
 bool g_block_ready = false;
 
 void BuildBlocks() {
     if (g_block_ready) return;
-    for (int l = 0; l < 256; ++l) {
-        for (int i = 0; i < 4; ++i) {
-            const uint8_t luma = static_cast<uint8_t>(l);
-            g_block[l][i][0] = static_cast<uint8_t>(gb::GrayOf(luma, i, 0) | (gb::GrayOf(luma, i, 1) << 4));
-            g_block[l][i][1] = static_cast<uint8_t>(gb::GrayOf(luma, i, 2) | (gb::GrayOf(luma, i, 3) << 4));
+    for (int s = 0; s < 2; ++s) {
+        const int levels = s == 0 ? gb::kGrayLevels : 2;
+        for (int l = 0; l < 256; ++l) {
+            for (int i = 0; i < 4; ++i) {
+                const uint8_t luma = static_cast<uint8_t>(l);
+                g_block[s][l][i][0] = static_cast<uint8_t>(gb::GrayOf(luma, i, 0, levels) |
+                                                           (gb::GrayOf(luma, i, 1, levels) << 4));
+                g_block[s][l][i][1] = static_cast<uint8_t>(gb::GrayOf(luma, i, 2, levels) |
+                                                           (gb::GrayOf(luma, i, 3, levels) << 4));
+            }
         }
     }
     g_block_ready = true;
@@ -54,16 +60,20 @@ uint8_t* PsramAlloc(size_t n) {
 // The two grays' brightness (Settings "Mức xám game"), as pushes from black
 // out of the 12 of a full swing, scaled to the configured swing. The panel's
 // own DU table puts them at 2 and 4 ("Đậm"), which looked nearly black.
+// With the swing (Settings "Độ rõ hình game": 12, 15 or 18 pushes for a full
+// black/white move; the panel's own DU needs 18, and 12 let the old picture
+// show through within a few updates on the owner's unit).
 void ApplyGameGrays() {
     constexpr int kDark[] = {2, 3, 4, 5};
     constexpr int kLight[] = {4, 6, 8, 9};
+    constexpr int kSwing[] = {12, 15, 18};
     const int i = std::clamp(Settings::Get().Index(Setting::kGameGrays), 0, 3);
-    const int swing = metalio_panel_game_swing();
+    const int swing = kSwing[std::clamp(Settings::Get().Index(Setting::kGameSwing), 0, 2)];
     int light = std::min(swing - 1, (kLight[i] * swing + 6) / 12);
     int dark = std::max(1, std::min(light - 1, (kDark[i] * swing + 6) / 12));
     if (light <= dark) light = dark + 1;
-    const esp_err_t err = metalio_panel_set_game_grays(dark, light);
-    if (err != ESP_OK) ESP_LOGW(TAG, "game grays %d/%d: %s", dark, light, esp_err_to_name(err));
+    const esp_err_t err = metalio_panel_set_game_ladder(swing, dark, light);
+    if (err != ESP_OK) ESP_LOGW(TAG, "game ladder %d %d/%d: %s", swing, dark, light, esp_err_to_name(err));
 }
 
 // When the game area gets its clean (Settings "Làm sạch hình game"). Only
@@ -486,7 +496,8 @@ void GbGame::Blit(const uint8_t* frame, int gx0, int gy0, int gx1, int gy1) {
                 const uint8_t l = frame[gy * GB_EMU_W + gx];
                 for (int i = 0; i < kScale; ++i) {
                     for (int j = 0; j < kScale; ++j) {
-                        metalio_panel_pixel(kGameX + gx * kScale + i, kGameY + gy * kScale + j, GrayOf(l, i, j));
+                        metalio_panel_pixel(kGameX + gx * kScale + i, kGameY + gy * kScale + j,
+                                            GrayOf(l, i, j, style_ == kStyleDots ? 2 : kGrayLevels));
                     }
                 }
             }
@@ -500,7 +511,7 @@ void GbGame::Blit(const uint8_t* frame, int gx0, int gy0, int gx1, int gy1) {
         const int col = (kGameY + gy * kScale) / 2;
         const uint8_t* src = frame + gy * GB_EMU_W;
         for (int gx = gx0; gx < gx1; ++gx) {
-            const uint8_t(*blk)[2] = g_block[src[gx]];
+            const uint8_t(*blk)[2] = g_block[style_ == kStyleDots ? 1 : 0][src[gx]];
             const int x = kGameX + gx * kScale;
             for (int i = 0; i < kScale; ++i) {
                 uint8_t* p = fb + (METALIO_LOGICAL_W - 1 - (x + i)) * kStride + col;
@@ -587,7 +598,8 @@ void GbGame::DrawLoop() {
         const int px = kGameX + x0 * kScale, py = kGameY + y0 * kScale;
         const int pw = (x1 - x0) * kScale, ph = (y1 - y0) * kScale;
         if (!pulse || metalio_panel_pulse_frame(px, py, pw, ph) != ESP_OK) {
-            metalio_panel_refresh_area(METALIO_REFRESH_GAME, px, py, pw, ph);
+            metalio_panel_refresh_area(style_ == kStyleDots ? METALIO_REFRESH_FAST : METALIO_REFRESH_GAME, px, py,
+                                       pw, ph);
         }
         pictures_.fetch_add(1, std::memory_order_relaxed);
         last_change = esp_timer_get_time();
@@ -633,6 +645,7 @@ void GbGame::DrawScreen() {
     RoundFrame(menu, 14, 3, kBlack);
     TextMiddle(UiSize::kBodyBold, "Menu", menu, true);
     Frame({kGameX - 3, kGameY - 3, kGameW + 6, kGameH + 6}, 2, kBlack);
+    style_ = Settings::Get().Index(Setting::kGameStyle) == 1 ? kStyleDots : kStyleGrays;
     if (shown_) Blit(shown_, 0, 0, GB_EMU_W, GB_EMU_H);
     DrawControls();
     ApplyGameGrays(); // before the full refresh that lays the picture down

@@ -13,13 +13,14 @@ config METALIO_BSP_TOUCH_UPGRADE
 config METALIO_GAME_SWING_FRAMES
     int "Game refresh: frames for a full black/white swing"
     range 6 20
-    default 12
+    default 18
     help
-        Length of the METALIO_REFRESH_GAME waveform (four-level DU ladder
-        derived from the panel's DU table, whose full swing is 18 pushes).
-        Each frame is one 85 Hz scan (~11.8 ms), so 12 frames is ~141 ms per
-        game update. Fewer frames: faster, grayer blacks and more ghosting.
-        More frames: deeper black and white, slower.
+        Default length of the METALIO_REFRESH_GAME waveform (four-level DU
+        ladder derived from the panel's DU table, whose full swing is 18
+        pushes); apps may change it at run time (metalio_panel_set_game_ladder).
+        Each frame is one 85 Hz scan (~11.8 ms), so 18 frames is ~212 ms per
+        game update. Fewer frames: faster, but every update stops short and
+        the old picture soon shows through (12 did on the owner's unit).
 
 config METALIO_PULSE_SCAN_HZ
     int "Fast game scan (experimental): scans per second"

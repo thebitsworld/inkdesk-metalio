@@ -408,6 +408,45 @@ what was set.
       fast mode no visibly faster and more ghosting (a full swing still
       needs 12 scans; retargeting drifts the model) -> the menu now shows
       pictures and scans a second of the last stretch of play.
+      Second trial: stage 1 ~4 pictures a second, fast mode up to ~26, but
+      in both the old picture showed through after a few updates until a
+      manual clean; grays fine at "Vừa". Cause: a 12-push swing where the
+      panel's DU needs 18, so every update stopped short. The swing is now
+      a setting ("Độ rõ hình game": Nhanh 12 / Cân bằng 15 / Rõ nét 18,
+      default 18), and the area clean flashes black/white before GC16.
+      Third trial (serial log captured): swing 18 applied and changed
+      nothing, so under-drive was not the cause; the in-between grays were.
+      Partial updates leave a gray a little off each time (it depends on
+      the pixel's history) and that adds up; only black and white
+      saturate. New default "Kiểu hình game: Đen trắng chấm": grays as
+      4x4 ordered dots (85 -> 5/16 white, 170 -> 10/16), updates on the
+      panel's B/W DU (METALIO_REFRESH_FAST). Owner: "much better".
+      Measured: stage 1 260-273 ms an update (~2.8-3/s, the 20-frame DU is
+      ~235 ms of it); fast mode 52-62 scans/s while busy but the planner
+      took 7-19 ms a scan, only ~4.5 pictures/s reached it, and it looked
+      jerkier than stage 1, not faster.
+      Open, next session:
+      * Dark floors (Oak's lab) still ghost more than light ground. Likely
+        cause: the vendor DU (complete_du_build) adds 4 black pushes to
+        black->black on every update of the area (keep_black LUT), so a
+        pixel that stays black collects extra black drive update after
+        update and no longer whitens fully when it turns. Try the game
+        ladder with B/W only (MODE_DU4, dots, swing 18: 0<->18, DC
+        balanced, no tails) instead of METALIO_REFRESH_FAST, or a DU copy
+        without the black tail; compare in Oak's lab.
+      * Speed: the B/W DU is the floor (~4/s at best). Faster needs a
+        shorter B/W swing (e.g. 10-12 pushes) relying on the deep clean
+        when the picture stands still, as the X4 Pro does at 40%.
+      * Fast mode: plan state and drive frames went to PSRAM ("drive
+        frames in PSRAM" in the log), the planner shares core 0 with the
+        drawer (lower priority) and holds the engine mutex the drawer's
+        pulse_frame needs. To try: drive frames and per-row state in
+        internal RAM (4-bit packed state), plan only the rows of the
+        changed boxes, hand pictures over without the lock (double
+        buffer), drawer on the emulator's core or higher priority. With
+        B/W targets a pixel crosses 18 scans of grays: fewer, larger steps
+        may look less smeared. Gamepad reconnect errors in the same log
+        (status 13/9) were reconnects with the pad away: expected.
 - Done when Pokémon Red/Gold run at full emulated speed, stage 1 leaves no
   ghosting after cleaning, and saves load back.
 

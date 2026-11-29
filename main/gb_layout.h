@@ -68,13 +68,18 @@ constexpr int kGrayLevels = 4;
 
 constexpr uint8_t kBayer4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
-/** Panel gray (0..15) of brightness `luma` (0 black .. 255 white) at sub-pixel i, j (0..3) of its block. */
-inline uint8_t GrayOf(uint8_t luma, int i, int j) {
-    const int v = luma * (kGrayLevels - 1) * 16 / 255; // level in 1/16 steps
+/**
+ * Panel gray (0..15) of brightness `luma` (0 black .. 255 white) at sub-pixel
+ * i, j (0..3) of its block, on `levels` evenly spaced grays. With 2 levels
+ * (black and white only, Settings "Kiểu hình game: Đen trắng chấm") the
+ * Game Boy's grays become dot patterns: 170 -> 10 of 16 dots white, 85 -> 5.
+ */
+inline uint8_t GrayOf(uint8_t luma, int i, int j, int levels = kGrayLevels) {
+    const int v = luma * (levels - 1) * 16 / 255; // level in 1/16 steps
     int level = v >> 4;
     if ((v & 15) > kBayer4[j & 3][i & 3]) ++level;
-    if (level > kGrayLevels - 1) level = kGrayLevels - 1;
-    return static_cast<uint8_t>(level * 15 / (kGrayLevels - 1));
+    if (level > levels - 1) level = levels - 1;
+    return static_cast<uint8_t>(level * 15 / (levels - 1));
 }
 
 /**

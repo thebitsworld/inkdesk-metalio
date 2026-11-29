@@ -37,12 +37,12 @@ const EpdWaveform* my_waveform_wipe_gl(int profile);
 
 /**
  * inkdesk: charge ladder of the game mode (MODE_DU4) for each framebuffer
- * gray: 0 black .. CONFIG_METALIO_GAME_SWING_FRAMES white, the two grays in
+ * gray: 0 black .. the swing (my_waveform_game_swing) white, the two grays in
  * between. Used by the pulse scan (pulse_plan.h).
  */
 void my_waveform_game_charges(uint8_t charge_of_gray[16]);
 
-/** inkdesk: pushes of a full black/white swing in the game mode (CONFIG_METALIO_GAME_SWING_FRAMES). */
+/** inkdesk: pushes of a full black/white swing in the game mode now (default CONFIG_METALIO_GAME_SWING_FRAMES). */
 int my_waveform_game_swing(void);
 
 /**
@@ -52,6 +52,15 @@ int my_waveform_game_swing(void);
  * of range (nothing changed).
  */
 bool my_waveform_set_game_grays(int dark, int light);
+
+/**
+ * inkdesk: swing (pushes for a full black/white move, 6 .. the source DU's
+ * 20) and the two gray charges together; dark = -1 for the default grays.
+ * Same rules as my_waveform_set_game_grays.
+ */
+bool my_waveform_set_game_ladder(int swing, int dark, int light);
+/** inkdesk: the largest swing my_waveform_set_game_ladder takes. */
+int my_waveform_game_max_swing(void);
 
 #ifdef __cplusplus
 }

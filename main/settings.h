@@ -50,6 +50,8 @@ enum class Setting : int {
     kGameGrays,  // Game Boy picture: how light its two grays are (darkest .. lightest); its menu
     kGameClean,  // Game Boy picture: when the game area is cleaned (when still, every 20 s / 45 s, only on request)
     kGameFps,    // Game Boy: pictures a second shown under the game (0 off, 1 on)
+    kGameSwing,  // Game Boy picture: pushes for a full black/white move (12 fast .. 18 the panel's own DU, clean)
+    kGameStyle,  // Game Boy picture: 0 four grays (the game ladder), 1 black and white dots (the panel's DU)
     kOffScreen,  // what stays on the panel once the device is off (OffScreen)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)

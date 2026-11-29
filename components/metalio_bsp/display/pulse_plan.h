@@ -11,7 +11,7 @@
 // the new target, so motion shows up from the very next scan.
 //
 // Charges use the same ladder as METALIO_REFRESH_GAME (my_waveform.c
-// game_build): 0 black .. CONFIG_METALIO_GAME_SWING_FRAMES white, a white push
+// game_build): 0 black .. the swing (18 by default) white, a white push
 // adds one, a black push takes one. A pixel's charge never leaves the ladder,
 // so the net DC any pixel collects stays within one full swing, and returning
 // to a level returns it to zero, as with the waveform.

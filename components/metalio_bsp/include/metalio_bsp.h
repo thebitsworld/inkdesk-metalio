@@ -56,8 +56,8 @@ typedef enum {
     METALIO_REFRESH_FAST,  // DU black/white update of changed pixels (touch feedback)
     // Game picture (Game Boy area): changed pixels only, four levels. Grays are
     // binned 0-2 black, 3-7 dark gray (use 0x5), 8-12 light gray (use 0xA),
-    // 13-15 white. Waveform: CONFIG_METALIO_GAME_SWING_FRAMES scans (12 by
-    // default, ~141 ms at 85 Hz), DC balanced per pixel; for B/W-only output
+    // 13-15 white. Waveform: one swing of scans (metalio_panel_set_game_ladder; 18 by
+    // default, ~212 ms at 85 Hz), DC balanced per pixel; for B/W-only output
     // draw 0x0/0xF (e.g. dithered grays). Unchanged pictures cost nothing.
     // Grays drift and ghosts build up: clean the area with METALIO_REFRESH_CLEAN
     // now and then. Call inside metalio_panel_fast_begin/_end for full speed.
@@ -116,7 +116,7 @@ bool metalio_panel_fast_active(void);
  * ONE push toward it (the METALIO_REFRESH_GAME ladder, so the same four
  * levels and the same per-pixel DC bound). A new picture may arrive at any
  * time: pixels turn toward it from the next scan. Motion shows at once;
- * a full black/white swing still takes 12 scans to settle (~141 ms), grays
+ * a full black/white swing still takes one swing of scans to settle (18 by default, ~212 ms), grays
  * in a moving picture are only approximate, and ghosts build up as with
  * METALIO_REFRESH_GAME: keep cleaning the area (METALIO_REFRESH_CLEAN, which
  * also resynchronises the scanner) every ~30-60 s.
@@ -159,6 +159,14 @@ metalio_pulse_stats_t metalio_panel_pulse_stats(void);
  */
 esp_err_t metalio_panel_set_game_grays(int dark, int light);
 int metalio_panel_game_swing(void);
+
+/**
+ * Swing (pushes for a full black/white move: 6 .. 20; the panel's own DU
+ * needs 18, fewer is faster but lets the old picture show through) and the
+ * two grays at once, same rules as metalio_panel_set_game_grays (gray
+ * charges out of the new swing). The pulse scan takes it at its next _begin.
+ */
+esp_err_t metalio_panel_set_game_ladder(int swing, int dark, int light);
 
 /**
  * Turn the drawing canvas (pixels, rectangles and refresh areas) a quarter:

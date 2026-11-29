@@ -119,6 +119,8 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
         {"Game Boy",
          {
              {Setting::kGameScreen, Ctl::kSegment, "Nhanh: quét liên tục, thử nghiệm", {"Ổn định", "Nhanh"}},
+             {Setting::kGameStyle, Ctl::kSegment, "đen trắng chấm: không đọng bóng mờ", {"4 mức xám", "Đen trắng chấm"}},
+             {Setting::kGameSwing, Ctl::kSegment, "4 mức xám: nhanh hơn thì hình cũ dễ còn lại", {}},
              {Setting::kGameGrays, Ctl::kSegment, "độ sáng hai mức xám của hình game", {}},
              {Setting::kGameClean, Ctl::kSegment, "chớp sạch bóng mờ vùng hình game", {"Khi đứng yên", "20 giây", "45 giây", "Khi bấm"}},
              {Setting::kGameFps, Ctl::kToggle, "dưới hình game, cập nhật 3 giây một lần", {}, 1},
@@ -141,7 +143,7 @@ std::string SettingsView::Summary(int group) const {
     case 4: return v(Setting::kLightColor) + " · " + v(Setting::kLightLevel);
     case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter) + " · " + v(Setting::kOffScreen);
     case 6: return "Khi nghỉ: " + v(Setting::kDeskWhen);
-    case 7: return v(Setting::kGameScreen) + " · xám " + v(Setting::kGameGrays);
+    case 7: return v(Setting::kGameScreen) + " · " + v(Setting::kGameStyle);
     }
     return {};
 }

@@ -126,7 +126,7 @@ static const EpdWaveformMode s_gl16_mode = {
 // The source DU above is a charge ladder: reaching black from gray 5/10/15
 // takes 3/5/18 black pushes and reaching white takes 18 minus as many white
 // pushes. The game table uses the same ladder, scaled to
-// CONFIG_METALIO_GAME_SWING_FRAMES pushes for a full black<->white swing, and
+// a run-time swing (default CONFIG_METALIO_GAME_SWING_FRAMES) of pushes for a full black<->white swing, and
 // extends it to the gray targets: a pixel moves by charge[to] - charge[from]
 // pushes, black or white. Charge is then a function of the displayed level
 // alone, so any run of game updates that returns a pixel to a level leaves
@@ -134,12 +134,18 @@ static const EpdWaveformMode s_gl16_mode = {
 // beyond the ladder (no black/white saturation tails) and nothing for
 // unchanged pixels. Optical grays drift; the app cleans the area now and then.
 #ifndef CONFIG_METALIO_GAME_SWING_FRAMES
-#define CONFIG_METALIO_GAME_SWING_FRAMES 12
+#define CONFIG_METALIO_GAME_SWING_FRAMES 18
 #endif
 #define MY_GAME_FRAMES CONFIG_METALIO_GAME_SWING_FRAMES
-_Static_assert(MY_GAME_FRAMES >= 6 && MY_GAME_FRAMES <= MY_FULL_DU_FRAMES, "game swing out of range");
-static uint8_t s_game_data[MY_GAME_FRAMES][16][4];
-static const EpdWaveformPhases s_game_phases = {
+#define MY_GAME_MIN_SWING 6
+_Static_assert(MY_GAME_FRAMES >= MY_GAME_MIN_SWING && MY_GAME_FRAMES <= MY_FULL_DU_FRAMES, "game swing out of range");
+// inkdesk: the swing is chosen at run time (my_waveform_set_game_ladder), up to the
+// source DU's own frame count; the table holds the most and the phase count follows.
+// 12 pushes (the first default) under-drove this panel, whose DU needs 18 for a full
+// swing: every update stopped short and the next built on it, so the old picture
+// showed through within a few updates (owner's unit, November 2026).
+static uint8_t s_game_data[MY_FULL_DU_FRAMES][16][4];
+static EpdWaveformPhases s_game_phases = {
     .phases = MY_GAME_FRAMES,
     .phase_times = NULL,
     .luts = (const uint8_t*)&s_game_data[0],
@@ -155,17 +161,19 @@ static int game_level(int gray) {
     return (gray * 3 + 7) / 15; // 0-2 black, 3-7 dark gray, 8-12 light gray, 13-15 white
 }
 
-// inkdesk: gray charges chosen at run time (my_waveform_set_game_grays), -1: default.
+// inkdesk: swing and gray charges chosen at run time; dark -1: the default grays.
+static int s_game_swing = MY_GAME_FRAMES;
 static int s_game_dark = -1, s_game_light = -1;
 
-// Default: 3/18 and 5/18 of the swing, as in the source DU; the two grays kept apart.
+// Default grays: 3/18 and 5/18 of the swing, as in the source DU; the two kept apart.
 // On the owner's unit that left both grays close to black (November 2026), hence the setting.
 static void game_charges(int charge[4]) {
+    const int swing = s_game_swing;
     charge[0] = 0;
-    charge[1] = (MY_GAME_FRAMES + 3) / 6;
-    charge[2] = (MY_GAME_FRAMES + 1) / 3;
-    charge[3] = MY_GAME_FRAMES;
-    if (s_game_dark > 0 && s_game_light > s_game_dark && s_game_light < MY_GAME_FRAMES) {
+    charge[1] = (swing + 3) / 6;
+    charge[2] = (swing + 1) / 3;
+    charge[3] = swing;
+    if (s_game_dark > 0 && s_game_light > s_game_dark && s_game_light < swing) {
         charge[1] = s_game_dark;
         charge[2] = s_game_light;
     }
@@ -175,15 +183,25 @@ static void game_charges(int charge[4]) {
 static void game_build(void);
 
 int my_waveform_game_swing(void) {
-    return MY_GAME_FRAMES;
+    return s_game_swing;
 }
 
-bool my_waveform_set_game_grays(int dark, int light) {
-    if (dark != -1 && !(dark > 0 && light > dark && light < MY_GAME_FRAMES)) return false;
+int my_waveform_game_max_swing(void) {
+    return MY_FULL_DU_FRAMES;
+}
+
+bool my_waveform_set_game_ladder(int swing, int dark, int light) {
+    if (swing < MY_GAME_MIN_SWING || swing > MY_FULL_DU_FRAMES) return false;
+    if (dark != -1 && !(dark > 0 && light > dark && light < swing)) return false;
+    s_game_swing = swing;
     s_game_dark = dark;
     s_game_light = dark == -1 ? -1 : light;
     game_build();
     return true;
+}
+
+bool my_waveform_set_game_grays(int dark, int light) {
+    return my_waveform_set_game_ladder(s_game_swing, dark, light);
 }
 
 // inkdesk: the same ladder for the pulse scan (pulse_plan.h).
@@ -205,6 +223,7 @@ static void game_build(void) {
             for (int f = 0; f < pushes; f++) lut_or(s_game_data, f, to, from, action);
         }
     }
+    s_game_phases.phases = s_game_swing; // the longest move is one full swing
 }
 
 static const EpdWaveformMode* s_modes[] = {

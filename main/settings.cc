@@ -83,6 +83,8 @@ constexpr const char* kGameScreenTexts[] = {"Ổn định", "Nhanh (thử nghi�
 constexpr const char* kGameGrayTexts[] = {"Đậm", "Vừa", "Sáng", "Rất sáng"};
 constexpr const char* kGameCleanTexts[] = {"Khi hình đứng yên", "Mỗi 20 giây", "Mỗi 45 giây", "Chỉ khi bấm"};
 constexpr const char* kOnOffTexts[] = {"Tắt", "Bật"};
+constexpr const char* kGameSwingTexts[] = {"Nhanh", "Cân bằng", "Rõ nét"};
+constexpr const char* kGameStyleTexts[] = {"4 mức xám", "Đen trắng chấm"};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -123,6 +125,8 @@ const Spec kSpecs[] = {
     SPEC("gamegrays", "Mức xám game", 1, kGameGrayTexts),
     SPEC("gameclean", "Làm sạch hình game", 0, kGameCleanTexts),
     SPEC("gamefps", "Hiện số hình/giây", 0, kOnOffTexts),
+    SPEC("gameswing", "Độ rõ hình game", 2, kGameSwingTexts),
+    SPEC("gamestyle", "Kiểu hình game", 1, kGameStyleTexts),
     SPEC("offscreen", "Khi tắt máy hiện", 0, kOffScreenTexts),
 };
 #undef SPEC

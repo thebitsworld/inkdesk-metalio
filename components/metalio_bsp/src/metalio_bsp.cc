@@ -663,6 +663,14 @@ extern "C" int metalio_panel_game_swing(void) {
     return my_waveform_game_swing();
 }
 
+extern "C" esp_err_t metalio_panel_set_game_ladder(int swing, int dark, int light) {
+    if (!s_status.epd) return ESP_ERR_INVALID_STATE;
+    const std::unique_lock<std::mutex> lock = LockPanel(); // the table is not in use meanwhile
+    if (!my_waveform_set_game_ladder(swing, dark, light)) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "game ladder: swing %d, grays %d/%d", swing, dark, light);
+    return ESP_OK;
+}
+
 extern "C" esp_err_t metalio_bsp_init(void) {
     // Vendor startup order: record the previous sleep trace, then set the
     // S31 calibration bias that light-sleep wake relies on (s31_sleep.cc).
