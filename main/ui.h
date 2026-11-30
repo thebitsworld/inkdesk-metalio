@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fonts.h"
@@ -92,6 +93,9 @@ private:
     float X(float u) const { return x_ + u * k_; }
     float Y(float u) const { return y_ + u * k_; }
     float Coverage(const Part& p, float px, float py) const;
+    /** The pixels of row y (centre py) this part may touch, and those it surely covers (cov 1). */
+    using Span = std::pair<int, int>; // [first, last]
+    void RowSpans(const Part& p, float py, std::vector<Span>* may, std::vector<Span>* solid) const;
     void Grow(float x0, float y0, float x1, float y1);
     float x_, y_, k_, half_;
     float bx0_ = 1e9f, by0_ = 1e9f, bx1_ = -1e9f, by1_ = -1e9f;

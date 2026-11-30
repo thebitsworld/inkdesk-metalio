@@ -268,15 +268,114 @@ void Shape::Draw(uint8_t ink, uint8_t paper) const {
     // The canvas may be turned (Desk's landscape face): the panel clips.
     const int x1 = std::min(metalio_panel_width(), static_cast<int>(std::ceil(bx1_)));
     const int y1 = std::min(metalio_panel_height(), static_cast<int>(std::ceil(by1_)));
+    // Row by row, only the pixels near some part are weighed, and those deep inside a
+    // filled one are inked without weighing: the same pixels as weighing the whole
+    // box (a long diagonal or a big disc of an app used to cost a sqrt per pixel of
+    // its box, a large part of a frame).
+    std::vector<Span> may, solid;
     for (int y = y0; y < y1; ++y) {
-        for (int x = x0; x < x1; ++x) {
-            float cov = 0;
-            for (const Part& p : parts_) {
-                cov = std::max(cov, Coverage(p, x + 0.5f, y + 0.5f));
-                if (cov >= 1) break;
+        const float py = y + 0.5f;
+        may.clear();
+        solid.clear();
+        for (const Part& p : parts_) RowSpans(p, py, &may, &solid);
+        if (may.empty()) continue;
+        std::sort(may.begin(), may.end());
+        std::sort(solid.begin(), solid.end());
+        size_t si = 0;
+        int done = x0; // pixels left of this are drawn (merged spans overlap)
+        for (const Span& s : may) {
+            const int from = std::max({s.first, done, x0});
+            const int to = std::min(s.second, x1 - 1);
+            for (int x = from; x <= to; ++x) {
+                while (si < solid.size() && solid[si].second < x) ++si;
+                if (si < solid.size() && solid[si].first <= x) {
+                    metalio_panel_pixel(x, y, ink); // Mix(ink, paper, 1)
+                    continue;
+                }
+                float cov = 0;
+                for (const Part& p : parts_) {
+                    cov = std::max(cov, Coverage(p, x + 0.5f, py));
+                    if (cov >= 1) break;
+                }
+                if (cov > 0.02f) metalio_panel_pixel(x, y, Mix(ink, paper, cov));
             }
-            if (cov > 0.02f) metalio_panel_pixel(x, y, Mix(ink, paper, cov));
+            done = std::max(done, to + 1);
         }
+    }
+}
+
+void Shape::RowSpans(const Part& p, float py, std::vector<Span>* may, std::vector<Span>* solid) const {
+    // A pixel x is weighed at its centre x + 0.5; a span [cx - w, cx + w] of centres is
+    // taken a pixel wider each side, so rounding never drops one.
+    auto add = [](std::vector<Span>* v, float cx_lo, float cx_hi) {
+        v->emplace_back(static_cast<int>(std::floor(cx_lo - 0.5f)) - 1, static_cast<int>(std::ceil(cx_hi - 0.5f)) + 1);
+    };
+    auto disc = [&](float cx, float cy, float r_out, float r_in) { // the ring r_in..r_out (r_in <= 0: the disc)
+        const float dy = py - cy;
+        if (std::fabs(dy) > r_out) return;
+        const float wo = std::sqrt(r_out * r_out - dy * dy);
+        if (r_in > 0 && std::fabs(dy) < r_in) {
+            const float wi = std::sqrt(r_in * r_in - dy * dy);
+            add(may, cx - wo, cx - wi);
+            add(may, cx + wi, cx + wo);
+        } else {
+            add(may, cx - wo, cx + wo);
+        }
+    };
+    const float reach = half_ + 0.5f; // a stroke's coverage is 0 farther than this from its path
+    switch (p.kind) {
+    case 0: { // within `reach` of the segment: its points with |y - py| <= reach, widened by reach
+        const float dy = p.d - p.b;
+        float t0 = 0, t1 = 1;
+        if (dy == 0) {
+            if (std::fabs(p.b - py) > reach) return;
+        } else {
+            t0 = (py - reach - p.b) / dy;
+            t1 = (py + reach - p.b) / dy;
+            if (t0 > t1) std::swap(t0, t1);
+            t0 = std::max(t0, 0.0f);
+            t1 = std::min(t1, 1.0f);
+            if (t0 > t1) return;
+        }
+        const float xa = p.a + t0 * (p.c - p.a), xb = p.a + t1 * (p.c - p.a);
+        add(may, std::min(xa, xb) - reach, std::max(xa, xb) + reach);
+        return;
+    }
+    case 1: // ring, and an arc (its ends lie on the circle, so it is inside the ring)
+    case 2:
+        disc(p.a, p.b, p.c + reach, p.c - reach);
+        return;
+    case 3: { // disc: coverage r + 0.5 - distance
+        disc(p.a, p.b, p.c + 0.5f, 0);
+        const float r_in = p.c - 0.5f - 0.01f; // coverage >= 1 with a margin for rounding
+        const float dy = py - p.b;
+        if (r_in > 0 && std::fabs(dy) < r_in) {
+            const float w = std::sqrt(r_in * r_in - dy * dy);
+            // Pixels whose centres are inside, not one more.
+            const int lo = static_cast<int>(std::ceil(p.a - w - 0.5f));
+            const int hi = static_cast<int>(std::floor(p.a + w - 0.5f));
+            if (hi >= lo) solid->emplace_back(lo, hi);
+        }
+        return;
+    }
+    case 4: { // polygon: its box, half a pixel round
+        float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
+        for (size_t i = 0; i + 1 < p.pts.size(); i += 2) {
+            lx = std::min(lx, p.pts[i]);
+            hx = std::max(hx, p.pts[i]);
+            ly = std::min(ly, p.pts[i + 1]);
+            hy = std::max(hy, p.pts[i + 1]);
+        }
+        if (py < ly - 0.5f || py > hy + 0.5f) return;
+        add(may, lx - 0.5f, hx + 0.5f);
+        return;
+    }
+    case 5: // crescent: inside its disc
+        disc(p.a, p.b, p.c + 0.5f, 0);
+        return;
+    default: // unknown: the whole row, as before
+        may->emplace_back(static_cast<int>(std::floor(bx0_)), static_cast<int>(std::ceil(bx1_)));
+        return;
     }
 }
 

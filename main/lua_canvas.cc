@@ -130,12 +130,16 @@ void LuaCanvas::Viewport(int* x, int* y, int* w, int* h) const {
 
 void LuaCanvas::Clear(uint8_t gray) {
     dirty_ = true;
-    metalio_panel_fill_rect(0, 0, pw_, ph_, 15);
     int x, y, w, h;
     Viewport(&x, &y, &w, &h);
-    if (fit_ == Fit::kCenter) { // a frame around the app's screen
-        metalio_panel_fill_rect(x - 3, y - 3, w + 6, h + 6, ui::kRule);
-    }
+    // The margins white, then the app's screen: every pixel once (on_draw clears each frame).
+    const int fx = fit_ == Fit::kCenter ? 3 : 0; // kCenter: a frame around the app's screen
+    const int bx = x - fx, by = y - fx, bw = w + 2 * fx, bh = h + 2 * fx;
+    metalio_panel_fill_rect(0, 0, pw_, by, 15);
+    metalio_panel_fill_rect(0, by + bh, pw_, ph_ - by - bh, 15);
+    metalio_panel_fill_rect(0, by, bx, bh, 15);
+    metalio_panel_fill_rect(bx + bw, by, pw_ - bx - bw, bh, 15);
+    if (fx > 0) metalio_panel_fill_rect(bx, by, bw, bh, ui::kRule);
     metalio_panel_fill_rect(x, y, w, h, gray);
 }
 

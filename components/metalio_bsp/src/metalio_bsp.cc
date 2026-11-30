@@ -749,8 +749,13 @@ extern "C" void metalio_panel_pixel(int x, int y, uint8_t gray) {
         x = METALIO_LOGICAL_W - 1 - x;
         y = METALIO_LOGICAL_H - 1 - y;
     }
-    epd_draw_pixel(y, METALIO_LOGICAL_W - 1 - x, static_cast<uint8_t>((gray & 0x0F) << 4),
-                   metalio_panel_framebuffer());
+    // Straight into the framebuffer, where epd_draw_pixel(y, W-1-x) writes (the panel
+    // is clipped above): epd_draw_pixel's rotation switch and second bounds check cost
+    // more than the write itself, and text and the shapes of the apps go through here.
+    const int nx = y, ny = METALIO_LOGICAL_W - 1 - x;
+    uint8_t* b = epd_hl_get_framebuffer(MetalioEpd_Hl()) + ny * (METALIO_LOGICAL_H / 2) + nx / 2;
+    const uint8_t g = gray & 0x0F;
+    *b = nx % 2 ? static_cast<uint8_t>((*b & 0x0F) | (g << 4)) : static_cast<uint8_t>((*b & 0xF0) | g);
 }
 
 extern "C" uint8_t metalio_panel_get_pixel(int x, int y) {
@@ -791,8 +796,24 @@ extern "C" int metalio_panel_height(void) {
 
 extern "C" void metalio_panel_fill_rect(int x, int y, int w, int h, uint8_t gray) {
     if (!s_status.epd || !ClipLogical(x, y, w, h)) return;
-    epd_fill_rect(LogicalToPhysical(x, y, w, h), static_cast<uint8_t>((gray & 0x0F) << 4),
-                  metalio_panel_framebuffer());
+    // Row by row in the native landscape framebuffer, two pixels a byte (the odd one
+    // high): the whole bytes with memset. epd_fill_rect went pixel by pixel through
+    // epd_draw_pixel, and an app's every frame clears the whole screen.
+    const EpdRect r = LogicalToPhysical(x, y, w, h);
+    const uint8_t g = gray & 0x0F;
+    const uint8_t both = static_cast<uint8_t>(g | (g << 4));
+    constexpr int kStride = METALIO_LOGICAL_H / 2;
+    uint8_t* fb = epd_hl_get_framebuffer(MetalioEpd_Hl());
+    const int x0 = r.x, x1 = r.x + r.width; // x1 exclusive
+    const int head = x0 % 2;                // an odd first pixel: the high half of its byte
+    const int whole_from = (x0 + 1) / 2, whole_to = x1 / 2;
+    const int tail = x1 % 2;                // an even last pixel: the low half of its byte
+    for (int py = r.y; py < r.y + r.height; ++py) {
+        uint8_t* row = fb + py * kStride;
+        if (head) row[x0 / 2] = static_cast<uint8_t>((row[x0 / 2] & 0x0F) | (g << 4));
+        if (whole_to > whole_from) std::memset(row + whole_from, both, whole_to - whole_from);
+        if (tail) row[x1 / 2] = static_cast<uint8_t>((row[x1 / 2] & 0xF0) | g);
+    }
 }
 
 extern "C" esp_err_t metalio_panel_refresh(metalio_refresh_t kind) {
