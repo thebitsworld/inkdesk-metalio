@@ -24,6 +24,9 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# Wi-Fi and LWIP buffers from PSRAM while Wi-Fi is on (internal RAM for
+# Wi-Fi + TLS + audio was the tight one; CloudZao's own build leaves it off).
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Power management (needed later for the vendor's light-sleep standby)
 CONFIG_PM_ENABLE=y

@@ -4005,7 +4005,9 @@ extern "C" void app_main(void) {
     MetalioAccel_SetAppTracking(true);
     metalio_touch_set_contacts_cb(OnTouchContacts);
 
-    static App app; // large: keep it off the main task stack
+    // Large (8.4 KB): off the main task stack, and in PSRAM rather than
+    // internal RAM (EXT_RAM_BSS_ATTR; zeroed at start-up, built here).
+    EXT_RAM_BSS_ATTR static App app;
     app.Start();
 
     bool was_down[4] = {};

@@ -294,6 +294,15 @@ wire formats). Not yet tried on the device or against the live servers
       free and minimum internal heap when a session is ready and when it
       ends) and battery per session type. If joining Wi-Fi fails or hangs,
       check the WPA key SHA fault first (see "From its source" below).
+      30 November 2026: idle internal heap was ~170 KB free (278 KB on 28
+      November, before audio, AI, Lua, Game Boy and BLE). Moved to PSRAM:
+      the book server's upload/download buffers (24 KB), the App object
+      (8.4 KB), the Game Boy block table (4 KB); Wi-Fi/LWIP buffers from
+      PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP). Static internal RAM
+      234 -> 197 KB. Built, not yet flashed: check the "heap int=" status
+      line (expect ~205 KB idle), sending a book over Wi-Fi, the Game Boy
+      speed, Wi-Fi throughput. Next if needed: per-task stack watermarks and
+      the Bluetooth controller's internal heap.
 - [ ] Read-aloud with cloud TTS; voice notes transcribed into book notes.
 - [ ] Later: typed questions on the Trợ lý screen; tools for Claude's voice
       (Messages API tool use); keep the conversation across a reconnect.

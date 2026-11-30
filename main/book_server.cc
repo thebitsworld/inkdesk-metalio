@@ -13,6 +13,7 @@
 #include <mutex>
 #include <sys/stat.h>
 
+#include <esp_attr.h>
 #include <esp_http_server.h>
 #include <esp_log.h>
 
@@ -284,7 +285,9 @@ esp_err_t PutUpload(httpd_req_t* req) {
     if (!NothingOrFile(path)) return Fail(req, HTTPD_400_BAD_REQUEST, kNameTaken);
     FILE* f = fopen(tmp.c_str(), "wb");
     if (f == nullptr) return Fail(req, HTTPD_500_INTERNAL_SERVER_ERROR, "card");
-    static char buf[16 * 1024];
+    // In PSRAM (EXT_RAM_BSS_ATTR): 24 KB of internal RAM were held by these
+    // two buffers even when no book was being sent (30 November 2026).
+    EXT_RAM_BSS_ATTR static char buf[16 * 1024];
     size_t left = req->content_len, total = 0;
     bool ok = true;
     int timeouts = 0; // in a row: a phone gone mid-upload never closes the socket, and the server would wait forever
@@ -343,7 +346,7 @@ esp_err_t GetDownload(httpd_req_t* req) {
     const std::string disposition = "attachment; filename*=UTF-8''" + encoded;
     httpd_resp_set_type(req, "application/octet-stream");
     httpd_resp_set_hdr(req, "Content-Disposition", disposition.c_str());
-    static char buf[8 * 1024];
+    EXT_RAM_BSS_ATTR static char buf[8 * 1024]; // PSRAM, as PutUpload's
     size_t n;
     esp_err_t err = ESP_OK;
     while (err == ESP_OK && (n = fread(buf, 1, sizeof(buf), f)) > 0) err = httpd_resp_send_chunk(req, buf, n);

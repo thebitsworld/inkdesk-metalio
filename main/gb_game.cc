@@ -6,6 +6,7 @@
 #include <ctime>
 #include <sys/stat.h>
 
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -33,7 +34,8 @@ std::atomic<uint8_t> g_touch_buttons{0};
 // Luma -> the 4 rows (logical x offset in the block) of 2 framebuffer bytes
 // (4 pixels along logical y, two a byte, the even one low): gb_layout.h's grays.
 // [0]: four levels; [1]: black and white dots (GbGame::kStyleDots).
-uint8_t g_block[2][256][4][2];
+// 4 KB, in PSRAM (cached; read per picture by the game's drawing task).
+EXT_RAM_BSS_ATTR uint8_t g_block[2][256][4][2];
 bool g_block_ready = false;
 
 void BuildBlocks() {
