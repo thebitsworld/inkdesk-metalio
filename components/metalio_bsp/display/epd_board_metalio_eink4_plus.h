@@ -136,6 +136,15 @@ esp_err_t epd_board_metalio_eink4_plus_ioexp_mask_for_sleep(void);
 bool epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin(void);
 
 /**
+ * inkdesk: from CloudZao v2.0.85 epd_board_adapter_ioexp_enable_key_wake_pins.
+ * The Port 1 keys in `p1_mask` (CFG_IO_BIT of the power and volume keys)
+ * become inputs for the standby slice (P16 RTC_INT stays one); the port is
+ * read once to clear the direction-change INT and `p1_out` gets that read.
+ * @return true when configured and every key in the mask reads released (high)
+ */
+bool epd_board_metalio_eink4_plus_ioexp_enable_key_wake_pins(uint8_t p1_mask, uint8_t* p1_out);
+
+/**
  * @brief 浅睡醒后：恢复 Port0/Port1 默认输入输出（音量键等）
  * @return 配置及读口成功返回 ESP_OK，失败返回对应错误
  */

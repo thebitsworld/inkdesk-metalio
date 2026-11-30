@@ -42,6 +42,7 @@ const Entry kEntries[] = {
     {nullptr, "Ngày giờ", -1, SettingsView::Event::kClock},
     {nullptr, "Desk", 6, SettingsView::Event::kNone},
     {nullptr, "Cập nhật phần mềm", -1, SettingsView::Event::kUpdate},
+    {nullptr, "Nâng cao", 8, SettingsView::Event::kNone},
 };
 constexpr int kEntryCount = sizeof(kEntries) / sizeof(kEntries[0]);
 
@@ -100,6 +101,8 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
          {
              {Setting::kStandbyAfter, Ctl::kSegment, "không chạm, không bấm phím", {}},
              {Setting::kPowerOffAfter, Ctl::kSegment, "nghỉ lâu hơn thì tắt hẳn", {}},
+             {Setting::kWakeKeys, Ctl::kSegment, "phím nào làm máy thức dậy",
+              {"Nút nguồn", "+ Âm lượng", "+ BOOT"}},
              {Setting::kOffScreen, Ctl::kSheet, "để biết máy đã tắt", {}},
              {Setting::kCount, Ctl::kSleepDir, "nơi lấy ảnh trên thẻ nhớ", {}, 0, "", "Thư mục ảnh"},
              {Setting::kCount, Ctl::kSleepImages, "một ảnh, hoặc ngẫu nhiên", {}, 0, "", "Ảnh khi tắt máy"},
@@ -125,6 +128,10 @@ const std::vector<SettingsView::Group>& SettingsView::Groups() {
              {Setting::kGameClean, Ctl::kSegment, "chớp sạch bóng mờ vùng hình game", {"Khi đứng yên", "20 giây", "45 giây", "Khi bấm"}},
              {Setting::kGameFps, Ctl::kToggle, "dưới hình game, cập nhật 3 giây một lần", {}, 1},
          }},
+        {"Nâng cao",
+         {
+             {Setting::kWifiTxPower, Ctl::kSheet, "thấp hơn: đỡ tốn pin, sóng yếu hơn", {}},
+         }},
     };
     return groups;
 }
@@ -144,6 +151,7 @@ std::string SettingsView::Summary(int group) const {
     case 5: return "Nghỉ sau " + v(Setting::kStandbyAfter) + " · " + v(Setting::kOffScreen);
     case 6: return "Khi nghỉ: " + v(Setting::kDeskWhen);
     case 7: return v(Setting::kGameScreen) + " · " + v(Setting::kGameStyle);
+    case 8: return "Wi-Fi " + v(Setting::kWifiTxPower);
     }
     return {};
 }

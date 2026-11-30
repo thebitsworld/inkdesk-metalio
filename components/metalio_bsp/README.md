@@ -69,6 +69,34 @@ is marked with `inkdesk:` in the source.
   cable never left the serial port: the PC saw nothing and the HS controller
   only ever reported bus idle (GINTSTS 0x04008c20). The pin is also
   configured input+output so its level can be read back.
+- From v2.0.85 (30 November 2026, see "Newer vendor releases" below):
+  `display/epd_board_metalio_eink4_plus.c` gains
+  `epd_board_metalio_eink4_plus_ioexp_enable_key_wake_pins` (any side key as
+  a standby wake input); `input/metalio_keys.cc` cancels key presses while
+  the expander cannot be read (no stale "down", so no shutdown pulse or
+  volume-key hold from a bus fault); `periph/metalio_accel.cc` samples every
+  200 ms unless reading tracking asks for 50 ms.
+
+## Newer vendor releases
+
+Compared file by file with `git diff vendor/v2.0.83 upstream/main` (the files
+moved, so pair them by name; most diffs are renames and clang-format).
+
+- **v2.0.85** (upstream `f9c1561`, checked 30 November 2026). The board code
+  moved to `main/boards/common/...` to serve the E-INK4 (non-Plus) too
+  (`epd_board_metalio_eink4_plus.c` -> `display/epdiy/panel/epd_board_adapter.c`,
+  `metalio_i2c1` -> `bus/i2c/shared_i2c_bus`, `metalio_keys` ->
+  `input/buttons/io_expander/expander_button_input`, ...). Pins in `config.h`,
+  EPDiy, the waveforms, the TPS65185 power sequence, touch, gauge, charger,
+  RTC, accelerometer and `s31_sleep` are unchanged apart from names (the
+  panel temperature is still a fixed 25 °C). Taken: wake from standby by the
+  volume keys and BOOT (`metalio_standby_set_wake_keys`), key presses
+  cancelled on expander read failures, 200 ms accelerometer sampling, the
+  Wi-Fi transmit power cap of 48 (12 dBm; the app sets it after every
+  `esp_wifi_start`, changeable in Cài đặt › Nâng cao). Already the same here:
+  the full-battery hysteresis (4300/4280 mV), wake sources disarmed when a
+  slice aborts, the flash guard waiting for the I2C lock without a timeout.
+  Not taken: the USB drive's extra rollback paths (S3 USB roles, camera host).
 
 ## USB drive notes
 
@@ -93,7 +121,8 @@ is marked with `inkdesk:` in the source.
    held low); the app has no background SD users, so no `sd_access` drain.
 3. ~~Standby / light sleep~~ since 27 November 2026: `src/metalio_standby.cc`
    ports `power_hw_light_sleep_once` (rail order, TCA9555 masking, EXT1 wake
-   on the power key, 60 s timer slices). Not ported: RTC wake, Wi-Fi/4G/audio
+   on the power key, 60 s timer slices; the volume keys and BOOT as wake
+   keys from v2.0.85, when chosen). Not ported: RTC wake, Wi-Fi/4G/audio
    parking (inkdesk has none of them yet).
 4. ~~Audio~~ since 29 November 2026 (`metalio_audio_*` in `metalio_bsp.h`): mode 1 only; modes 2/3 (Bluetooth headset, phone audio), 4 (low power) not done. Standby closes it; the shared P14 rail stays on as before.
 5. BLE page turners.

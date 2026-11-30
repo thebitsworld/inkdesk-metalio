@@ -38,6 +38,8 @@ public:
     bool StartRadio() { return Start(); }
     /** The radio is on (joined or not). */
     bool RadioOn() const { return started_; }
+    /** The transmit power cap from Cài đặt › Nâng cao, applied now if the radio is on (also at every start). */
+    void ApplyTxPower();
 
     bool Connected() const { return connected_; }
     /** The address on the network joined ("" when none); a copy (the event task writes it). */

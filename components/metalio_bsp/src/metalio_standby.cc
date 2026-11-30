@@ -6,8 +6,9 @@
 //
 // Hardware order on entry: frontlight off, SD unmounted and pins held low,
 // TPS65185 asleep, EPD bus low, accelerometer INT released. Every slice then
-// masks the TCA9555 keys, arms P17 (power key -> TCA INT -> GPIO2, EXT1 low)
-// plus a timer, cuts the P5 rail, latches the EPD bus and sleeps. Timer
+// masks the TCA9555 keys, arms P17 (power key -> TCA INT -> GPIO2, EXT1 low),
+// the volume keys and BOOT when chosen (metalio_standby_set_wake_keys, as in
+// CloudZao v2.0.85) plus a timer, cuts the P5 rail, latches the EPD bus and sleeps. Timer
 // wakes leave everything parked; metalio_standby_exit restores it.
 
 #include "metalio_bsp.h"
@@ -89,11 +90,65 @@ void RestoreIntPinAfterSleep() {
     gpio_intr_enable(IO_EXPANDER_INT_GPIO);
 }
 
-// Read P17 right after waking, before the key directions are restored.
-bool PowerPinLow() {
-    uint8_t port = 0xFF;
-    if (!epd_board_metalio_eink4_plus_ioexp_read_port(EPD_IO_POWER >> 3, &port)) return false;
-    return (port & (1u << (EPD_IO_POWER & 7))) == 0;
+// inkdesk: wake keys besides the power key (CloudZao v2.0.85
+// power_hw_light_sleep_once with KeyBindingsNeedsWake). Key indexes are
+// MetalioKeys': 0 BOOT, 1 volume up, 2 volume down, 3 power.
+unsigned s_wake_keys = 0; // METALIO_WAKE_KEY_*
+int s_wake_key = -1;      // the side key behind the last METALIO_WAKE_SIDE_KEY
+constexpr int kKeyBoot = 0, kKeyVolUp = 1, kKeyVolDown = 2, kKeyPower = 3;
+constexpr uint8_t kP1Power = 1u << (EPD_IO_POWER & 7);
+constexpr uint8_t kP1VolUp = 1u << (EPD_IO_VOL_UP & 7);
+constexpr uint8_t kP1VolDown = 1u << (EPD_IO_VOL_DOWN & 7);
+
+// Port 1 inputs for this slice: the power key and the volume keys chosen.
+uint8_t WakeP1Mask() {
+    uint8_t mask = kP1Power;
+    if (s_wake_keys & METALIO_WAKE_KEY_VOL_UP) mask |= kP1VolUp;
+    if (s_wake_keys & METALIO_WAKE_KEY_VOL_DOWN) mask |= kP1VolDown;
+    return mask;
+}
+
+// The side keys (index bits) pressed in `p1` and on the BOOT GPIO, among those chosen.
+unsigned SideKeysDown(uint8_t p1, bool read_boot) {
+    unsigned down = 0;
+    if ((s_wake_keys & METALIO_WAKE_KEY_VOL_UP) && !(p1 & kP1VolUp)) down |= 1u << kKeyVolUp;
+    if ((s_wake_keys & METALIO_WAKE_KEY_VOL_DOWN) && !(p1 & kP1VolDown)) down |= 1u << kKeyVolDown;
+    if (read_boot && (s_wake_keys & METALIO_WAKE_KEY_BOOT) && gpio_get_level(BOOT_BUTTON_GPIO) == 0) {
+        down |= 1u << kKeyBoot;
+    }
+    return down;
+}
+
+int FirstKey(unsigned keys) {
+    for (int i : {kKeyVolUp, kKeyVolDown, kKeyBoot}) {
+        if (keys & (1u << i)) return i;
+    }
+    return -1;
+}
+
+// BOOT is a GPIO of its own: a low-level GPIO wake while the slice sleeps,
+// its any-edge interrupt for the key driver given back afterwards.
+bool s_boot_armed = false;
+esp_err_t ArmBootWake() {
+    s_boot_armed = true; // also after a partial failure: DisarmBootWake undoes it
+    // The key driver's BOOT interrupt off while armed: a low-level interrupt
+    // fires again and again for as long as the key is held, so the woken
+    // task likely ran only once BOOT was released and the wake looked like
+    // no key at all (on the device BOOT never woke standby, 30 Nov 2026).
+    // The wake itself needs only the pin's wakeup enable, not the interrupt.
+    gpio_intr_disable(BOOT_BUTTON_GPIO);
+    esp_err_t err = gpio_wakeup_enable(BOOT_BUTTON_GPIO, GPIO_INTR_LOW_LEVEL);
+    if (err == ESP_OK) err = esp_sleep_enable_gpio_wakeup();
+    return err;
+}
+
+void DisarmBootWake() {
+    if (!s_boot_armed) return;
+    s_boot_armed = false;
+    gpio_wakeup_disable(BOOT_BUTTON_GPIO);
+    gpio_set_intr_type(BOOT_BUTTON_GPIO, GPIO_INTR_ANYEDGE);
+    gpio_intr_enable(BOOT_BUTTON_GPIO);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
 }
 
 // Remounting the SD card disturbs the USB Serial/JTAG PHY (vendor
@@ -113,6 +168,14 @@ void ReviveUsbSerial() {
 
 std::mutex& MetalioPanelMutex(); // metalio_bsp.cc: held for every waveform
 void MetalioPanelFastEndLocked(); // metalio_bsp.cc: ends a fast session, rails off
+
+extern "C" void metalio_standby_set_wake_keys(unsigned mask) {
+    s_wake_keys = mask & (METALIO_WAKE_KEY_VOL_UP | METALIO_WAKE_KEY_VOL_DOWN | METALIO_WAKE_KEY_BOOT);
+}
+
+extern "C" int metalio_standby_wake_key(void) {
+    return s_wake_key;
+}
 
 extern "C" bool metalio_standby_active(void) {
     return s_parked;
@@ -159,7 +222,17 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     *why = METALIO_WAKE_OTHER;
     if (!s_parked) return ESP_ERR_INVALID_STATE;
     // inkdesk: read before the key ports are masked (needs the key driver running).
-    const bool held_before = MetalioKeys_IsDown(3);
+    const bool held_before = MetalioKeys_IsDown(kKeyPower);
+    // Side keys already down are stuck (a case, a bag): they do not wake this slice.
+    unsigned side_held = 0;
+    for (int i : {kKeyBoot, kKeyVolUp, kKeyVolDown}) {
+        if (MetalioKeys_IsDown(i)) side_held |= 1u << i;
+    }
+    auto side_wake = [&](unsigned keys) {
+        s_wake_key = FirstKey(keys);
+        *why = METALIO_WAKE_SIDE_KEY;
+        s_last_wake = METALIO_WAKE_SIDE_KEY;
+    };
     esp_err_t err = MetalioKeys_MaskForSleep();
     if (err != ESP_OK) {
         MetalioKeys_ResumeAfterSleep();
@@ -174,21 +247,28 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
         s_last_wake = METALIO_WAKE_POWER_KEY;
         return ESP_OK;
     }
-    if (!epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin()) {
-        // inkdesk: P17 low, or the expander did not answer. A press that started
-        // in this slice wakes us; a key that was already down before it is stuck
-        // (a case, a bag) and used to fail every slice, so the device never slept
-        // again: sleep on the timer (the TCA INT was cleared by the read, the
-        // key's release still wakes us), the caller sees it as stuck.
-        const bool pressed = PowerPinLow();
-        if (pressed && !held_before) {
+    const uint8_t wake_mask = WakeP1Mask();
+    uint8_t p1 = 0xFF;
+    if (!epd_board_metalio_eink4_plus_ioexp_enable_key_wake_pins(wake_mask, &p1)) {
+        // inkdesk: a wake key low, or the expander did not answer. A press that
+        // started in this slice wakes us; a key that was already down before it
+        // is stuck (a case, a bag) and used to fail every slice, so the device
+        // never slept again: sleep on the timer (the TCA INT was cleared by the
+        // read, the key's release still wakes us), the caller sees it as stuck.
+        const bool power_new = (p1 & kP1Power) == 0 && !held_before;
+        const unsigned side_new = SideKeysDown(p1, false) & ~side_held;
+        if (power_new || side_new != 0) {
             err = MetalioKeys_ResumeAfterSleep();
             if (err != ESP_OK) return err;
-            *why = METALIO_WAKE_POWER_KEY;
-            s_last_wake = METALIO_WAKE_POWER_KEY;
+            if (power_new) {
+                *why = METALIO_WAKE_POWER_KEY;
+                s_last_wake = METALIO_WAKE_POWER_KEY;
+            } else {
+                side_wake(side_new);
+            }
             return ESP_OK;
         }
-        if (!pressed) {
+        if ((p1 & wake_mask) == wake_mask) { // not read (or nothing low): no stuck key explains it
             MetalioKeys_ResumeAfterSleep();
             return ESP_ERR_INVALID_STATE;
         }
@@ -200,8 +280,28 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     err = esp_sleep_enable_ext1_wakeup_io(1ULL << static_cast<unsigned>(IO_EXPANDER_INT_GPIO), ESP_EXT1_WAKEUP_ANY_LOW);
     if (err == ESP_OK && max_ms > 0) err = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(max_ms) * 1000);
+    // BOOT as a wake key, unless it is already down from before this slice.
+    if (err == ESP_OK && (s_wake_keys & METALIO_WAKE_KEY_BOOT) && !(side_held & (1u << kKeyBoot))) {
+        const esp_err_t boot_err = ArmBootWake();
+        if (boot_err != ESP_OK) {
+            // A BOOT wake the chip refuses must not stop every slice from
+            // sleeping: this one sleeps on the power and volume keys only.
+            static bool logged = false;
+            if (!logged) ESP_LOGW(TAG, "BOOT wake not armed: %s", esp_err_to_name(boot_err));
+            logged = true;
+            DisarmBootWake();
+        } else if (gpio_get_level(BOOT_BUTTON_GPIO) == 0) { // pressed while arming
+            DisarmBootWake();
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+            err = MetalioKeys_ResumeAfterSleep();
+            if (err != ESP_OK) return err;
+            side_wake(1u << kKeyBoot);
+            return ESP_OK;
+        }
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "wake source setup failed: %s", esp_err_to_name(err));
+        DisarmBootWake();
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
         MetalioKeys_ResumeAfterSleep();
         return err;
@@ -212,6 +312,7 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     err = epd_board_metalio_eink4_plus_sleep_cut_rails();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "P5 cut failed: %s", esp_err_to_name(err));
+        DisarmBootWake();
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
         MetalioKeys_ResumeAfterSleep();
         return err;
@@ -222,27 +323,41 @@ extern "C" esp_err_t metalio_standby_sleep(uint32_t max_ms, metalio_wake_t* why)
     s31_sleep::BeginCycle();
     s31_sleep::Checkpoint(s31_sleep::Phase::BeforeSleep, s_applied);
     err = s31_sleep::LightSleep(s_applied);
+    // BOOT first (a GPIO read, no bus): a short tap may already be over by
+    // the time the expander answers.
+    const bool boot_low = s_boot_armed && gpio_get_level(BOOT_BUTTON_GPIO) == 0;
     const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    const bool power_low = PowerPinLow();
+    // The GPIO wake source is only BOOT: it woke us even if released since.
+    const bool boot_woke = s_boot_armed && (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO)) != 0;
+    // Latch the keys at once, before their directions are restored (v2.0.85).
+    uint8_t wake_p1 = 0xFF;
+    epd_board_metalio_eink4_plus_ioexp_read_port(EPD_IO_POWER >> 3, &wake_p1);
+    const bool power_low = (wake_p1 & kP1Power) == 0;
+    unsigned side_down = SideKeysDown(wake_p1, false) & ~side_held;
+    if (boot_low || boot_woke) side_down |= 1u << kKeyBoot; // armed only when not held before
+    DisarmBootWake();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     RestoreIntPinAfterSleep();
     s_slept = true;
     s_last_wake = METALIO_WAKE_OTHER;
     const esp_err_t keys_err = MetalioKeys_ResumeAfterSleep();
     s31_sleep::Checkpoint(s31_sleep::Phase::KeysRestored, s_applied);
-    esp_rom_printf("Standby: wake err=%d cause=%d power_low=%d\n", static_cast<int>(err), static_cast<int>(cause),
-                   power_low ? 1 : 0);
+    esp_rom_printf("Standby: wake err=%d cause=%d power_low=%d side=0x%x\n", static_cast<int>(err),
+                   static_cast<int>(cause), power_low ? 1 : 0, side_down);
     if (err != ESP_OK) return err;
     if (keys_err != ESP_OK) return keys_err;
-    // EXT1 is shared with the accelerometer: only a pressed power key counts.
-    if (power_low || MetalioKeys_HasPowerClick() || MetalioKeys_IsDown(3)) {
+    // EXT1 is shared with the accelerometer: only a pressed key counts.
+    if (power_low || MetalioKeys_HasPowerClick() || MetalioKeys_IsDown(kKeyPower)) {
         *why = METALIO_WAKE_POWER_KEY;
+    } else if (side_down != 0) {
+        side_wake(side_down);
+        return ESP_OK;
     } else if (cause == ESP_SLEEP_WAKEUP_TIMER) {
         *why = METALIO_WAKE_TIMER;
     }
     // A key down before the slice and still down is stuck (the caller treats
     // it as a timer wake too): not a resume for the battery filter.
-    s_last_wake = (held_before && MetalioKeys_IsDown(3)) ? METALIO_WAKE_TIMER : *why;
+    s_last_wake = (held_before && MetalioKeys_IsDown(kKeyPower)) ? METALIO_WAKE_TIMER : *why;
     return ESP_OK;
 }
 

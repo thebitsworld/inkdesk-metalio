@@ -45,7 +45,13 @@ static void accel_irq_task(void* /*arg*/) {
     accel.ReadAndClearAoi1();
 
     while (true) {
-        ulTaskNotifyTake(pdTRUE, Tracking() ? pdMS_TO_TICKS(50) : portMAX_DELAY);
+        // inkdesk: CloudZao v2.0.85 samples every 200 ms unless a fast reader
+        // asks for 50 ms. inkdesk's app tracking only feeds the orientation
+        // (Desk, rotation), which 200 ms serves (samples count for 500 ms);
+        // reading tracking stays fast. Four times fewer reads on the I2C bus
+        // shared with touch and keys.
+        const TickType_t period = pdMS_TO_TICKS(s_reading_tracking.load() ? 50 : 200);
+        ulTaskNotifyTake(pdTRUE, Tracking() ? period : portMAX_DELAY);
         while (ulTaskNotifyTake(pdTRUE, 0) > 0) {
         }
         // 轻睡前会关闭传感器；恢复阅读采样时在本任务重新配置。

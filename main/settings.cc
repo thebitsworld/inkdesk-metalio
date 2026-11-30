@@ -85,6 +85,12 @@ constexpr const char* kGameCleanTexts[] = {"Khi hình đứng yên", "Mỗi 20 g
 constexpr const char* kOnOffTexts[] = {"Tắt", "Bật"};
 constexpr const char* kGameSwingTexts[] = {"Nhanh", "Cân bằng", "Rõ nét"};
 constexpr const char* kGameStyleTexts[] = {"4 mức xám", "Đen trắng chấm"};
+// Standby wake keys (CloudZao v2.0.85 lets each key wake; the power key always does).
+constexpr const char* kWakeKeysTexts[] = {"Chỉ nút nguồn", "Nguồn và âm lượng", "Nguồn, âm lượng và BOOT"};
+// Wi-Fi transmit power cap in 0.25 dBm: v2.0.85 uses 48 (12 dBm) for this
+// board; the S31 radio takes at most 80 (20 dBm), seen on the device.
+constexpr const char* kWifiTxTexts[] = {"8 dBm", "11 dBm", "12 dBm (mặc định)", "15 dBm", "18 dBm", "20 dBm (tối đa)"};
+constexpr int kWifiTxQuarterDbm[] = {32, 44, 48, 60, 72, 80};
 
 #define SPEC(key, label, def, arr) {key, label, def, static_cast<int>(sizeof(arr) / sizeof(arr[0])), arr}
 const Spec kSpecs[] = {
@@ -128,6 +134,8 @@ const Spec kSpecs[] = {
     SPEC("gameswing", "Độ rõ hình game", 2, kGameSwingTexts),
     SPEC("gamestyle", "Kiểu hình game", 1, kGameStyleTexts),
     SPEC("offscreen", "Khi tắt máy hiện", 0, kOffScreenTexts),
+    SPEC("wakekeys", "Đánh thức bằng", 0, kWakeKeysTexts),
+    SPEC("wifitx", "Công suất phát Wi-Fi", 2, kWifiTxTexts),
 };
 #undef SPEC
 static_assert(sizeof(kSpecs) / sizeof(kSpecs[0]) == static_cast<int>(Setting::kCount), "one spec per setting");
@@ -316,6 +324,10 @@ uint8_t Settings::LightLevel() const {
 
 int Settings::CleanEvery() const {
     return kClean[Index(Setting::kCleanEvery)];
+}
+
+int Settings::WifiTxPowerQuarterDbm() const {
+    return kWifiTxQuarterDbm[Index(Setting::kWifiTxPower)];
 }
 
 int Settings::DeskWeatherMinutes() const {

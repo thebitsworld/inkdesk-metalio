@@ -300,6 +300,7 @@ public:
         Apply(Setting::kBlackDepth);
         Apply(Setting::kCleanEvery);
         Apply(Setting::kTextDarkness);
+        Apply(Setting::kWakeKeys);
         // The frontlight as it was before the power went off.
         light_on_ = Settings::Get().LightWasOn();
         if (light_on_) ApplyLight();
@@ -2532,6 +2533,15 @@ private:
         case Setting::kTextSmooth:
             reader_.SetTone(cfg.TextDarkness(), cfg.TextContrast(), cfg.TextSmooth());
             break;
+        case Setting::kWakeKeys: {
+            constexpr unsigned kVolumeKeys = METALIO_WAKE_KEY_VOL_UP | METALIO_WAKE_KEY_VOL_DOWN;
+            constexpr unsigned kBootKey = METALIO_WAKE_KEY_BOOT;
+            metalio_standby_set_wake_keys((cfg.WakeOnVolumeKeys() ? kVolumeKeys : 0u) | (cfg.WakeOnBootKey() ? kBootKey : 0u));
+            break;
+        }
+        case Setting::kWifiTxPower:
+            Wifi::Get().ApplyTxPower(); // the radio on now; later starts apply it themselves
+            break;
         default: // standby and power-off times are read when used
             break;
         }
@@ -2712,7 +2722,8 @@ private:
     }
 
     void Standby() {
-        constexpr const char* kResting = "Đang nghỉ · bấm nút nguồn để tiếp tục";
+        const char* kResting = Settings::Get().WakeOnVolumeKeys() ? "Đang nghỉ · bấm nút nguồn hoặc âm lượng để tiếp tục"
+                                                                 : "Đang nghỉ · bấm nút nguồn để tiếp tục";
         ESP_LOGI(TAG, "idle: standby");
         stats_.Pause(); // the time until now is saved; standby does not count
         WaitDeskFetch(); // its Wi-Fi goes off below
@@ -2753,6 +2764,7 @@ private:
             return;
         }
         int64_t slept = 0;
+        int woke_by = kPower; // the key that ended standby
         bool power_off_tried = false;
         bool power_stuck_logged = false;
         while (true) {
@@ -2773,6 +2785,11 @@ private:
                 vTaskDelay(pdMS_TO_TICKS(1000)); // stay parked and try again
             }
             if (why == METALIO_WAKE_POWER_KEY) break;
+            if (why == METALIO_WAKE_SIDE_KEY) { // a volume key or BOOT chosen in "Đánh thức bằng"
+                woke_by = metalio_standby_wake_key();
+                ESP_LOGI(TAG, "standby: woken by key %d", woke_by);
+                break;
+            }
             if (desk_face && why == METALIO_WAKE_TIMER) {
                 // The next minute on the face (and the weather when due), then rest again.
                 if (metalio_standby_exit() == ESP_OK) {
@@ -2810,8 +2827,11 @@ private:
             }
         }
         metalio_standby_exit();
-        // The press that woke us must not also switch the frontlight.
-        for (int i = 0; i < 150 && MetalioKeys_IsDown(kPower); ++i) vTaskDelay(pdMS_TO_TICKS(20));
+        // The press that woke us must not also switch the frontlight, turn a
+        // page or go back: wait for its release (up to 3 s), then let it go.
+        for (int i = 0; i < 150 && MetalioKeys_IsDown(woke_by); ++i) vTaskDelay(pdMS_TO_TICKS(20));
+        while (MetalioKeys_TakeEdge()) {
+        }
         vTaskDelay(pdMS_TO_TICKS(60));
         MetalioKeys_TakePowerClick();
         MetalioAccel_SetAppTracking(true);

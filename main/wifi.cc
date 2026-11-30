@@ -1,6 +1,7 @@
 #include "wifi.h"
 
 #include "metalio_rtc.h"
+#include "settings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -124,7 +125,21 @@ bool Wifi::Start() {
     esp_wifi_set_mode(WIFI_MODE_STA);
     if (esp_wifi_start() != ESP_OK) return false;
     started_ = true;
+    ApplyTxPower();
     return true;
+}
+
+// CloudZao v2.0.85 caps this board at 48 (12 dBm, BOARD_WIFI_MAX_TX_POWER,
+// set after every start: the driver forgets it on stop). Less draw on the
+// battery and on the rail shared with the speaker; a weak router can be
+// given more in Cài đặt › Nâng cao.
+void Wifi::ApplyTxPower() {
+    if (!started_) return;
+    const int quarter_dbm = Settings::Get().WifiTxPowerQuarterDbm();
+    const esp_err_t err = esp_wifi_set_max_tx_power(static_cast<int8_t>(quarter_dbm));
+    int8_t now = 0;
+    esp_wifi_get_max_tx_power(&now);
+    ESP_LOGI(TAG, "tx power cap %d (0.25 dBm): %s, now %d", quarter_dbm, esp_err_to_name(err), now);
 }
 
 void Wifi::Stop() {
@@ -443,6 +458,7 @@ bool Wifi::StartHotspot() {
     }
     started_ = true;
     hotspot_ = true;
+    ApplyTxPower();
     ESP_LOGI(TAG, "hotspot \"%s\" on, the device at %s", ssid.c_str(), kHotspotIp);
     return true;
 }

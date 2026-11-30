@@ -314,7 +314,25 @@ typedef enum {
     METALIO_WAKE_POWER_KEY, // the power key was pressed: leave standby
     METALIO_WAKE_TIMER,     // the slice timer ran out
     METALIO_WAKE_OTHER,     // shared interrupt without a key press: sleep again
+    METALIO_WAKE_SIDE_KEY,  // another key of metalio_standby_set_wake_keys: leave standby
 } metalio_wake_t;
+
+/** Keys that also wake from standby; the power key always does (from CloudZao v2.0.85). */
+enum {
+    METALIO_WAKE_KEY_VOL_UP = 1u << 0,
+    METALIO_WAKE_KEY_VOL_DOWN = 1u << 1,
+    METALIO_WAKE_KEY_BOOT = 1u << 2,
+};
+
+/**
+ * Which keys besides the power key end a standby slice (METALIO_WAKE_KEY_*;
+ * 0, the default, is the power key only). A key already down when a slice
+ * starts (stuck in a case or a bag) does not wake that slice.
+ */
+void metalio_standby_set_wake_keys(unsigned mask);
+
+/** After METALIO_WAKE_SIDE_KEY: the key's MetalioKeys index (0 BOOT, 1 volume up, 2 volume down). */
+int metalio_standby_wake_key(void);
 
 /**
  * Park the hardware for standby once the last frame is on the panel:

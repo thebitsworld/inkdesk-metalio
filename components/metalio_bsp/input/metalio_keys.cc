@@ -58,6 +58,14 @@ std::mutex g_sample_mu;
 QueueHandle_t g_evt_q = nullptr;
 TaskHandle_t g_keys_task = nullptr;
 uint8_t g_p1 = 0xFF;
+// inkdesk: from CloudZao v2.0.85 (expander_button_input.cc). A failed P1 read
+// left the last level in g_p1: a key down at that moment stayed "down" for as
+// long as the bus failed, so the power key's 3 s long press (the shutdown
+// pulse) or a volume key's hold could fire on their own. Now a failed read
+// gives no edges, cancels the power key's press (no click, no long press) and
+// keeps every TCA key that was down reported as up until it is seen released.
+bool g_sample_failed = false;
+uint8_t g_suppressed = 0; // bit per KeyId
 
 bool level_high(const KeySlot& k) {
     if (k.io < 0) {
@@ -78,6 +86,18 @@ void push_edge(void) {
     xQueueSend(g_evt_q, &one, 0);
 }
 
+void on_sample_failed() {
+    if (g_sample_failed) return;
+    g_sample_failed = true;
+    ESP_LOGW(TAG, "P1 read failed: key presses cancelled until the expander answers");
+    for (int i = 0; i < kCount; ++i) {
+        if (g_keys[i].io >= 0 && g_keys[i].prev_down) g_suppressed |= static_cast<uint8_t>(1u << i);
+    }
+    g_power_down_us = 0;       // its release is no click
+    g_power_long_fired = true; // and no shutdown pulse while it stays down
+}
+
+// Returns whether P1 was read; a failure is handled (on_sample_failed).
 bool refresh_p1() {
     uint8_t p1 = g_p1;
     const bool p1_ok = epd_board_metalio_eink4_plus_ioexp_read_port(1, &p1);
@@ -85,8 +105,27 @@ bool refresh_p1() {
         g_p1 = p1;
     }
     uint8_t p0 = 0;
-    const bool p0_ok = epd_board_metalio_eink4_plus_ioexp_read_port(0, &p0); // 清 TCA INT
-    return p1_ok && p0_ok;
+    epd_board_metalio_eink4_plus_ioexp_read_port(0, &p0); // 清 TCA INT
+    if (!p1_ok) {
+        on_sample_failed();
+    } else if (g_sample_failed) {
+        g_sample_failed = false;
+        ESP_LOGI(TAG, "P1 read recovered");
+    }
+    return p1_ok;
+}
+
+// A key held through a failed read reads up until it is released.
+bool reported_down(int index) {
+    const KeySlot& k = g_keys[index];
+    if (k.io >= 0 && g_sample_failed) return false;
+    const bool down = is_down(k);
+    const uint8_t bit = static_cast<uint8_t>(1u << index);
+    if (g_suppressed & bit) {
+        if (down) return false;
+        g_suppressed &= static_cast<uint8_t>(~bit);
+    }
+    return down;
 }
 
 void latch_power_long_press(int64_t now) {
@@ -127,11 +166,15 @@ void apply_edge(KeySlot& k, bool down, int64_t now) {
 
 void sample_all() {
     const int64_t now = esp_timer_get_time();
-    refresh_p1();
-    for (auto& k : g_keys) {
-        apply_edge(k, is_down(k), now);
+    if (!refresh_p1()) {
+        // inkdesk: no edges from a stale read; BOOT (a GPIO) is still sampled.
+        apply_edge(g_keys[kBoot], is_down(g_keys[kBoot]), now);
+        return;
     }
-    if (is_down(g_keys[kPower])) latch_power_long_press(now);
+    for (int i = 0; i < kCount; ++i) {
+        apply_edge(g_keys[i], reported_down(i), now);
+    }
+    if (reported_down(kPower)) latch_power_long_press(now);
 }
 
 void IRAM_ATTR boot_isr(void* /*arg*/) {
@@ -235,6 +278,7 @@ extern "C" esp_err_t MetalioKeys_ResumeAfterSleep(void) {
     // 输出→输入后上拉拉高需短暂稳定；稳定前保持 !ready，避免侧键轮询采到假沿
     vTaskDelay(pdMS_TO_TICKS(20));
     if (!refresh_p1()) return ESP_FAIL;
+    g_suppressed = 0;
     for (auto& k : g_keys) {
         k.prev_down = is_down(k);
         k.last_change_us = esp_timer_get_time();
@@ -271,10 +315,10 @@ extern "C" bool MetalioKeys_IsDown(int index) {
         return false;
     }
     // 待机量时长等路径要现读，勿只信边沿缓存
-    if (g_keys[index].io >= 0) {
-        refresh_p1();
+    if (g_keys[index].io >= 0 && !refresh_p1()) {
+        return false; // inkdesk: not the last level read before the bus failed
     }
-    return is_down(g_keys[index]);
+    return reported_down(index);
 }
 
 extern "C" bool MetalioKeys_TakeShutdownPulse(void) {

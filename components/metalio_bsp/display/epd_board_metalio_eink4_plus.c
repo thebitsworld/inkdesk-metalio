@@ -586,6 +586,23 @@ bool epd_board_metalio_eink4_plus_ioexp_enable_power_wake_pin(void) {
     return (p1 & CFG_IO_BIT(EPD_IO_POWER)) != 0;
 }
 
+// inkdesk: v2.0.85 enable_key_wake_pins: any side key may wake the slice.
+bool epd_board_metalio_eink4_plus_ioexp_enable_key_wake_pins(uint8_t p1_mask, uint8_t* p1_out) {
+    if (p1_out != NULL) *p1_out = 0xFF;
+    if (!s_ioexp_ok) {
+        return false;
+    }
+    if (pca9555_set_config(s_ioexp_port, (uint8_t)(p1_mask | CFG_IO_BIT(EPD_IO_RTC_INT)), CFG_PORT_INT) != ESP_OK) {
+        ESP_LOGW(TAG, "enable wake inputs 0x%02X fail", p1_mask);
+        return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+    uint8_t p1 = 0xFF;
+    if (pca9555_read_input_ex(s_ioexp_port, CFG_PORT_INT, &p1) != ESP_OK) return false;
+    if (p1_out != NULL) *p1_out = p1;
+    return (p1 & p1_mask) == p1_mask;
+}
+
 esp_err_t epd_board_metalio_eink4_plus_ioexp_restore_keys(void) {
     if (!s_ioexp_ok) {
         return ESP_ERR_INVALID_STATE;

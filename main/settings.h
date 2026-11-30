@@ -53,6 +53,8 @@ enum class Setting : int {
     kGameSwing,  // Game Boy picture: pushes for a full black/white move (12 fast .. 18 the panel's own DU, clean)
     kGameStyle,  // Game Boy picture: 0 four grays (the game ladder), 1 black and white dots (the panel's DU)
     kOffScreen,  // what stays on the panel once the device is off (OffScreen)
+    kWakeKeys,   // keys that end standby besides the power key (CloudZao v2.0.85)
+    kWifiTxPower, // Wi-Fi transmit power cap (advanced; CloudZao v2.0.85 caps it at 12 dBm)
     kCount,
     kDeviceCount = kFontSize, // the settings screen lists the ones before this (reader layout: the menu)
 };
@@ -151,6 +153,11 @@ public:
     void SetSleepDir(const std::string& dir);
     OffScreen OffScreenMode() const { return static_cast<OffScreen>(Index(Setting::kOffScreen)); }
     SleepScreen SleepScreenMode() const { return static_cast<SleepScreen>(Index(Setting::kSleepScreen)); }
+    /** Besides the power key, the volume keys (and BOOT) end standby too. */
+    bool WakeOnVolumeKeys() const { return Index(Setting::kWakeKeys) >= 1; }
+    bool WakeOnBootKey() const { return Index(Setting::kWakeKeys) >= 2; }
+    /** Wi-Fi transmit power cap for esp_wifi_set_max_tx_power, in 0.25 dBm (48 = 12 dBm). */
+    int WifiTxPowerQuarterDbm() const;
 
 private:
     Settings();

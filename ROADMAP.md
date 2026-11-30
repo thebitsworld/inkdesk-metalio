@@ -108,6 +108,27 @@ the progressive JPEG idea below).
   - [ ] Check on the device: black depth Đậm and Rất đậm (gray background or
         ghosting at a high VCOM?) and text tone −5..+5. Only 1200 mV with the
         default tone has been seen so far.
+- [x] CloudZao v2.0.85 drivers compared (30 November 2026; notes in
+      `components/metalio_bsp/README.md`, "Newer vendor releases"): mostly
+      moved and renamed, no driver fix needed. Taken: "Đánh thức bằng" in
+      Nghỉ và tắt máy (power key only by default; also the volume keys, or
+      also BOOT), key presses cancelled while the expander cannot be read,
+      200 ms accelerometer sampling, the Wi-Fi transmit power capped at
+      12 dBm by default with Cài đặt › Nâng cao › "Công suất phát Wi-Fi"
+      (8-20 dBm). Owner checked on the device (30 November 2026): a volume
+      key and BOOT wake standby; the log shows "tx power cap 48 ... now 48" at
+      every Wi-Fi start and a join at -65 dBm; 84 is taken as 80 (20 dBm), so
+      that is the top choice. BOOT first did not wake: the key driver's BOOT
+      interrupt, made low-level by the wake setup, stayed enabled; it is now
+      off while armed and the GPIO wake cause counts as BOOT. Not yet checked:
+      "Nút nguồn" alone ignores the volume keys, a key held in a case.
+      Physical keys: the small side key at the bottom is POWER, the big one at
+      the top is BOOT ("AI").
+- [ ] Serial log gone after standby (30 November 2026): once the device had
+      rested and woken, COM7 stayed present (Windows: OK) but no byte came,
+      even after replugging the cable while awake; only the reset of a flash
+      brought the log back. Look at `ReviveUsbSerial` (metalio_standby.cc)
+      and the USB Serial/JTAG state after the SD remount.
 - [x] UI stack decided (27 November 2026): **LVGL 9.5** for system UI
       (home, settings, menus, dialogs, Desk); **reading pages and games draw
       straight into the BSP framebuffer** with libraries from
